@@ -86,6 +86,7 @@ export default function Home() {
   const [users, setUsers] = useState<User[]>([]);
   const [alerts, setAlerts] = useState<Alert[]>([]);
   const [auditLogs, setAuditLogs] = useState<any[]>([]);
+  const [supplyPurchases, setSupplyPurchases] = useState<any[]>([]);
   
   // Simulator State
   const [selectedPhone, setSelectedPhone] = useState<string>('');
@@ -244,9 +245,10 @@ export default function Home() {
       const expectedAdmin = process.env.NEXT_PUBLIC_ADMIN_PASSWORD || 'AE_ADMIN_2026';
       const isAdmin = pass === expectedAdmin;
 
-      const requests = [
+      const requests: Promise<any>[] = [
         fetch('/api/projects', { headers, cache: 'no-store' }).then(r => r.json()),
-        fetch('/api/users', { headers, cache: 'no-store' }).then(r => r.json())
+        fetch('/api/users', { headers, cache: 'no-store' }).then(r => r.json()),
+        fetch('/api/purchases', { headers, cache: 'no-store' }).then(r => r.json()).catch(() => [])
       ];
 
       if (isAdmin) {
@@ -257,10 +259,11 @@ export default function Home() {
       }
 
       const results = await Promise.all(requests);
-      const [pRes, uRes, aRes, auditRes] = results;
+      const [pRes, uRes, purRes, aRes, auditRes] = results;
 
       if (Array.isArray(pRes)) setProjects(pRes);
       if (Array.isArray(uRes)) setUsers(uRes);
+      if (Array.isArray(purRes)) setSupplyPurchases(purRes);
       if (isAdmin) {
         if (Array.isArray(aRes)) setAlerts(aRes);
         if (Array.isArray(auditRes)) setAuditLogs(auditRes);
@@ -2059,6 +2062,69 @@ export default function Home() {
           {activeTab === 'my-tasks' && (
             <section className="form-card">
               <h2 className="form-title">📋 Мои задачи</h2>
+              {currentUser?.role === 'SUPPLY' && (() => {
+                const activeSupplyPurchases = supplyPurchases.filter(
+                  (pur: any) =>
+                    ['IN_SUPPLY', 'IN_PROCUREMENT', 'APPROVED'].includes(pur.status) ||
+                    (['PAID_AND_ORDERED', 'PAID', 'POA_ISSUED'].includes(pur.status) && !pur.isDirectByManager)
+                );
+                if (activeSupplyPurchases.length === 0) return null;
+                return (
+                  <div style={{ marginBottom: '24px' }}>
+                    <h3 style={{ color: '#38bdf8', marginBottom: '10px' }}>
+                      📦 Заявки ТМЦ к отработке ({activeSupplyPurchases.length})
+                    </h3>
+                    <div className="tasks-list">
+                      {activeSupplyPurchases.map((pur: any) => {
+                        const needsInTransit = ['PAID_AND_ORDERED', 'PAID', 'POA_ISSUED'].includes(pur.status);
+                        return (
+                          <div
+                            key={`sup_pur_${pur.id}`}
+                            className="task-item"
+                            onClick={() => {
+                              setHighlightPurchaseId(pur.id);
+                              setActiveTab('purchases');
+                            }}
+                            style={{
+                              borderLeft: `3px solid ${needsInTransit ? '#8b5cf6' : '#f59e0b'}`,
+                              cursor: 'pointer',
+                            }}
+                          >
+                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '12px', flexWrap: 'wrap' }}>
+                              <div>
+                                <div style={{ fontWeight: 600, fontSize: '1rem', color: 'var(--text-primary)' }}>
+                                  #{pur.id} — {pur.title}
+                                </div>
+                                <div style={{ fontSize: '0.82rem', color: 'var(--text-secondary)', marginTop: '4px' }}>
+                                  Проект: <strong>{pur.project?.name || 'Без проекта'}</strong> • Инициатор: {pur.requester?.name || 'Сотрудник'}
+                                  {pur.plannedDeliveryDate || pur.expectedDeliveryDate ? (
+                                    <> • 🚚 Доставка: {new Date(pur.expectedDeliveryDate || pur.plannedDeliveryDate).toLocaleDateString('ru-RU')}</>
+                                  ) : null}
+                                </div>
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    setHighlightPurchaseId(pur.id);
+                                    setActiveTab('purchases');
+                                  }}
+                                  className="inline-btn"
+                                  style={{ marginTop: '8px', background: '#3b82f6', color: '#fff', fontSize: '0.78rem', padding: '4px 10px' }}
+                                >
+                                  🛒 Отработать заявку #{pur.id} в Закупках ТМЦ
+                                </button>
+                              </div>
+                              <span className="badge purchase">
+                                {needsInTransit ? 'Оплачено / Отправить в путь' : 'В снабжении'}
+                              </span>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                );
+              })()}
               {projects.map(p => {
                 const myTasks = p.tasks.filter(t => t.assignees?.some(a => a.id === currentUser?.id));
                 if (myTasks.length === 0) return null;
@@ -2114,7 +2180,11 @@ export default function Home() {
                   </div>
                 );
               })}
-              {projects.every(p => p.tasks.filter(t => t.assignees?.some(a => a.id === currentUser?.id)).length === 0) && (
+              {projects.every(p => p.tasks.filter(t => t.assignees?.some(a => a.id === currentUser?.id)).length === 0) &&
+                !(currentUser?.role === 'SUPPLY' && supplyPurchases.some((pur: any) =>
+                  ['IN_SUPPLY', 'IN_PROCUREMENT', 'APPROVED'].includes(pur.status) ||
+                  (['PAID_AND_ORDERED', 'PAID', 'POA_ISSUED'].includes(pur.status) && !pur.isDirectByManager)
+                )) && (
                 <div style={{ color: 'var(--text-muted)' }}>У вас пока нет активных задач.</div>
               )}
             </section>

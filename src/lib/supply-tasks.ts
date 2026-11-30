@@ -27,10 +27,12 @@ export async function createOrUpdateSupplyTask(purchaseId: number) {
       : supplyUsers.map(u => ({ id: u.id }));
 
     const taskName = `📦 Закупка ТМЦ: ${purchase.title}`;
-    const taskDesc = `Заявка на закупку ТМЦ #${purchase.id} для проекта «${purchase.project.name}».\n` +
+    const taskDesc = `Заявка на закупку ТМЦ #${purchase.id} для проекта «${purchase.project?.name || 'Без проекта'}».\n` +
       `Инициатор: ${purchase.requester?.name || 'Сотрудник'}.\n` +
       `Ориентировочная сумма: ${purchase.amount > 0 ? purchase.amount.toLocaleString('ru-RU') + ' ₸' : 'Уточняется'}.\n` +
       `Статус ТМЦ: В снабжении. Требуется запросить счет у поставщика.`;
+
+    if (!purchase.projectId) return null;
 
     if (purchase.taskId) {
       const existingTask = await prisma.task.findUnique({ where: { id: purchase.taskId } });

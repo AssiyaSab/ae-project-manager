@@ -26,6 +26,7 @@ export async function POST(request: Request) {
       supplierEdoAddress,
       poaEmployeeName,
       poaDeliveryMethod,
+      plannedDeliveryDate,
     } = body;
 
     if (!purchaseId || !amount || Number(amount) <= 0) {
@@ -56,6 +57,10 @@ export async function POST(request: Request) {
     if (supplierEdoAddress !== undefined) parentPoaUpdate.supplierEdoAddress = supplierEdoAddress ? String(supplierEdoAddress).trim() : null;
     if (poaEmployeeName !== undefined) parentPoaUpdate.poaEmployeeName = poaEmployeeName ? String(poaEmployeeName).trim() : null;
     if (poaDeliveryMethod !== undefined) parentPoaUpdate.poaDeliveryMethod = poaDeliveryMethod === 'EDO' ? 'EDO' : 'STANDARD';
+    if (plannedDeliveryDate !== undefined) {
+      parentPoaUpdate.plannedDeliveryDate = plannedDeliveryDate ? new Date(plannedDeliveryDate) : null;
+      parentPoaUpdate.expectedDeliveryDate = plannedDeliveryDate ? new Date(plannedDeliveryDate) : null;
+    }
     if (Object.keys(parentPoaUpdate).length > 0) {
       await prisma.purchaseRequest.update({
         where: { id: Number(purchaseId) },
