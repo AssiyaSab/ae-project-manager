@@ -94,6 +94,10 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
   const [multiInvAmount, setMultiInvAmount] = useState('');
   const [multiInvFileUrl, setMultiInvFileUrl] = useState('');
   const [multiInvItemIds, setMultiInvItemIds] = useState<number[]>([]);
+  const [multiInvFirstTime, setMultiInvFirstTime] = useState(false);
+  const [multiInvEdoAddress, setMultiInvEdoAddress] = useState('');
+  const [multiInvPoaEmployee, setMultiInvPoaEmployee] = useState('');
+  const [multiInvPoaMethod, setMultiInvPoaMethod] = useState<'STANDARD' | 'EDO'>('STANDARD');
 
   // Warehouse Delivery Note & In-Transit Modals State
   const [deliveryModalPurchase, setDeliveryModalPurchase] = useState<any>(null);
@@ -515,9 +519,9 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
     setPoaModalPurchase(p);
     setPoaNumber(p.poaNumber || '');
     setPoaDate(p.poaDate ? new Date(p.poaDate).toISOString().split('T')[0] : new Date().toISOString().split('T')[0]);
-    setPoaIssuedTo(p.poaIssuedTo || p.supplyUser?.name || '');
+    setPoaIssuedTo(p.poaIssuedTo || p.poaEmployeeName || p.supplyUser?.name || '');
     setPoaFileUrl(p.poaFileUrl || '');
-    setPoaIsEdo(Boolean(p.poaIsEdo));
+    setPoaIsEdo(p.poaIsEdo !== undefined && p.poaIsEdo !== null ? Boolean(p.poaIsEdo) : p.poaDeliveryMethod === 'EDO');
   };
 
   const handlePoaSubmit = async (e: React.FormEvent) => {
@@ -599,6 +603,10 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
     setMultiInvNumber('');
     setMultiInvAmount('');
     setMultiInvFileUrl('');
+    setMultiInvFirstTime(Boolean(p.isFirstTimeSupplier));
+    setMultiInvEdoAddress(p.supplierEdoAddress || '');
+    setMultiInvPoaEmployee(p.poaEmployeeName || '');
+    setMultiInvPoaMethod(p.poaDeliveryMethod === 'EDO' ? 'EDO' : 'STANDARD');
     const pendingIds = (p.items || []).filter((it: any) => it.sourceType === 'PENDING').map((it: any) => it.id);
     setMultiInvItemIds(pendingIds);
   };
@@ -625,6 +633,10 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
           amount: Number(multiInvAmount),
           fileUrl: multiInvFileUrl.trim() || null,
           itemIds: multiInvItemIds,
+          isFirstTimeSupplier: multiInvFirstTime,
+          supplierEdoAddress: multiInvFirstTime ? multiInvEdoAddress.trim() || null : null,
+          poaEmployeeName: multiInvPoaEmployee || null,
+          poaDeliveryMethod: multiInvPoaMethod,
         })
       });
       const data = await res.json().catch(() => ({}));
@@ -888,7 +900,7 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
     if (statusFilter === 'SUPPLY') return ['IN_PROCUREMENT', 'APPROVED'].includes(p.status);
     if (statusFilter === 'GIP_INVOICE') return p.status === 'PENDING_PAYMENT_APPROVAL';
     if (statusFilter === 'ACCOUNTANT') return ['APPROVED_FOR_PAYMENT', 'APPROVED_EXPENSE'].includes(p.status);
-    if (statusFilter === 'POA_ISSUED') return p.status === 'POA_ISSUED';
+    if (statusFilter === 'POA_ISSUED') return ['PAID_AND_ORDERED', 'PAID', 'POA_ISSUED'].includes(p.status);
     if (statusFilter === 'IN_TRANSIT') return ['IN_TRANSIT', 'POA_ISSUED', 'PAID_AND_ORDERED', 'PAID'].includes(p.status);
     if (statusFilter === 'DELIVERED') return p.status === 'DELIVERED';
     if (statusFilter === 'REJECTED') return p.status === 'REJECTED';
@@ -1679,7 +1691,7 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
 
                     {/* POA (ДОВЕРЕННОСТЬ Д-1) INFO */}
                     {['APPROVED_FOR_PAYMENT', 'PAID_AND_ORDERED', 'PAID', 'POA_ISSUED', 'IN_TRANSIT', 'PARTIALLY_DELIVERED', 'DELIVERED'].includes(p.status) &&
-                      (p.poaEmployeeName || p.supplierEdoAddress || p.poaDeliveryMethod === 'EDO') && (
+                      (p.poaEmployeeName || p.supplierEdoAddress || p.poaDeliveryMethod) && (
                       <div style={{
                         marginTop: '8px',
                         padding: '7px 11px',
@@ -1694,6 +1706,62 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
                         {p.poaDeliveryMethod === 'EDO'
                           ? `По ЭДО${p.supplierEdoAddress ? `: ${p.supplierEdoAddress}` : ''}`
                           : 'Общепринятый вариант'}
+                      </div>
+                    )}
+
+                    {/* SUPPLY: УТОЧНЕНИЕ ВИДА ДОВЕРЕННОСТИ ПРИ ПОСТУПЛЕНИИ В СНАБЖЕНИЕ */}
+                    {isSupply && ['IN_SUPPLY', 'IN_PROCUREMENT'].includes(p.status) && (
+                      <div style={{
+                        marginTop: '8px',
+                        padding: '8px 10px',
+                        background: 'rgba(139, 92, 246, 0.1)',
+                        border: '1px solid rgba(139, 92, 246, 0.35)',
+                        borderRadius: '6px',
+                        fontSize: '0.75rem',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: '6px',
+                      }}>
+                        <div style={{ fontWeight: 600, color: '#ddd6fe' }}>📜 Вид доверенности Д-1 (уточнение снабжения):</div>
+                        <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', alignItems: 'center' }}>
+                          <button
+                            type="button"
+                            onClick={() => updatePurchaseStatus(p.id, p.status, { poaDeliveryMethod: 'STANDARD' }, `poa_std_${p.id}`)}
+                            className="inline-btn"
+                            style={{
+                              fontSize: '0.72rem',
+                              padding: '3px 8px',
+                              background: (p.poaDeliveryMethod || 'STANDARD') === 'STANDARD' ? '#8b5cf6' : 'rgba(255,255,255,0.06)',
+                              color: '#fff',
+                            }}
+                          >
+                            Общепринятый вариант
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => updatePurchaseStatus(p.id, p.status, { poaDeliveryMethod: 'EDO' }, `poa_edo_${p.id}`)}
+                            className="inline-btn"
+                            style={{
+                              fontSize: '0.72rem',
+                              padding: '3px 8px',
+                              background: p.poaDeliveryMethod === 'EDO' ? '#0ea5e9' : 'rgba(255,255,255,0.06)',
+                              color: '#fff',
+                            }}
+                          >
+                            По ЭДО
+                          </button>
+                          <select
+                            className="form-select"
+                            style={{ flex: '1 1 150px', fontSize: '0.72rem', padding: '3px 6px', height: '26px' }}
+                            value={p.poaEmployeeName || ''}
+                            onChange={(e) => updatePurchaseStatus(p.id, p.status, { poaEmployeeName: e.target.value || null }, `poa_emp_${p.id}`)}
+                          >
+                            <option value="">-- На кого Д-1 --</option>
+                            {users.map((u: any) => (
+                              <option key={u.id} value={u.name}>{u.name}</option>
+                            ))}
+                          </select>
+                        </div>
                       </div>
                     )}
 
@@ -2575,6 +2643,34 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
                       showToast('📎 Файл счета сжат и загружен', 'info');
                     }}
                   />
+                </div>
+              </div>
+              <div style={{ padding: '10px', borderRadius: '8px', background: 'rgba(139,92,246,0.08)', border: '1px solid rgba(139,92,246,0.25)', display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                <label style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '0.8rem', cursor: 'pointer' }}>
+                  <input type="checkbox" checked={multiInvFirstTime} onChange={(e) => setMultiInvFirstTime(e.target.checked)} />
+                  Покупка у этого поставщика первый раз
+                </label>
+                {multiInvFirstTime && (
+                  <input
+                    className="form-input"
+                    placeholder="Адрес ЭДО поставщика"
+                    value={multiInvEdoAddress}
+                    onChange={(e) => setMultiInvEdoAddress(e.target.value)}
+                  />
+                )}
+                <select className="form-select" value={multiInvPoaEmployee} onChange={(e) => setMultiInvPoaEmployee(e.target.value)}>
+                  <option value="">-- На кого выписывать доверенность Д-1 --</option>
+                  {users.map((u: any) => (
+                    <option key={u.id} value={u.name}>{u.name}</option>
+                  ))}
+                </select>
+                <div style={{ display: 'flex', gap: '8px' }}>
+                  <button type="button" onClick={() => setMultiInvPoaMethod('STANDARD')} className="inline-btn" style={{ flex: 1, background: multiInvPoaMethod === 'STANDARD' ? '#8b5cf6' : 'rgba(255,255,255,0.06)', color: '#fff', fontSize: '0.75rem' }}>
+                    Общепринятый вариант
+                  </button>
+                  <button type="button" onClick={() => setMultiInvPoaMethod('EDO')} className="inline-btn" style={{ flex: 1, background: multiInvPoaMethod === 'EDO' ? '#0ea5e9' : 'rgba(255,255,255,0.06)', color: '#fff', fontSize: '0.75rem' }}>
+                    По ЭДО
+                  </button>
                 </div>
               </div>
               {multiInvoiceModalPurchase.items && multiInvoiceModalPurchase.items.length > 0 && (

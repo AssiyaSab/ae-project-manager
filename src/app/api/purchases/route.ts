@@ -650,12 +650,17 @@ export async function PATCH(request: Request) {
             const accountants = await prisma.user.findMany({
               where: { role: { in: ['ACCOUNTANT', 'ADMIN'] }, telegramId: { not: null } }
             });
+            const poaMethodLabel = updated.poaDeliveryMethod === 'EDO'
+              ? `По ЭДО${updated.supplierEdoAddress ? ` (${updated.supplierEdoAddress})` : ''}`
+              : 'Общепринятый вариант';
             const accMsg = `✅ *Счет по заявке #${updated.id} оплачен!*\n\n` +
-              `*Проект:* ${updated.project?.name}\n` +
+              `*Проект:* ${updated.project?.name || 'Без проекта'}\n` +
               `*ТМЦ:* ${updated.title}\n` +
               `*Поставщик:* ${updated.supplierName || 'Поставщик'}\n` +
-              `*Сумма:* ${updated.amount.toLocaleString('ru-RU')} ₸\n\n` +
-              `👉 Оформите и прикрепите скан доверенности формы Д-1:`;
+              `*Сумма:* ${updated.amount.toLocaleString('ru-RU')} ₸\n` +
+              `*Доверенность на:* ${updated.poaEmployeeName || updated.poaIssuedTo || 'Не указано'}\n` +
+              `*Вид доверенности:* ${poaMethodLabel}\n\n` +
+              `👉 Оформите и прикрепите доверенность формы Д-1:`;
             
             const accKeyboard = {
               inline_keyboard: [

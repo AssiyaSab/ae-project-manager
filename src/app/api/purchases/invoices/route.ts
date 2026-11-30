@@ -15,7 +15,18 @@ export async function POST(request: Request) {
 
   try {
     const body = await request.json();
-    const { purchaseId, supplierName, invoiceNumber, amount, fileUrl, itemIds } = body;
+    const {
+      purchaseId,
+      supplierName,
+      invoiceNumber,
+      amount,
+      fileUrl,
+      itemIds,
+      isFirstTimeSupplier,
+      supplierEdoAddress,
+      poaEmployeeName,
+      poaDeliveryMethod,
+    } = body;
 
     if (!purchaseId || !amount || Number(amount) <= 0) {
       return NextResponse.json({ error: 'Укажите заявку и положительную сумму счета' }, { status: 400 });
@@ -39,6 +50,18 @@ export async function POST(request: Request) {
         status: 'PENDING_APPROVAL',
       },
     });
+
+    const parentPoaUpdate: any = {};
+    if (isFirstTimeSupplier !== undefined) parentPoaUpdate.isFirstTimeSupplier = Boolean(isFirstTimeSupplier);
+    if (supplierEdoAddress !== undefined) parentPoaUpdate.supplierEdoAddress = supplierEdoAddress ? String(supplierEdoAddress).trim() : null;
+    if (poaEmployeeName !== undefined) parentPoaUpdate.poaEmployeeName = poaEmployeeName ? String(poaEmployeeName).trim() : null;
+    if (poaDeliveryMethod !== undefined) parentPoaUpdate.poaDeliveryMethod = poaDeliveryMethod === 'EDO' ? 'EDO' : 'STANDARD';
+    if (Object.keys(parentPoaUpdate).length > 0) {
+      await prisma.purchaseRequest.update({
+        where: { id: Number(purchaseId) },
+        data: parentPoaUpdate,
+      });
+    }
 
     if (Array.isArray(itemIds) && itemIds.length > 0) {
       await prisma.purchaseItem.updateMany({

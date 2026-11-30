@@ -40,7 +40,7 @@ export default function AccountingTab({ currentUser, projects, users }: any) {
     setSelectedPurchaseForPoa(purchase);
     setPoaNumber(purchase.poaNumber || `№ ${purchase.id}-Д`);
     setPoaDate(purchase.poaDate ? new Date(purchase.poaDate).toISOString().split('T')[0] : new Date().toISOString().split('T')[0]);
-    setPoaIssuedTo(purchase.poaIssuedTo || purchase.supplyUser?.name || '');
+    setPoaIssuedTo(purchase.poaIssuedTo || purchase.poaEmployeeName || purchase.supplyUser?.name || '');
     setPoaFileUrl(purchase.poaFileUrl || '');
   };
 
@@ -641,7 +641,7 @@ export default function AccountingTab({ currentUser, projects, users }: any) {
               </tr>
             </thead>
             <tbody>
-              {purchases.filter(p => ['PAID_AND_ORDERED', 'POA_ISSUED', 'IN_TRANSIT', 'DELIVERED'].includes(p.status)).map(p => (
+              {purchases.filter(p => ['PAID_AND_ORDERED', 'PAID', 'POA_ISSUED', 'IN_TRANSIT', 'PARTIALLY_DELIVERED', 'DELIVERED'].includes(p.status)).map(p => (
                 <tr key={p.id} style={{ borderBottom: '1px solid var(--border-color)' }}>
                   <td style={{ padding: '10px' }}>
                     <div style={{ fontWeight: 'bold' }}>#{p.id}</div>
@@ -660,11 +660,30 @@ export default function AccountingTab({ currentUser, projects, users }: any) {
                   </td>
                   <td style={{ padding: '10px', textAlign: 'center' }}>
                     {p.status === 'PAID_AND_ORDERED' && <span style={{ padding: '3px 8px', borderRadius: '4px', fontSize: '11px', background: '#f59e0b20', color: '#fbbf24', border: '1px solid #f59e0b40' }}>Оплачен (Нужна Д-1)</span>}
+                    {p.status === 'PAID' && <span style={{ padding: '3px 8px', borderRadius: '4px', fontSize: '11px', background: '#f59e0b20', color: '#fbbf24', border: '1px solid #f59e0b40' }}>Оплачен (Нужна Д-1)</span>}
                     {p.status === 'POA_ISSUED' && <span style={{ padding: '3px 8px', borderRadius: '4px', fontSize: '11px', background: '#8b5cf620', color: '#a78bfa', border: '1px solid #8b5cf640' }}>Доверенность выдана</span>}
-                    {p.status === 'IN_TRANSIT' && <span style={{ padding: '3px 8px', borderRadius: '4px', fontSize: '11px', background: '#3b82f620', color: '#60a5fa', border: '1px solid #3b82f640' }}>Везем на склад</span>}
+                    {p.status === 'IN_TRANSIT' && <span style={{ padding: '3px 8px', borderRadius: '4px', fontSize: '11px', background: '#3b82f620', color: '#60a5fa', border: '1px solid #3b82f640' }}>В пути</span>}
+                    {p.status === 'PARTIALLY_DELIVERED' && <span style={{ padding: '3px 8px', borderRadius: '4px', fontSize: '11px', background: '#f59e0b20', color: '#fbbf24', border: '1px solid #f59e0b40' }}>Частично на складе</span>}
                     {p.status === 'DELIVERED' && <span style={{ padding: '3px 8px', borderRadius: '4px', fontSize: '11px', background: '#10b98120', color: '#34d399', border: '1px solid #10b98140' }}>Принято на склад</span>}
                   </td>
                   <td style={{ padding: '10px' }}>
+                    {(p.poaEmployeeName || p.supplierEdoAddress || p.poaDeliveryMethod) && (
+                      <div style={{
+                        marginBottom: '6px',
+                        padding: '4px 8px',
+                        background: 'rgba(147, 51, 234, 0.18)',
+                        border: '1px solid #a855f7',
+                        borderRadius: '6px',
+                        fontSize: '0.73rem',
+                        color: '#e9d5ff',
+                        fontWeight: 600,
+                      }}>
+                        🟣 {p.poaEmployeeName || p.poaIssuedTo || 'Не указано'} |{' '}
+                        {p.poaDeliveryMethod === 'EDO'
+                          ? `По ЭДО${p.supplierEdoAddress ? `: ${p.supplierEdoAddress}` : ''}`
+                          : 'Общепринятый вариант'}
+                      </div>
+                    )}
                     {p.poaNumber ? (
                       <div>
                         <div style={{ fontWeight: 600, color: '#a78bfa' }}>{p.poaNumber} {p.poaDate ? `от ${formatDate(p.poaDate)}` : ''}</div>
@@ -685,7 +704,7 @@ export default function AccountingTab({ currentUser, projects, users }: any) {
                     )}
                   </td>
                   <td style={{ padding: '10px', textAlign: 'right' }}>
-                    {p.status === 'PAID_AND_ORDERED' ? (
+                    {(p.status === 'PAID_AND_ORDERED' || p.status === 'PAID') ? (
                       <button 
                         onClick={() => openPoaModal(p)} 
                         className="inline-btn"
@@ -706,7 +725,7 @@ export default function AccountingTab({ currentUser, projects, users }: any) {
                   </td>
                 </tr>
               ))}
-              {purchases.filter(p => ['PAID_AND_ORDERED', 'POA_ISSUED', 'IN_TRANSIT', 'DELIVERED'].includes(p.status)).length === 0 && (
+              {purchases.filter(p => ['PAID_AND_ORDERED', 'PAID', 'POA_ISSUED', 'IN_TRANSIT', 'PARTIALLY_DELIVERED', 'DELIVERED'].includes(p.status)).length === 0 && (
                 <tr>
                   <td colSpan={7} style={{ padding: '20px', textAlign: 'center', color: 'var(--text-muted)' }}>
                     Нет оплаченных счетов, требующих оформления доверенности.
@@ -799,6 +818,14 @@ export default function AccountingTab({ currentUser, projects, users }: any) {
               <div>По закупке: <strong>#{selectedPurchaseForPoa.id} — {selectedPurchaseForPoa.title}</strong></div>
               <div>Поставщик: <strong>{selectedPurchaseForPoa.supplierName || 'Поставщик'}</strong> (Счет №{selectedPurchaseForPoa.invoiceNumber || 'б/н'})</div>
               <div>Сумма: <strong>{selectedPurchaseForPoa.amount.toLocaleString()} ₸</strong></div>
+              {(selectedPurchaseForPoa.poaEmployeeName || selectedPurchaseForPoa.poaDeliveryMethod) && (
+                <div style={{ marginTop: '4px', padding: '5px 8px', borderRadius: '6px', background: 'rgba(147, 51, 234, 0.18)', border: '1px solid #a855f7', color: '#e9d5ff' }}>
+                  🟣 Доверенность на: <strong>{selectedPurchaseForPoa.poaEmployeeName || 'Не указано'}</strong> |{' '}
+                  {selectedPurchaseForPoa.poaDeliveryMethod === 'EDO'
+                    ? `По ЭДО${selectedPurchaseForPoa.supplierEdoAddress ? `: ${selectedPurchaseForPoa.supplierEdoAddress}` : ''}`
+                    : 'Общепринятый вариант'}
+                </div>
+              )}
             </div>
 
             <form onSubmit={handleSavePoa} style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
