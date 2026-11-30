@@ -48,11 +48,25 @@ export default function TripsTab({ currentUser, projects, users }: any) {
   const [inWorkAccommodationCost, setInWorkAccommodationCost] = useState('');
   const [inWorkBudget, setInWorkBudget] = useState('');
 
+  const printPageStyle = `
+    @page { size: A4; margin: 12mm; }
+    html, body {
+      background: #ffffff !important;
+      background-color: #ffffff !important;
+      background-image: none !important;
+      color: #000000 !important;
+      color-scheme: light !important;
+      margin: 0 !important;
+      padding: 0 !important;
+    }
+  `;
+
   const tripPrintRef = useRef(null);
   const [activeTripForPrint, setActiveTripForPrint] = useState<any>(null);
   const handlePrintTrip = useReactToPrint({
     contentRef: tripPrintRef,
     documentTitle: 'Prikaz_O_Komandirovanii',
+    pageStyle: printPageStyle,
   });
 
   const generateTripPDF = (trip: any) => {
@@ -67,6 +81,7 @@ export default function TripsTab({ currentUser, projects, users }: any) {
   const handlePrintTripCert = useReactToPrint({
     contentRef: tripCertPrintRef,
     documentTitle: `Komandirovochnoe_Udostoverenie_${activeTripForCertPrint?.id || ''}`,
+    pageStyle: printPageStyle,
   });
 
   const generateTripCertificatePDF = (trip: any) => {
@@ -81,6 +96,7 @@ export default function TripsTab({ currentUser, projects, users }: any) {
   const handlePrintTripReq = useReactToPrint({
     contentRef: tripRequestPrintRef,
     documentTitle: `Zayavka_Na_Komandirovanie_${activeTripForReqPrint?.id || ''}`,
+    pageStyle: printPageStyle,
   });
 
   const generateTripRequestPDF = (trip: any) => {

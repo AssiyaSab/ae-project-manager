@@ -21,8 +21,8 @@ const PrintTripOrder = forwardRef<HTMLDivElement, PrintTripOrderProps>(({ trip }
   const isApproved = ['APPROVED_BY_DIRECTOR', 'DOCS_READY', 'PAID', 'DOCS_SUBMITTED', 'APPROVED_FOR_PAYMENT', 'APPROVED', 'COMPLETED'].includes(trip.status);
 
   return (
-    <div ref={ref} style={{ padding: '15px 20px', fontFamily: '"Times New Roman", Times, serif', color: '#000', backgroundColor: '#fff', width: '100%', maxWidth: '185mm', margin: '0 auto', boxSizing: 'border-box', position: 'relative' }}>
-      <style>{`@media print { @page { size: A4; margin: 12mm; } }`}</style>
+    <div ref={ref} style={{ padding: '15px 20px', fontFamily: '"Times New Roman", Times, serif', color: '#000', backgroundColor: '#fff', width: '100%', maxWidth: '185mm', minHeight: '270mm', margin: '0 auto', boxSizing: 'border-box', position: 'relative' }}>
+      <style>{`@media print { @page { size: A4; margin: 12mm; } html, body { background: #fff !important; color-scheme: light !important; } }`}</style>
       <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '20px', textAlign: 'center', fontWeight: 'bold' }}>
         <div style={{ width: '45%' }}>
           <div>ТОО</div>

@@ -925,9 +925,15 @@ body {
 
 
 @media print {
+  :root,
+  [data-theme='dark'],
+  [data-theme='light'],
   html,
   body,
   .app-container {
+    --bg-primary: #ffffff !important;
+    --bg-secondary: #ffffff !important;
+    color-scheme: light !important;
     background: #ffffff !important;
     background-color: #ffffff !important;
     background-image: none !important;
