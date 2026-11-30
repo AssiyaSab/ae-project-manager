@@ -23,15 +23,6 @@ const PrintTripOrder = forwardRef<HTMLDivElement, PrintTripOrderProps>(({ trip }
   return (
     <div ref={ref} style={{ padding: '15px 20px', fontFamily: '"Times New Roman", Times, serif', color: '#000', backgroundColor: '#fff', width: '100%', maxWidth: '185mm', margin: '0 auto', boxSizing: 'border-box', position: 'relative' }}>
       <style>{`@media print { @page { size: A4; margin: 12mm; } }`}</style>
-      {isApproved && (
-        <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: '12px' }}>
-          <div style={{ border: '2px solid #16a34a', backgroundColor: '#f0fdf4', borderRadius: '6px', padding: '6px 12px', color: '#15803d', fontSize: '10.5px', lineHeight: 1.3, textAlign: 'center', fontFamily: 'Arial, sans-serif' }}>
-            <div style={{ fontWeight: 'bold', fontSize: '11.5px', letterSpacing: '0.8px' }}>ОДОБРЕНО ДИРЕКТОРОМ</div>
-            <div style={{ fontWeight: 'bold' }}>Быкаев К.Ж.</div>
-            <div>Дата: {approvedDateStr}</div>
-          </div>
-        </div>
-      )}
       <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '20px', textAlign: 'center', fontWeight: 'bold' }}>
         <div style={{ width: '45%' }}>
           <div>ТОО</div>
@@ -76,7 +67,16 @@ const PrintTripOrder = forwardRef<HTMLDivElement, PrintTripOrderProps>(({ trip }
         <div style={{ fontWeight: 'bold' }}>Директор ___________________</div>
         <div style={{ fontWeight: 'bold' }}>К.Ж. Быкаев</div>
       </div>
-      <div style={{ marginTop: '24px', fontWeight: 'bold' }}>М.П.</div>
+      <div style={{ marginTop: '24px', display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: '16px' }}>
+        <div style={{ fontWeight: 'bold' }}>М.П.</div>
+        {isApproved && (
+          <div style={{ border: '2px solid #16a34a', backgroundColor: '#f0fdf4', borderRadius: '6px', padding: '8px 14px', color: '#15803d', fontSize: '10.5px', lineHeight: 1.35, textAlign: 'center', fontFamily: 'Arial, sans-serif' }}>
+            <div style={{ fontWeight: 'bold', fontSize: '12px', letterSpacing: '0.8px' }}>ОДОБРЕНО ДИРЕКТОРОМ</div>
+            <div style={{ fontWeight: 'bold', fontSize: '11.5px', marginTop: '2px' }}>Быкаев К.Ж.</div>
+            <div style={{ marginTop: '2px' }}>Дата: {approvedDateStr}</div>
+          </div>
+        )}
+      </div>
     </div>
   );
 });
