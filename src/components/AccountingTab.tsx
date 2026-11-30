@@ -667,21 +667,21 @@ export default function AccountingTab({ currentUser, projects, users }: any) {
                     {p.status === 'DELIVERED' && <span style={{ padding: '3px 8px', borderRadius: '4px', fontSize: '11px', background: '#10b98120', color: '#34d399', border: '1px solid #10b98140' }}>Принято на склад</span>}
                   </td>
                   <td style={{ padding: '10px' }}>
-                    {(p.poaEmployeeName || p.supplierEdoAddress || p.poaDeliveryMethod) && (
+                    {Boolean(p.poaEmployeeName || p.poaDeliveryMethod) && (
                       <div style={{
                         marginBottom: '6px',
-                        padding: '4px 8px',
-                        background: 'rgba(147, 51, 234, 0.18)',
+                        padding: '6px 9px',
+                        background: '#3b0764',
                         border: '1px solid #a855f7',
                         borderRadius: '6px',
-                        fontSize: '0.73rem',
-                        color: '#e9d5ff',
+                        fontSize: '0.74rem',
+                        color: '#f3e8ff',
                         fontWeight: 600,
                       }}>
-                        🟣 {p.poaEmployeeName || p.poaIssuedTo || 'Не указано'} |{' '}
+                        🟣 {p.poaEmployeeName ? `Доверенность на: ${p.poaEmployeeName}` : 'Доверенность Д-1'} |{' '}
                         {p.poaDeliveryMethod === 'EDO'
-                          ? `По ЭДО${p.supplierEdoAddress ? `: ${p.supplierEdoAddress}` : ''}`
-                          : 'Общепринятый вариант'}
+                          ? `По ЭДО (${p.supplierEdoAddress || 'адрес ЭДО не указан'})`
+                          : 'Общепринятый вариант (бумажный)'}
                       </div>
                     )}
                     {p.poaNumber ? (
@@ -818,12 +818,12 @@ export default function AccountingTab({ currentUser, projects, users }: any) {
               <div>По закупке: <strong>#{selectedPurchaseForPoa.id} — {selectedPurchaseForPoa.title}</strong></div>
               <div>Поставщик: <strong>{selectedPurchaseForPoa.supplierName || 'Поставщик'}</strong> (Счет №{selectedPurchaseForPoa.invoiceNumber || 'б/н'})</div>
               <div>Сумма: <strong>{selectedPurchaseForPoa.amount.toLocaleString()} ₸</strong></div>
-              {(selectedPurchaseForPoa.poaEmployeeName || selectedPurchaseForPoa.poaDeliveryMethod) && (
-                <div style={{ marginTop: '4px', padding: '5px 8px', borderRadius: '6px', background: 'rgba(147, 51, 234, 0.18)', border: '1px solid #a855f7', color: '#e9d5ff' }}>
-                  🟣 Доверенность на: <strong>{selectedPurchaseForPoa.poaEmployeeName || 'Не указано'}</strong> |{' '}
+              {Boolean(selectedPurchaseForPoa.poaEmployeeName || selectedPurchaseForPoa.poaDeliveryMethod) && (
+                <div style={{ marginTop: '4px', padding: '6px 9px', borderRadius: '6px', background: '#3b0764', border: '1px solid #a855f7', color: '#f3e8ff', fontWeight: 600 }}>
+                  🟣 {selectedPurchaseForPoa.poaEmployeeName ? `Доверенность на: ${selectedPurchaseForPoa.poaEmployeeName}` : 'Доверенность Д-1'} |{' '}
                   {selectedPurchaseForPoa.poaDeliveryMethod === 'EDO'
-                    ? `По ЭДО${selectedPurchaseForPoa.supplierEdoAddress ? `: ${selectedPurchaseForPoa.supplierEdoAddress}` : ''}`
-                    : 'Общепринятый вариант'}
+                    ? `По ЭДО (${selectedPurchaseForPoa.supplierEdoAddress || 'адрес ЭДО не указан'})`
+                    : 'Общепринятый вариант (бумажный)'}
                 </div>
               )}
             </div>
