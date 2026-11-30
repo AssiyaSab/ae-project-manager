@@ -1,17 +1,32 @@
-export const DEFAULT_RATE_TIER_3MRP = 12975; // 3 МРП: Быкаев Канат, Быкаев Жанат, Канабеков Ерлик
-export const DEFAULT_RATE_TIER_SENIOR = 10000; // 10 000 ₸: Ражапов Мырзабек, Ан Александр
-export const DEFAULT_RATE_TIER_STANDARD = 8400; // 8 400 ₸: Остальные сотрудники
+export const DEFAULT_RATE_TIER_3MRP = 12975; // 3 МРП
+export const DEFAULT_RATE_TIER_SENIOR = 10000; // Спец. ставка
+export const DEFAULT_RATE_TIER_STANDARD = 8400; // Остальные сотрудники
+
+export const DEFAULT_TIER_3MRP_EMPLOYEES = [
+  'Быкаев Канат',
+  'Быкаев Жанат',
+  'Канабеков Ерлик',
+];
+
+export const DEFAULT_TIER_SENIOR_EMPLOYEES = [
+  'Ражапов Мырзабек',
+  'Ан Александр',
+];
 
 export interface TripRates {
   tier3MrpRate: number;
   tierSeniorRate: number;
   standardRate: number;
+  tier3MrpEmployees?: string[];
+  tierSeniorEmployees?: string[];
 }
 
 export const DEFAULT_TRIP_RATES: TripRates = {
   tier3MrpRate: DEFAULT_RATE_TIER_3MRP,
   tierSeniorRate: DEFAULT_RATE_TIER_SENIOR,
   standardRate: DEFAULT_RATE_TIER_STANDARD,
+  tier3MrpEmployees: DEFAULT_TIER_3MRP_EMPLOYEES,
+  tierSeniorEmployees: DEFAULT_TIER_SENIOR_EMPLOYEES,
 };
 
 function normalizeName(name?: string | null): string {
@@ -20,6 +35,22 @@ function normalizeName(name?: string | null): string {
     .replace(/ё/g, 'е')
     .replace(/\s+/g, ' ')
     .trim();
+}
+
+function matchesEmployeeList(normalizedEmp: string, list: string[]): boolean {
+  const empWords = normalizedEmp.split(/[\s.,]+/).filter(Boolean);
+  for (const entry of list) {
+    const normEntry = normalizeName(entry);
+    if (!normEntry) continue;
+    if (normalizedEmp === normEntry || normalizedEmp.includes(normEntry)) return true;
+    const entryWords = normEntry.split(/[\s.,]+/).filter(Boolean);
+    if (entryWords.length >= 2 && entryWords.every((w) => empWords.includes(w))) return true;
+    // Also support "Фамилия И.О." matching "Фамилия Имя"
+    if (entryWords.length >= 2 && empWords.length >= 2) {
+      if (empWords[0] === entryWords[0] && empWords[1][0] === entryWords[1][0]) return true;
+    }
+  }
+  return false;
 }
 
 export function getEmployeeDailyAllowanceRate(
@@ -36,31 +67,20 @@ export function getEmployeeDailyAllowanceRate(
   const n = normalizeName(employeeName);
   if (!n) return standardRate;
 
-  // Группа 1: 3 МРП (12 975 ₸) — Быкаев Канат, Быкаев Жанат, Канабеков Ерлик
-  const isBykaevKanat =
-    n.includes('быкаев') && (n.includes('канат') || /\bк\.(\s*ж\.?)?/.test(n));
-  const isBykaevZhanat =
-    n.includes('быкаев') && (n.includes('жанат') || /\bж\./.test(n));
-  const isKanabekovErlik =
-    n.includes('канабеков') && (n.includes('ерлик') || /\bе\./.test(n));
-
-  if (isBykaevKanat || isBykaevZhanat || isKanabekovErlik) {
+  const tier3List = Array.isArray(rates?.tier3MrpEmployees)
+    ? rates!.tier3MrpEmployees!
+    : DEFAULT_TIER_3MRP_EMPLOYEES;
+  if (matchesEmployeeList(n, tier3List)) {
     return tier3MrpRate;
   }
 
-  // Группа 2: 10 000 ₸ — Ражапов Мырзабек, Ан Александр
-  const isRazhapovMyrzabek =
-    n.includes('ражапов') && (n.includes('мырзабек') || /\bм\./.test(n));
-  const words = n.split(/[\s.,]+/).filter(Boolean);
-  const hasSurnameAn = words.includes('ан');
-  const isAnAlexander =
-    hasSurnameAn && (n.includes('александр') || words.includes('а'));
-
-  if (isRazhapovMyrzabek || isAnAlexander) {
+  const tierSeniorList = Array.isArray(rates?.tierSeniorEmployees)
+    ? rates!.tierSeniorEmployees!
+    : DEFAULT_TIER_SENIOR_EMPLOYEES;
+  if (matchesEmployeeList(n, tierSeniorList)) {
     return tierSeniorRate;
   }
 
-  // Группа 3: Остальные — 8 400 ₸
   return standardRate;
 }
 

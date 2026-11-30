@@ -31,6 +31,12 @@ export async function PATCH(request: Request) {
     const tier3MrpRate = Number(body.tier3MrpRate);
     const tierSeniorRate = Number(body.tierSeniorRate);
     const standardRate = Number(body.standardRate);
+    const tier3MrpEmployees: string[] | undefined = Array.isArray(body.tier3MrpEmployees)
+      ? Array.from(new Set(body.tier3MrpEmployees.map((s: any) => String(s).trim()).filter(Boolean)))
+      : undefined;
+    const tierSeniorEmployees: string[] | undefined = Array.isArray(body.tierSeniorEmployees)
+      ? Array.from(new Set(body.tierSeniorEmployees.map((s: any) => String(s).trim()).filter(Boolean)))
+      : undefined;
 
     if (
       !tier3MrpRate ||
@@ -46,7 +52,7 @@ export async function PATCH(request: Request) {
       );
     }
 
-    await Promise.all([
+    const upserts = [
       prisma.systemSetting.upsert({
         where: { key: 'TRIP_RATE_TIER_3MRP' },
         update: { value: String(tier3MrpRate) },
@@ -62,7 +68,28 @@ export async function PATCH(request: Request) {
         update: { value: String(standardRate) },
         create: { key: 'TRIP_RATE_STANDARD', value: String(standardRate) },
       }),
-    ]);
+    ];
+
+    if (tier3MrpEmployees !== undefined) {
+      upserts.push(
+        prisma.systemSetting.upsert({
+          where: { key: 'TRIP_TIER_3MRP_EMPLOYEES' },
+          update: { value: JSON.stringify(tier3MrpEmployees) },
+          create: { key: 'TRIP_TIER_3MRP_EMPLOYEES', value: JSON.stringify(tier3MrpEmployees) },
+        })
+      );
+    }
+    if (tierSeniorEmployees !== undefined) {
+      upserts.push(
+        prisma.systemSetting.upsert({
+          where: { key: 'TRIP_TIER_SENIOR_EMPLOYEES' },
+          update: { value: JSON.stringify(tierSeniorEmployees) },
+          create: { key: 'TRIP_TIER_SENIOR_EMPLOYEES', value: JSON.stringify(tierSeniorEmployees) },
+        })
+      );
+    }
+
+    await Promise.all(upserts);
 
     await createAuditLog(
       user.id,
@@ -70,7 +97,8 @@ export async function PATCH(request: Request) {
       `Обновлены нормы суточных: 3 МРП = ${tier3MrpRate} ₸, спец. ставка = ${tierSeniorRate} ₸, остальные = ${standardRate} ₸`
     );
 
-    return NextResponse.json({ tier3MrpRate, tierSeniorRate, standardRate });
+    const updated = await getTripRatesFromDb();
+    return NextResponse.json(updated);
   } catch (error) {
     console.error('PATCH /api/trips/settings error:', error);
     return NextResponse.json({ error: 'Failed to update trip rates' }, { status: 500 });

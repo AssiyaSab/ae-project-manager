@@ -12,6 +12,8 @@ import { uploadFileCompressed } from '@/lib/imageCompression';
 import { PRINT_PAGE_STYLE } from '@/lib/printStyles';
 import {
   DEFAULT_TRIP_RATES,
+  DEFAULT_TIER_3MRP_EMPLOYEES,
+  DEFAULT_TIER_SENIOR_EMPLOYEES,
   TripRates,
   calculateTripBudget,
 } from '@/lib/tripRules';
@@ -29,6 +31,10 @@ export default function TripsTab({ currentUser, projects, users }: any) {
   const [editTier3MrpRate, setEditTier3MrpRate] = useState<string>(String(DEFAULT_TRIP_RATES.tier3MrpRate));
   const [editTierSeniorRate, setEditTierSeniorRate] = useState<string>(String(DEFAULT_TRIP_RATES.tierSeniorRate));
   const [editStandardRate, setEditStandardRate] = useState<string>(String(DEFAULT_TRIP_RATES.standardRate));
+  const [editTier3Employees, setEditTier3Employees] = useState<string[]>(DEFAULT_TIER_3MRP_EMPLOYEES);
+  const [editTierSeniorEmployees, setEditTierSeniorEmployees] = useState<string[]>(DEFAULT_TIER_SENIOR_EMPLOYEES);
+  const [newTier3Emp, setNewTier3Emp] = useState('');
+  const [newTierSeniorEmp, setNewTierSeniorEmp] = useState('');
 
   // Поля создания командировки
   const [tripEmployee, setTripEmployee] = useState('');
@@ -153,11 +159,15 @@ export default function TripsTab({ currentUser, projects, users }: any) {
           tier3MrpRate: Number(sData.tier3MrpRate) || DEFAULT_TRIP_RATES.tier3MrpRate,
           tierSeniorRate: Number(sData.tierSeniorRate) || DEFAULT_TRIP_RATES.tierSeniorRate,
           standardRate: Number(sData.standardRate) || DEFAULT_TRIP_RATES.standardRate,
+          tier3MrpEmployees: Array.isArray(sData.tier3MrpEmployees) ? sData.tier3MrpEmployees : DEFAULT_TIER_3MRP_EMPLOYEES,
+          tierSeniorEmployees: Array.isArray(sData.tierSeniorEmployees) ? sData.tierSeniorEmployees : DEFAULT_TIER_SENIOR_EMPLOYEES,
         };
         setRates(nextRates);
         setEditTier3MrpRate(String(nextRates.tier3MrpRate));
         setEditTierSeniorRate(String(nextRates.tierSeniorRate));
         setEditStandardRate(String(nextRates.standardRate));
+        setEditTier3Employees(nextRates.tier3MrpEmployees || DEFAULT_TIER_3MRP_EMPLOYEES);
+        setEditTierSeniorEmployees(nextRates.tierSeniorEmployees || DEFAULT_TIER_SENIOR_EMPLOYEES);
       }
     } catch (e) {
       console.error(e);
@@ -228,6 +238,8 @@ export default function TripsTab({ currentUser, projects, users }: any) {
           tier3MrpRate: Number(editTier3MrpRate),
           tierSeniorRate: Number(editTierSeniorRate),
           standardRate: Number(editStandardRate),
+          tier3MrpEmployees: editTier3Employees,
+          tierSeniorEmployees: editTierSeniorEmployees,
         }),
       });
       const data = await res.json();
@@ -741,27 +753,99 @@ export default function TripsTab({ currentUser, projects, users }: any) {
         </div>
       </div>
 
-      {/* Модальное окно настройки ставок суточных (ADMIN / CHIEF_ACCOUNTANT) */}
-      {showRatesModal && (
-        <div style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, background: 'rgba(0,0,0,0.8)', display: 'flex', justifyContent: 'center', alignItems: 'center', zIndex: 1000 }}>
-          <div className="form-card" style={{ width: '440px', background: '#151b26' }}>
+      {/* Модальное окно настройки ставок суточных (ТОЛЬКО ADMIN / Бухгалтерия) */}
+      {showRatesModal && isAccountingOrAdmin && (
+        <div style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, background: 'rgba(0,0,0,0.8)', display: 'flex', justifyContent: 'center', alignItems: 'center', zIndex: 1000, padding: '16px' }}>
+          <div className="form-card" style={{ width: '520px', maxWidth: '100%', maxHeight: '90vh', overflowY: 'auto', background: '#151b26' }}>
             <h3 style={{ marginTop: 0, marginBottom: '15px' }}>⚙️ Нормы суточных компании</h3>
-            <form onSubmit={handleSaveRates} style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
-              <div>
-                <label style={{ display: 'block', fontSize: '0.8rem', color: 'var(--text-muted)', marginBottom: '5px' }}>
-                  3 МРП — Быкаев Канат, Быкаев Жанат, Канабеков Ерлик (₸ / сутки)
+            <form onSubmit={handleSaveRates} style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+              <div style={{ padding: '12px', borderRadius: '8px', background: 'rgba(59, 130, 246, 0.08)', border: '1px solid rgba(59, 130, 246, 0.25)' }}>
+                <label style={{ display: 'block', fontSize: '0.82rem', color: '#93c5fd', fontWeight: 700, marginBottom: '6px' }}>
+                  Уровень 1 (3 МРП, ₸ / сутки)
                 </label>
                 <input className="form-input" type="number" min="1" value={editTier3MrpRate} onChange={(e) => setEditTier3MrpRate(e.target.value)} required />
+                <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', marginTop: '8px' }}>
+                  {editTier3Employees.map((emp) => (
+                    <span key={emp} style={{ display: 'inline-flex', alignItems: 'center', gap: '5px', fontSize: '0.75rem', padding: '3px 8px', borderRadius: '999px', background: 'rgba(59, 130, 246, 0.2)', color: '#e0f2fe', border: '1px solid rgba(59, 130, 246, 0.4)' }}>
+                      {emp}
+                      <button
+                        type="button"
+                        onClick={() => setEditTier3Employees((prev) => prev.filter((x) => x !== emp))}
+                        style={{ background: 'transparent', border: 'none', color: '#f87171', cursor: 'pointer', padding: 0, fontWeight: 700 }}
+                        title="Убрать из уровня 1"
+                      >
+                        ✕
+                      </button>
+                    </span>
+                  ))}
+                </div>
+                <div style={{ display: 'flex', gap: '6px', marginTop: '8px' }}>
+                  <select className="form-select" value={newTier3Emp} onChange={(e) => setNewTier3Emp(e.target.value)} style={{ flex: 1, fontSize: '0.78rem', padding: '4px 8px' }}>
+                    <option value="">-- Выбрать сотрудника для уровня 1 --</option>
+                    {users.filter((u: any) => !editTier3Employees.includes(u.name)).map((u: any) => (
+                      <option key={u.id} value={u.name}>{u.name}</option>
+                    ))}
+                  </select>
+                  <button
+                    type="button"
+                    className="inline-btn"
+                    style={{ background: '#3b82f6', color: '#fff', fontSize: '0.76rem', padding: '4px 10px' }}
+                    onClick={() => {
+                      if (!newTier3Emp) return;
+                      setEditTier3Employees((prev) => (prev.includes(newTier3Emp) ? prev : [...prev, newTier3Emp]));
+                      setNewTier3Emp('');
+                    }}
+                  >
+                    + Добавить
+                  </button>
+                </div>
               </div>
-              <div>
-                <label style={{ display: 'block', fontSize: '0.8rem', color: 'var(--text-muted)', marginBottom: '5px' }}>
-                  Спец. ставка — Ражапов Мырзабек, Ан Александр (₸ / сутки)
+
+              <div style={{ padding: '12px', borderRadius: '8px', background: 'rgba(168, 85, 247, 0.08)', border: '1px solid rgba(168, 85, 247, 0.25)' }}>
+                <label style={{ display: 'block', fontSize: '0.82rem', color: '#d8b4fe', fontWeight: 700, marginBottom: '6px' }}>
+                  Уровень 2 (Спец. ставка, ₸ / сутки)
                 </label>
                 <input className="form-input" type="number" min="1" value={editTierSeniorRate} onChange={(e) => setEditTierSeniorRate(e.target.value)} required />
+                <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', marginTop: '8px' }}>
+                  {editTierSeniorEmployees.map((emp) => (
+                    <span key={emp} style={{ display: 'inline-flex', alignItems: 'center', gap: '5px', fontSize: '0.75rem', padding: '3px 8px', borderRadius: '999px', background: 'rgba(168, 85, 247, 0.2)', color: '#f3e8ff', border: '1px solid rgba(168, 85, 247, 0.4)' }}>
+                      {emp}
+                      <button
+                        type="button"
+                        onClick={() => setEditTierSeniorEmployees((prev) => prev.filter((x) => x !== emp))}
+                        style={{ background: 'transparent', border: 'none', color: '#f87171', cursor: 'pointer', padding: 0, fontWeight: 700 }}
+                        title="Убрать из уровня 2"
+                      >
+                        ✕
+                      </button>
+                    </span>
+                  ))}
+                </div>
+                <div style={{ display: 'flex', gap: '6px', marginTop: '8px' }}>
+                  <select className="form-select" value={newTierSeniorEmp} onChange={(e) => setNewTierSeniorEmp(e.target.value)} style={{ flex: 1, fontSize: '0.78rem', padding: '4px 8px' }}>
+                    <option value="">-- Выбрать сотрудника для уровня 2 --</option>
+                    {users.filter((u: any) => !editTierSeniorEmployees.includes(u.name)).map((u: any) => (
+                      <option key={u.id} value={u.name}>{u.name}</option>
+                    ))}
+                  </select>
+                  <button
+                    type="button"
+                    className="inline-btn"
+                    style={{ background: '#8b5cf6', color: '#fff', fontSize: '0.76rem', padding: '4px 10px' }}
+                    onClick={() => {
+                      if (!newTierSeniorEmp) return;
+                      setEditTierSeniorEmployees((prev) => (prev.includes(newTierSeniorEmp) ? prev : [...prev, newTierSeniorEmp]));
+                      setNewTierSeniorEmp('');
+                    }}
+                  >
+                    + Добавить
+                  </button>
+                </div>
               </div>
+
               <div>
                 <label style={{ display: 'block', fontSize: '0.8rem', color: 'var(--text-muted)', marginBottom: '5px' }}>
-                  Остальные сотрудники (₸ / сутки)
+                  Уровень 3 — Остальные сотрудники (₸ / сутки)
                 </label>
                 <input className="form-input" type="number" min="1" value={editStandardRate} onChange={(e) => setEditStandardRate(e.target.value)} required />
               </div>
@@ -770,7 +854,7 @@ export default function TripsTab({ currentUser, projects, users }: any) {
                   Отмена
                 </button>
                 <button type="submit" className="btn-submit">
-                  Сохранить нормы
+                  💾 Сохранить нормы
                 </button>
               </div>
             </form>
