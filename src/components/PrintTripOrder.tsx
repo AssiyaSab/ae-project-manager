@@ -21,12 +21,15 @@ const PrintTripOrder = forwardRef<HTMLDivElement, PrintTripOrderProps>(({ trip }
   const isApproved = ['APPROVED_BY_DIRECTOR', 'DOCS_READY', 'PAID', 'DOCS_SUBMITTED', 'APPROVED_FOR_PAYMENT', 'APPROVED', 'COMPLETED'].includes(trip.status);
 
   return (
-    <div ref={ref} style={{ padding: '40px', fontFamily: '"Times New Roman", Times, serif', color: '#000', backgroundColor: '#fff', width: '210mm', minHeight: '297mm', boxSizing: 'border-box', position: 'relative' }}>
+    <div ref={ref} style={{ padding: '15px 20px', fontFamily: '"Times New Roman", Times, serif', color: '#000', backgroundColor: '#fff', width: '100%', maxWidth: '185mm', margin: '0 auto', boxSizing: 'border-box', position: 'relative' }}>
+      <style>{`@media print { @page { size: A4; margin: 12mm; } }`}</style>
       {isApproved && (
-        <div style={{ position: 'absolute', top: '22px', right: '40px', border: '2px solid #047857', borderRadius: '6px', padding: '6px 12px', color: '#047857', fontSize: '10.5px', lineHeight: 1.3, textAlign: 'center', fontFamily: 'Arial, sans-serif' }}>
-          <div style={{ fontWeight: 'bold', fontSize: '12px', letterSpacing: '1px' }}>ОДОБРЕНО</div>
-          <div>Быкаев К.Ж. (ЭЦП/система)</div>
-          <div>Дата: {approvedDateStr}</div>
+        <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: '12px' }}>
+          <div style={{ border: '2px solid #16a34a', backgroundColor: '#f0fdf4', borderRadius: '6px', padding: '6px 12px', color: '#15803d', fontSize: '10.5px', lineHeight: 1.3, textAlign: 'center', fontFamily: 'Arial, sans-serif' }}>
+            <div style={{ fontWeight: 'bold', fontSize: '11.5px', letterSpacing: '0.8px' }}>ОДОБРЕНО ДИРЕКТОРОМ</div>
+            <div style={{ fontWeight: 'bold' }}>Быкаев К.Ж.</div>
+            <div>Дата: {approvedDateStr}</div>
+          </div>
         </div>
       )}
       <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '20px', textAlign: 'center', fontWeight: 'bold' }}>
