@@ -1,6 +1,7 @@
 import type { Metadata, Viewport } from 'next';
 import './globals.css';
 import { ToastProvider } from '@/components/ToastProvider';
+import { AutoUpdater } from '@/components/AutoUpdater';
 
 export const viewport: Viewport = {
   width: 'device-width',
@@ -29,6 +30,7 @@ export default function RootLayout({
       </head>
       <body>
         <ToastProvider>{children}</ToastProvider>
+        <AutoUpdater />
       </body>
     </html>
   );
