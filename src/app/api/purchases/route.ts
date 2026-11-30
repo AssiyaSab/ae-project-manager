@@ -447,8 +447,13 @@ export async function PATCH(request: Request) {
       if ((status === 'PAID_AND_ORDERED' || status === 'PAID' || status === 'PAID_EXPENSE') && !isChiefAccountantUser(user)) {
         return NextResponse.json({ error: 'Только Главный бухгалтер или Директор имеет право подтверждать оплату счетов' }, { status: 403 });
       }
-      if (status === 'POA_ISSUED' && !['ACCOUNTANT', 'CHIEF_ACCOUNTANT', 'ADMIN'].includes(user.role)) {
-        return NextResponse.json({ error: 'Только Бухгалтерия или Директор может оформлять доверенность Д-1' }, { status: 403 });
+      if (status === 'POA_ISSUED' || poaNumber !== undefined || poaFileUrl !== undefined || poaIssuedTo !== undefined || poaDate !== undefined || poaIsEdo !== undefined) {
+        if (!['ACCOUNTANT', 'CHIEF_ACCOUNTANT'].includes(user.role)) {
+          return NextResponse.json({ error: 'Доступно только для бухгалтерии' }, { status: 403 });
+        }
+        if (currentPurchase.requesterId && user.id === currentPurchase.requesterId) {
+          return NextResponse.json({ error: 'Автор заявки не может самостоятельно оформлять доверенность' }, { status: 403 });
+        }
       }
       if (status === 'IN_TRANSIT') {
         if (currentPurchase.isDirectByManager) {
@@ -680,9 +685,13 @@ export async function PATCH(request: Request) {
         if (status === 'PAID_AND_ORDERED' || status === 'PAID' || status === 'PAID_EXPENSE') {
           // Завершаем задачу на оплату счета (DONE)
           await completePaymentTask(updated.id);
-          if (status === 'PAID_AND_ORDERED' || status === 'PAID') {
+          if (updated.status === 'PAID_AND_ORDERED' || updated.status === 'PAID') {
             const accountants = await prisma.user.findMany({
-              where: { role: { in: ['ACCOUNTANT', 'ADMIN'] }, telegramId: { not: null } }
+              where: {
+                role: { in: ['ACCOUNTANT', 'CHIEF_ACCOUNTANT'] },
+                telegramId: { not: null },
+                ...(updated.requesterId ? { id: { not: updated.requesterId } } : {}),
+              }
             });
             const poaMethodLabel = updated.poaDeliveryMethod === 'EDO'
               ? `По ЭДО${updated.supplierEdoAddress ? ` (${updated.supplierEdoAddress})` : ''}`

@@ -13,6 +13,7 @@ export interface BotResponse {
   updatedTask?: any;
   createdAlert?: any;
   isUnregistered?: boolean;
+  alertText?: string;
 }
 
 export const defaultUserKeyboard = {
@@ -476,6 +477,14 @@ export async function handleIncomingBotMessage(
     if (accWizPoaFileLog && accWizPoaFileLog.details) {
       try {
         const data = JSON.parse(accWizPoaFileLog.details);
+        const existingPur = await prisma.purchaseRequest.findUnique({ where: { id: Number(data.purchaseId) } });
+        if (!existingPur || !['ACCOUNTANT', 'CHIEF_ACCOUNTANT'].includes(user.role) || user.id === existingPur.requesterId) {
+          await prisma.auditLog.delete({ where: { id: accWizPoaFileLog.id } }).catch(() => {});
+          return {
+            replyText: '⛔ Оформлять доверенность может только бухгалтер, но не инициатор заявки.',
+            keyboard: defaultUserKeyboard,
+          };
+        }
         const updated = await prisma.purchaseRequest.update({
           where: { id: Number(data.purchaseId) },
           data: {
@@ -1372,6 +1381,14 @@ export async function handleIncomingBotMessage(
   if (accWizPoaLog && accWizPoaLog.details && !cleanText.startsWith('/') && !cleanText.startsWith('pur_') && !cleanText.startsWith('attach_') && !cleanText.startsWith('trip_')) {
     try {
       const data = JSON.parse(accWizPoaLog.details);
+      const existingPur = await prisma.purchaseRequest.findUnique({ where: { id: Number(data.purchaseId) } });
+      if (!existingPur || !['ACCOUNTANT', 'CHIEF_ACCOUNTANT'].includes(user.role) || user.id === existingPur.requesterId) {
+        await prisma.auditLog.delete({ where: { id: accWizPoaLog.id } }).catch(() => {});
+        return {
+          replyText: '⛔ Оформлять доверенность может только бухгалтер, но не инициатор заявки.',
+          keyboard: defaultUserKeyboard,
+        };
+      }
 
       // Extract number: e.g. № 14, №14/2, 14
       const numMatch = cleanText.match(/(?:№|номер)?\s*([0-9А-Яа-яA-Za-z\/-]+)/i);
@@ -1975,7 +1992,16 @@ export async function handleIncomingBotMessage(
         where: { id: purId },
         include: { project: true }
       });
-      if (!pur) return { replyText: '⚠️ Заявка не найдена.' };
+      if (!pur) return { replyText: '', alertText: '⚠️ Заявка не найдена.' };
+      if (!['ACCOUNTANT', 'CHIEF_ACCOUNTANT'].includes(user.role) || user.id === pur.requesterId) {
+        return {
+          replyText: '',
+          alertText: '⛔ Оформлять доверенность может только бухгалтер, но не инициатор заявки',
+        };
+      }
+      if (pur.isService) {
+        return { replyText: '', alertText: '⚠️ Для услуги доверенность Д-1 не оформляется.' };
+      }
 
       await prisma.auditLog.deleteMany({
         where: { userId: user.id, action: { in: ['SUPPLY_WIZ_AMOUNT', 'SUPPLY_WIZ_FILE', 'ACC_WIZ_POA_INFO', 'ACC_WIZ_POA_FILE'] } }
@@ -2288,13 +2314,37 @@ export async function handleIncomingBotMessage(
         }
       }
 
+      // Уведомляем бухгалтерию о необходимости Д-1 (исключая инициатора заявки!)
+      const accountants = await prisma.user.findMany({
+        where: {
+          role: { in: ['ACCOUNTANT', 'CHIEF_ACCOUNTANT'] },
+          telegramId: { not: null },
+          ...(pur.requesterId ? { id: { not: pur.requesterId } } : {}),
+        }
+      });
+      for (const acc of accountants) {
+        if (acc.telegramId && acc.id !== user.id) {
+          await sendTelegramMessage(
+            acc.telegramId,
+            `📜 *Требуется доверенность Д-1 по оплаченной заявке #${pur.id}*\n\n` +
+              `*Проект:* ${pur.project?.name || 'Без проекта'}\n` +
+              `*ТМЦ:* ${pur.title}\n` +
+              `${formatPoaBadgeLine(pur)}`,
+            {
+              parse_mode: 'Markdown',
+              reply_markup: { inline_keyboard: [[{ text: '📜 Прикрепить доверенность', callback_data: `attach_poa_${pur.id}` }]] },
+            }
+          );
+        }
+      }
+
+      const canSelfAttachPoa = ['ACCOUNTANT', 'CHIEF_ACCOUNTANT'].includes(user.role) && user.id !== pur.requesterId;
       return {
-        replyText: `✅ Оплата счета по заявке *#${pur.id}* подтверждена! (${statusBadgeText})\n${formatPoaBadgeLine(pur)}\n\nПри необходимости прикрепите доверенность Д-1:`,
-        keyboard: {
-          inline_keyboard: [
-            [{ text: '📜 Прикрепить доверенность', callback_data: `attach_poa_${pur.id}` }]
-          ]
-        },
+        replyText: `✅ Оплата счета по заявке *#${pur.id}* подтверждена! (${statusBadgeText})\n${formatPoaBadgeLine(pur)}` +
+          (canSelfAttachPoa ? `\n\nПри необходимости прикрепите доверенность Д-1:` : `\n\n⏳ Уведомление об оформлении Д-1 отправлено бухгалтерам.`),
+        keyboard: canSelfAttachPoa
+          ? { inline_keyboard: [[{ text: '📜 Прикрепить доверенность', callback_data: `attach_poa_${pur.id}` }]] }
+          : defaultUserKeyboard,
       };
     }
 

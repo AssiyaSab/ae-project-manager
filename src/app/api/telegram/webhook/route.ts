@@ -119,6 +119,7 @@ export async function POST(req: NextRequest) {
       const username = cq.from?.username;
       const data = cq.data || '';
 
+      let callbackAlertText: string | undefined;
       if (chatId) {
         const response = await handleIncomingBotMessage(
           { telegramId, username },
@@ -128,6 +129,7 @@ export async function POST(req: NextRequest) {
           chatId
         );
 
+        callbackAlertText = response.alertText;
         if (response.replyText) {
           await sendTelegramMessage(chatId, response.replyText, {
             parse_mode: 'Markdown',
@@ -137,7 +139,7 @@ export async function POST(req: NextRequest) {
       }
 
       if (cq.id) {
-        await answerTelegramCallbackQuery(cq.id);
+        await answerTelegramCallbackQuery(cq.id, callbackAlertText, Boolean(callbackAlertText));
       }
 
       return NextResponse.json({ ok: true });

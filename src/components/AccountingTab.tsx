@@ -704,24 +704,47 @@ export default function AccountingTab({ currentUser, projects, users }: any) {
                     )}
                   </td>
                   <td style={{ padding: '10px', textAlign: 'right' }}>
-                    {(p.status === 'PAID_AND_ORDERED' || p.status === 'PAID') ? (
-                      <button 
-                        onClick={() => openPoaModal(p)} 
-                        className="inline-btn"
-                        style={{ background: '#8b5cf6', color: '#fff', fontWeight: 600, padding: '6px 12px' }}
-                      >
-                        📜 Выдать доверенность
-                      </button>
-                    ) : (
-                      <button 
-                        onClick={() => openPoaModal(p)} 
-                        className="inline-btn"
-                        style={{ background: 'rgba(255,255,255,0.05)', color: 'var(--text-muted)', padding: '4px 8px', fontSize: '0.75rem' }}
-                        title="Редактировать данные доверенности"
-                      >
-                        Редакт. Д-1
-                      </button>
-                    )}
+                    {(() => {
+                      const canIssuePoa =
+                        !p.isService &&
+                        !p.poaNumber &&
+                        ['ACCOUNTANT', 'CHIEF_ACCOUNTANT'].includes(currentUser?.role) &&
+                        currentUser?.id !== p.requesterId;
+                      const canEditPoa =
+                        !p.isService &&
+                        Boolean(p.poaNumber) &&
+                        ['ACCOUNTANT', 'CHIEF_ACCOUNTANT'].includes(currentUser?.role) &&
+                        currentUser?.id !== p.requesterId;
+
+                      if (canIssuePoa) {
+                        return (
+                          <button
+                            onClick={() => openPoaModal(p)}
+                            className="inline-btn"
+                            style={{ background: '#8b5cf6', color: '#fff', fontWeight: 600, padding: '6px 12px' }}
+                          >
+                            📜 Выдать доверенность
+                          </button>
+                        );
+                      }
+                      if (canEditPoa) {
+                        return (
+                          <button
+                            onClick={() => openPoaModal(p)}
+                            className="inline-btn"
+                            style={{ background: 'rgba(255,255,255,0.05)', color: 'var(--text-muted)', padding: '4px 8px', fontSize: '0.75rem' }}
+                            title="Редактировать данные доверенности"
+                          >
+                            Редакт. Д-1
+                          </button>
+                        );
+                      }
+                      return (
+                        <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>
+                          {p.poaNumber ? 'Оформлена' : 'Только бухгалтер (не автор)'}
+                        </span>
+                      );
+                    })()}
                   </td>
                 </tr>
               ))}

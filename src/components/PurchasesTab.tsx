@@ -2221,27 +2221,56 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
                         })() : null
                       )}
 
-                      {/* 4.5 ACCOUNTANT: ISSUE POA (ДОВЕРЕННОСТЬ Д-1) ONLY AFTER PAYMENT AND IF NOT SERVICE */}
-                      {!p.isService && (p.status === 'PAID_AND_ORDERED' || p.status === 'PAID' || p.status === 'IN_PRODUCTION' || p.status === 'ON_ORDER') && isAccountant && (
-                        <button
-                          onClick={() => openPoaModal(p)}
-                          className="inline-btn"
-                          style={{ background: '#8b5cf6', color: '#fff', fontWeight: 600 }}
-                          title="Оформить доверенность формы Д-1 для получения ТМЦ"
-                        >
-                          📑 Доверенность Д-1
-                        </button>
-                      )}
-                      {p.status === 'POA_ISSUED' && isAccountant && (
-                        <button
-                          onClick={() => openPoaModal(p)}
-                          className="inline-btn"
-                          style={{ background: 'rgba(139, 92, 246, 0.18)', color: '#c4b5fd', fontSize: '0.75rem' }}
-                          title="Редактировать данные доверенности Д-1"
-                        >
-                          📑 Ред. Д-1
-                        </button>
-                      )}
+                      {/* 4.5 ACCOUNTANT: ISSUE POA (ДОВЕРЕННОСТЬ Д-1) ONLY AFTER PAYMENT, NOT SERVICE, NOT REQUESTER */}
+                      {(() => {
+                        const canIssuePoa =
+                          !p.isService &&
+                          !p.poaNumber &&
+                          ['ACCOUNTANT', 'CHIEF_ACCOUNTANT'].includes(role) &&
+                          currentUser?.id !== p.requesterId;
+                        const canEditPoa =
+                          !p.isService &&
+                          Boolean(p.poaNumber) &&
+                          ['ACCOUNTANT', 'CHIEF_ACCOUNTANT'].includes(role) &&
+                          currentUser?.id !== p.requesterId;
+                        const isAwaitingPoa =
+                          !p.isService &&
+                          !p.poaNumber &&
+                          ['PAID_AND_ORDERED', 'PAID', 'IN_PRODUCTION', 'ON_ORDER', 'IN_TRANSIT', 'PARTIALLY_DELIVERED'].includes(p.status);
+
+                        if (isAwaitingPoa && canIssuePoa) {
+                          return (
+                            <button
+                              onClick={() => openPoaModal(p)}
+                              className="inline-btn"
+                              style={{ background: '#8b5cf6', color: '#fff', fontWeight: 600 }}
+                              title="Оформить доверенность формы Д-1 для получения ТМЦ"
+                            >
+                              📑 Доверенность Д-1
+                            </button>
+                          );
+                        }
+                        if (isAwaitingPoa) {
+                          return (
+                            <span style={{ fontSize: '0.72rem', color: '#c4b5fd', padding: '4px 6px' }}>
+                              ⏳ Ожидает оформления доверенности бухгалтерией
+                            </span>
+                          );
+                        }
+                        if (canEditPoa) {
+                          return (
+                            <button
+                              onClick={() => openPoaModal(p)}
+                              className="inline-btn"
+                              style={{ background: 'rgba(139, 92, 246, 0.18)', color: '#c4b5fd', fontSize: '0.75rem' }}
+                              title="Редактировать данные доверенности Д-1"
+                            >
+                              📑 Ред. Д-1
+                            </button>
+                          );
+                        }
+                        return null;
+                      })()}
 
                       {/* 5. EXPENSE APPROVAL & PAYMENT */}
                       {p.status === 'PENDING_EXPENSE' && role === 'ADMIN' && (
