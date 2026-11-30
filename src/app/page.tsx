@@ -8,6 +8,7 @@ import ToolsTab from '@/components/ToolsTab';
 import AccountingTab from '@/components/AccountingTab';
 import SalesTab from '@/components/SalesTab';
 import ProjectEstimateModal from '@/components/ProjectEstimateModal';
+import { HelpGuideModal } from '@/components/HelpGuideModal';
 import { formatDate, formatDateTime } from '@/lib/formatters';
 
 interface User {
@@ -72,6 +73,7 @@ export default function Home() {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [highlightPurchaseId, setHighlightPurchaseId] = useState<number | null>(null);
   const [estimateProject, setEstimateProject] = useState<{ id: number; name: string } | null>(null);
+  const [helpModalOpen, setHelpModalOpen] = useState(false);
   const [theme, setTheme] = useState<'dark' | 'light'>('dark');
   
   // Auth State
@@ -1104,6 +1106,24 @@ export default function Home() {
           
           {currentUser && (
             <div style={{ display: 'flex', alignItems: 'center', gap: '10px', color: 'var(--text-secondary)', fontSize: '13px', marginLeft: 'auto', flexShrink: 0, whiteSpace: 'nowrap' }}>
+              <button
+                type="button"
+                onClick={() => setHelpModalOpen(true)}
+                title="Открыть инструкцию по системе"
+                style={{
+                  background: 'rgba(56, 189, 248, 0.14)',
+                  color: '#38bdf8',
+                  border: '1px solid rgba(56, 189, 248, 0.35)',
+                  padding: '5px 10px',
+                  borderRadius: '6px',
+                  fontSize: '12px',
+                  cursor: 'pointer',
+                  fontWeight: 600,
+                  flexShrink: 0
+                }}
+              >
+                ❓ Инструкция
+              </button>
               <button
                 type="button"
                 onClick={toggleTheme}
@@ -2324,6 +2344,12 @@ export default function Home() {
             <SalesTab currentUser={currentUser} />
           )}
         </main>
+        <HelpGuideModal
+          isOpen={helpModalOpen}
+          onClose={() => setHelpModalOpen(false)}
+          role={currentUser?.role}
+          userName={currentUser?.name}
+        />
       </div>
 
       {/* 2. Interactive Telegram Simulator Panel */}
