@@ -1,5 +1,4 @@
 import React, { forwardRef } from 'react';
-import { DIRECTOR_SIGNATURE_DATA_URI } from '@/lib/signatureData';
 
 interface PrintPurchaseRequestProps {
   purchase: any;
@@ -14,17 +13,26 @@ const PrintPurchaseRequest = forwardRef<HTMLDivElement, PrintPurchaseRequestProp
   const year = creationDate.getFullYear();
 
   const isApproved = [
+    'IN_SUPPLY',
     'IN_PROCUREMENT',
     'PENDING_PAYMENT_APPROVAL',
     'APPROVED_FOR_PAYMENT',
     'PAID_AND_ORDERED',
+    'IN_PRODUCTION',
+    'ON_ORDER',
     'POA_ISSUED',
     'IN_TRANSIT',
+    'PARTIALLY_DELIVERED',
     'DELIVERED',
+    'COMPLETED',
     'APPROVED',
     'PAID',
     'PAID_EXPENSE',
   ].includes(purchase.status);
+
+  const approvalDateStr = new Date(
+    purchase.approvedAt || purchase.inWorkAt || purchase.paidAt || purchase.updatedAt || purchase.createdAt
+  ).toLocaleDateString('ru-RU');
 
   return (
     <div ref={ref} style={{ padding: '15px 25px', fontFamily: '"Times New Roman", Times, serif', color: '#000', backgroundColor: '#fff', width: '100%', maxWidth: '185mm', margin: '0 auto', boxSizing: 'border-box' }}>
@@ -149,11 +157,34 @@ const PrintPurchaseRequest = forwardRef<HTMLDivElement, PrintPurchaseRequestProp
         </div>
       )}
 
-      <div style={{ display: 'flex', flexDirection: 'column', gap: '35px', marginTop: '40px', position: 'relative' }}>
-        <div style={{ display: 'flex', alignItems: 'center' }}>
-          Согласовано: __________________ / Быкаев К.Ж. /
+      <div style={{ display: 'flex', flexDirection: 'column', gap: '28px', marginTop: '36px' }}>
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '16px' }}>
+          <div>
+            Согласовано: __________________ / Быкаев К.Ж. /
+          </div>
           {isApproved && (
-            <img src={DIRECTOR_SIGNATURE_DATA_URI} alt="Подпись директора" style={{ width: '115px', height: 'auto', position: 'absolute', left: '105px', top: '-12px', opacity: 0.92 }} />
+            <div
+              style={{
+                border: '2px solid #16a34a',
+                color: '#15803d',
+                backgroundColor: '#f0fdf4',
+                borderRadius: '6px',
+                padding: '8px 14px',
+                textAlign: 'center',
+                fontFamily: 'Arial, sans-serif',
+                lineHeight: 1.35,
+              }}
+            >
+              <div style={{ fontWeight: 800, fontSize: '12px', letterSpacing: '0.6px' }}>
+                ОДОБРЕНО ДИРЕКТОРОМ
+              </div>
+              <div style={{ fontWeight: 700, fontSize: '12px', marginTop: '2px' }}>
+                Быкаев К.Ж.
+              </div>
+              <div style={{ fontSize: '10px', marginTop: '2px' }}>
+                Дата: {approvalDateStr}
+              </div>
+            </div>
           )}
         </div>
         <div>

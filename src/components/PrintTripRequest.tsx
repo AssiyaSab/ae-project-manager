@@ -1,0 +1,203 @@
+import React, { forwardRef } from 'react';
+
+interface PrintTripRequestProps {
+  trip: any;
+  canSeeFinance?: boolean;
+}
+
+const ROLE_LABELS: Record<string, string> = {
+  ADMIN: 'Директор',
+  MANAGER: 'Руководитель',
+  CHIEF_ACCOUNTANT: 'Главный бухгалтер',
+  ACCOUNTANT: 'Бухгалтер',
+  SUPPLY: 'Снабженец',
+  WAREHOUSE: 'Кладовщик',
+  ENGINEER: 'Инженер',
+  ASSEMBLER: 'Сборщик',
+};
+
+const PrintTripRequest = forwardRef<HTMLDivElement, PrintTripRequestProps>(({ trip, canSeeFinance = false }, ref) => {
+  if (!trip) return null;
+
+  const creationDate = new Date(trip.createdAt);
+  const day = String(creationDate.getDate()).padStart(2, '0');
+  const monthStr = ['января', 'февраля', 'марта', 'апреля', 'мая', 'июня', 'июля', 'августа', 'сентября', 'октября', 'ноября', 'декабря'][creationDate.getMonth()];
+  const year = creationDate.getFullYear();
+
+  const startStr = new Date(trip.startDate).toLocaleDateString('ru-RU');
+  const endStr = new Date(trip.endDate).toLocaleDateString('ru-RU');
+  const daysCount = trip.daysCount || 1;
+
+  const isApproved = [
+    'APPROVED_BY_DIRECTOR',
+    'DOCS_READY',
+    'APPROVED_FOR_PAYMENT',
+    'APPROVED',
+    'PAID',
+    'DOCS_SUBMITTED',
+    'COMPLETED',
+  ].includes(trip.status);
+
+  const approvalDateStr = new Date(
+    trip.approvedAt || trip.updatedAt || trip.createdAt
+  ).toLocaleDateString('ru-RU');
+
+  const employeeTitle =
+    trip.employee?.title ||
+    (trip.employee?.role ? ROLE_LABELS[trip.employee.role] || trip.employee.role : 'Сотрудник ТОО');
+
+  const dailyTotal = Number(trip.dailyAllowanceTotal) || 0;
+  const accomCost = Number(trip.accommodationCost) || 0;
+  const transCost = Number(trip.transportCost) || 0;
+  const grandTotal = Number(trip.totalBudget) > 0 ? Number(trip.totalBudget) : Number(trip.budget) || 0;
+
+  return (
+    <div
+      ref={ref}
+      style={{
+        padding: '15px 25px',
+        fontFamily: '"Times New Roman", Times, serif',
+        color: '#000',
+        backgroundColor: '#fff',
+        width: '100%',
+        maxWidth: '185mm',
+        margin: '0 auto',
+        boxSizing: 'border-box',
+      }}
+    >
+      <style>{`@media print { @page { size: A4; margin: 12mm; } }`}</style>
+
+      {/* Шапка справа (единый стандарт с Заявкой ТМЦ) */}
+      <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: '30px' }}>
+        <div style={{ width: '320px', textAlign: 'right' }}>
+          <div style={{ fontWeight: 'bold' }}>Директору</div>
+          <div style={{ fontWeight: 'bold' }}>ТОО «АзияЭнергоАвтоматика»</div>
+          <div style={{ fontWeight: 'bold' }}>Быкаеву Канату Женисовичу</div>
+          <div style={{ marginTop: '10px' }}>
+            от <span style={{ textDecoration: 'underline' }}>{trip.employee?.name || 'Сотрудник'}</span>
+          </div>
+          <div style={{ fontSize: '10px', textAlign: 'center', marginTop: '2px', marginRight: '50px' }}>(ФИО)</div>
+          <div style={{ marginTop: '5px' }}>
+            <span style={{ textDecoration: 'underline' }}>{employeeTitle}</span>
+          </div>
+          <div style={{ fontSize: '10px', textAlign: 'center', marginTop: '2px', marginRight: '50px' }}>(должность)</div>
+          <div style={{ marginTop: '10px' }}>« {day} » {monthStr} {year} г.</div>
+        </div>
+      </div>
+
+      {/* Заголовок */}
+      <div style={{ textAlign: 'center', fontWeight: 'bold', fontSize: '18px', marginBottom: '25px' }}>
+        ЗАЯВКА<br />
+        на командирование #{trip.id}
+      </div>
+
+      {/* Тело документа */}
+      <div style={{ marginBottom: '20px', lineHeight: '1.7', fontSize: '14px' }}>
+        <div>
+          <strong>Проект / объект:</strong>{' '}
+          <span style={{ textDecoration: 'underline' }}>{trip.project?.name || 'Общие работы / Вне проекта'}</span>
+        </div>
+        <div>
+          <strong>Город / страна назначения:</strong>{' '}
+          <span style={{ textDecoration: 'underline' }}>{trip.destination}</span>
+        </div>
+        <div>
+          <strong>Сроки командировки:</strong>{' '}
+          <span style={{ textDecoration: 'underline' }}>с {startStr} по {endStr} ({daysCount} дн.)</span>
+        </div>
+        <div>
+          <strong>Цель поездки и транспорт:</strong>{' '}
+          <span style={{ textDecoration: 'underline' }}>{trip.purpose}</span>
+        </div>
+        {trip.orderNumber && (
+          <div>
+            <strong>Приказ / Удостоверение:</strong>{' '}
+            <span>Приказ №{trip.orderNumber}{trip.certificateNumber ? `, Командировочное удостоверение №${trip.certificateNumber}` : ''}</span>
+          </div>
+        )}
+      </div>
+
+      {/* Таблица расходов — СТРОГО ТОЛЬКО для Директора и Бухгалтерии */}
+      {canSeeFinance && (
+        <>
+          <div style={{ marginBottom: '8px', fontWeight: 'bold', fontSize: '13px' }}>
+            Расчет командировочных расходов:
+          </div>
+          <table style={{ width: '100%', borderCollapse: 'collapse', marginBottom: '24px', border: '1px solid #000' }}>
+            <thead>
+              <tr style={{ backgroundColor: '#f1f5f9', fontSize: '12px' }}>
+                <th style={{ border: '1px solid #000', padding: '7px', width: '45px', textAlign: 'center' }}>№</th>
+                <th style={{ border: '1px solid #000', padding: '7px', textAlign: 'left' }}>Статья расходов</th>
+                <th style={{ border: '1px solid #000', padding: '7px', width: '150px', textAlign: 'right' }}>Сумма (₸)</th>
+              </tr>
+            </thead>
+            <tbody style={{ fontSize: '13px' }}>
+              <tr>
+                <td style={{ border: '1px solid #000', padding: '7px', textAlign: 'center' }}>1</td>
+                <td style={{ border: '1px solid #000', padding: '7px' }}>Суточные ({daysCount} дн.)</td>
+                <td style={{ border: '1px solid #000', padding: '7px', textAlign: 'right' }}>{dailyTotal.toLocaleString('ru-RU')} ₸</td>
+              </tr>
+              <tr>
+                <td style={{ border: '1px solid #000', padding: '7px', textAlign: 'center' }}>2</td>
+                <td style={{ border: '1px solid #000', padding: '7px' }}>Проживание / гостиница</td>
+                <td style={{ border: '1px solid #000', padding: '7px', textAlign: 'right' }}>{accomCost.toLocaleString('ru-RU')} ₸</td>
+              </tr>
+              <tr>
+                <td style={{ border: '1px solid #000', padding: '7px', textAlign: 'center' }}>3</td>
+                <td style={{ border: '1px solid #000', padding: '7px' }}>Проезд / билеты</td>
+                <td style={{ border: '1px solid #000', padding: '7px', textAlign: 'right' }}>{transCost.toLocaleString('ru-RU')} ₸</td>
+              </tr>
+              <tr>
+                <td colSpan={2} style={{ border: '1px solid #000', padding: '7px', textAlign: 'right', fontWeight: 'bold' }}>
+                  Итого по заявке:
+                </td>
+                <td style={{ border: '1px solid #000', padding: '7px', textAlign: 'right', fontWeight: 'bold' }}>
+                  {grandTotal.toLocaleString('ru-RU')} ₸
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </>
+      )}
+
+      {/* Блок согласования (без факсимиле, с зеленым штампом после одобрения) */}
+      <div style={{ display: 'flex', flexDirection: 'column', gap: '28px', marginTop: '36px' }}>
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '16px' }}>
+          <div>
+            Согласовано: __________________ / Быкаев К.Ж. /
+          </div>
+          {isApproved && (
+            <div
+              style={{
+                border: '2px solid #16a34a',
+                color: '#15803d',
+                backgroundColor: '#f0fdf4',
+                borderRadius: '6px',
+                padding: '8px 14px',
+                textAlign: 'center',
+                fontFamily: 'Arial, sans-serif',
+                lineHeight: 1.35,
+              }}
+            >
+              <div style={{ fontWeight: 800, fontSize: '12px', letterSpacing: '0.6px' }}>
+                ОДОБРЕНО ДИРЕКТОРОМ
+              </div>
+              <div style={{ fontWeight: 700, fontSize: '12px', marginTop: '2px' }}>
+                Быкаев К.Ж.
+              </div>
+              <div style={{ fontSize: '10px', marginTop: '2px' }}>
+                Дата: {approvalDateStr}
+              </div>
+            </div>
+          )}
+        </div>
+        <div>
+          Заявитель: &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp; __________________ / {trip.employee?.name || '__________________'} /
+        </div>
+      </div>
+    </div>
+  );
+});
+
+PrintTripRequest.displayName = 'PrintTripRequest';
+export default PrintTripRequest;

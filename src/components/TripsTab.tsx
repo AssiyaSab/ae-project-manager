@@ -6,6 +6,7 @@ import { formatDate } from '@/lib/formatters';
 import { useReactToPrint } from 'react-to-print';
 import PrintTripOrder from './PrintTripOrder';
 import PrintTripCertificate from './PrintTripCertificate';
+import PrintTripRequest from './PrintTripRequest';
 import {
   DEFAULT_TRIP_RATES,
   TripRates,
@@ -72,6 +73,20 @@ export default function TripsTab({ currentUser, projects, users }: any) {
     setActiveTripForCertPrint(trip);
     setTimeout(() => {
       handlePrintTripCert();
+    }, 100);
+  };
+
+  const tripRequestPrintRef = useRef(null);
+  const [activeTripForReqPrint, setActiveTripForReqPrint] = useState<any>(null);
+  const handlePrintTripReq = useReactToPrint({
+    contentRef: tripRequestPrintRef,
+    documentTitle: `Zayavka_Na_Komandirovanie_${activeTripForReqPrint?.id || ''}`,
+  });
+
+  const generateTripRequestPDF = (trip: any) => {
+    setActiveTripForReqPrint(trip);
+    setTimeout(() => {
+      handlePrintTripReq();
     }, 100);
   };
 
@@ -519,9 +534,16 @@ export default function TripsTab({ currentUser, projects, users }: any) {
 
                 {/* Документы и действия строго по ролям */}
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px', paddingTop: '8px', borderTop: '1px dashed var(--border-color)' }}>
-                  <div>
+                  <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center' }}>
+                    <button
+                      onClick={() => generateTripRequestPDF(t)}
+                      className="inline-btn"
+                      style={{ background: 'rgba(148, 163, 184, 0.2)', color: '#e2e8f0', fontSize: '0.75rem', padding: '5px 10px' }}
+                    >
+                      📄 Заявка на командирование
+                    </button>
                     {['DOCS_READY', 'PAID', 'DOCS_SUBMITTED', 'APPROVED_FOR_PAYMENT', 'APPROVED', 'COMPLETED'].includes(t.status) ? (
-                      <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                      <>
                         <button
                           onClick={() => generateTripPDF(t)}
                           className="inline-btn"
@@ -536,10 +558,10 @@ export default function TripsTab({ currentUser, projects, users }: any) {
                         >
                           📄 Командировочное удостоверение (PDF)
                         </button>
-                      </div>
+                      </>
                     ) : (
                       <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>
-                        ⏳ Печатные формы станут доступны после оформления бухгалтерией
+                        ⏳ Приказ и удостоверение будут доступны после оформления бухгалтерией
                       </span>
                     )}
                   </div>
@@ -927,6 +949,7 @@ export default function TripsTab({ currentUser, projects, users }: any) {
       <div style={{ display: 'none' }}>
         <PrintTripOrder ref={tripPrintRef} trip={activeTripForPrint} />
         <PrintTripCertificate ref={tripCertPrintRef} trip={activeTripForCertPrint} />
+        <PrintTripRequest ref={tripRequestPrintRef} trip={activeTripForReqPrint} canSeeFinance={isAccountingOrAdmin} />
       </div>
     </div>
   );
