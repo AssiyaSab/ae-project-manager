@@ -19,9 +19,9 @@ export async function GET(request: Request) {
 
 export async function PATCH(request: Request) {
   const user = await validateAuth(request);
-  if (!user || !isChiefAccountantUser(user)) {
+  if (!user || !['ADMIN', 'CHIEF_ACCOUNTANT', 'ACCOUNTANT'].includes(user.role)) {
     return NextResponse.json(
-      { error: 'Только Директор или Главный бухгалтер могут изменять нормы суточных' },
+      { error: 'Только Директор или Бухгалтерия могут изменять нормы суточных' },
       { status: 403 }
     );
   }

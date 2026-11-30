@@ -223,6 +223,8 @@ export default function TripsTab({ currentUser, projects, users }: any) {
       }
       setRates(data);
       setShowRatesModal(false);
+      showToast('✅ Нормы суточных обновлены', 'success');
+      fetchData();
     } catch (e) {
       console.error(e);
     }
@@ -260,7 +262,7 @@ export default function TripsTab({ currentUser, projects, users }: any) {
     e.preventDefault();
     if (!editingTrip) return;
     try {
-      await fetch('/api/trips', {
+      const res = await fetch('/api/trips', {
         method: 'PATCH',
         headers: getAuthHeaders(),
         body: JSON.stringify({
@@ -270,6 +272,9 @@ export default function TripsTab({ currentUser, projects, users }: any) {
           purpose: editingTrip.purpose,
           startDate: editingTrip.startDate,
           endDate: editingTrip.endDate,
+          orderNumber: editingTrip.orderNumber ?? null,
+          certificateNumber: editingTrip.certificateNumber ?? null,
+          dailyAllowanceTotal: Number(editingTrip.dailyAllowanceTotal) || 0,
           transportCost: Number(editingTrip.transportCost) || 0,
           accommodationCost: Number(editingTrip.accommodationCost) || 0,
           ...(isAccountingOrAdmin && editingTrip.manualOverrideBudget !== undefined
@@ -278,6 +283,12 @@ export default function TripsTab({ currentUser, projects, users }: any) {
           projectId: editingTrip.projectId || null,
         }),
       });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        showToast(err.error || 'Не удалось сохранить изменения', 'error');
+        return;
+      }
+      showToast('✅ Данные и документы обновлены, PDF переформированы', 'success');
       setEditingTrip(null);
       fetchData();
     } catch (e) {
@@ -325,7 +336,7 @@ export default function TripsTab({ currentUser, projects, users }: any) {
             >
               🔄 Обновить
             </button>
-            {isChiefAccountantOrAdmin && (
+            {isAccountingOrAdmin && (
               <button
                 type="button"
                 onClick={() => setShowRatesModal(true)}
@@ -666,14 +677,17 @@ export default function TripsTab({ currentUser, projects, users }: any) {
                         onClick={() =>
                           setEditingTrip({
                             ...t,
+                            orderNumber: t.orderNumber || `${t.id}-л/с`,
+                            certificateNumber: t.certificateNumber || String(t.id),
+                            dailyAllowanceTotal: t.dailyAllowanceTotal ?? 0,
                             manualOverrideBudget: t.totalBudget > 0 ? t.totalBudget : t.budget || 0,
                           })
                         }
                         className="inline-btn"
-                        style={{ background: 'rgba(59, 130, 246, 0.1)', color: '#3b82f6' }}
-                        title="Редактировать / скорректировать сумму"
+                        style={{ background: 'rgba(59, 130, 246, 0.14)', color: '#60a5fa', fontSize: '0.76rem' }}
+                        title="Редактировать номера документов, даты, маршрут и суммы"
                       >
-                        ✏️
+                        ✏️ {['APPROVED_BY_DIRECTOR', 'DOCS_READY', 'PAID'].includes(t.status) ? 'Редактировать документы / данные' : 'Ред.'}
                       </button>
                     )}
                     {currentUser?.role === 'ADMIN' && (
@@ -771,13 +785,52 @@ export default function TripsTab({ currentUser, projects, users }: any) {
 
               <div style={{ display: 'flex', gap: '8px' }}>
                 <div style={{ flex: 1 }}>
+                  <label style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>Номер приказа</label>
+                  <input
+                    className="form-input"
+                    placeholder="Напр.: 23-л/с"
+                    value={editingTrip.orderNumber ?? ''}
+                    onChange={(e) => setEditingTrip({ ...editingTrip, orderNumber: e.target.value })}
+                  />
+                </div>
+                <div style={{ flex: 1 }}>
+                  <label style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>Номер удостоверения</label>
+                  <input
+                    className="form-input"
+                    placeholder="Напр.: 23"
+                    value={editingTrip.certificateNumber ?? ''}
+                    onChange={(e) => setEditingTrip({ ...editingTrip, certificateNumber: e.target.value })}
+                  />
+                </div>
+              </div>
+
+              <div style={{ display: 'flex', gap: '8px' }}>
+                <div style={{ flex: 1 }}>
+                  <label style={{ fontSize: '0.75rem', color: '#38bdf8' }}>Суточные (₸)</label>
+                  <input
+                    className="form-input"
+                    type="number"
+                    min="0"
+                    value={editingTrip.dailyAllowanceTotal ?? 0}
+                    onChange={(e) => {
+                      const d = e.target.value;
+                      const tot = (Number(d) || 0) + (Number(editingTrip.transportCost) || 0) + (Number(editingTrip.accommodationCost) || 0);
+                      setEditingTrip({ ...editingTrip, dailyAllowanceTotal: d, manualOverrideBudget: tot });
+                    }}
+                  />
+                </div>
+                <div style={{ flex: 1 }}>
                   <label style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>Проезд (₸)</label>
                   <input
                     className="form-input"
                     type="number"
                     min="0"
                     value={editingTrip.transportCost ?? 0}
-                    onChange={(e) => setEditingTrip({ ...editingTrip, transportCost: e.target.value })}
+                    onChange={(e) => {
+                      const v = e.target.value;
+                      const tot = (Number(editingTrip.dailyAllowanceTotal) || 0) + (Number(v) || 0) + (Number(editingTrip.accommodationCost) || 0);
+                      setEditingTrip({ ...editingTrip, transportCost: v, manualOverrideBudget: tot });
+                    }}
                   />
                 </div>
                 <div style={{ flex: 1 }}>
@@ -787,7 +840,11 @@ export default function TripsTab({ currentUser, projects, users }: any) {
                     type="number"
                     min="0"
                     value={editingTrip.accommodationCost ?? 0}
-                    onChange={(e) => setEditingTrip({ ...editingTrip, accommodationCost: e.target.value })}
+                    onChange={(e) => {
+                      const v = e.target.value;
+                      const tot = (Number(editingTrip.dailyAllowanceTotal) || 0) + (Number(editingTrip.transportCost) || 0) + (Number(v) || 0);
+                      setEditingTrip({ ...editingTrip, accommodationCost: v, manualOverrideBudget: tot });
+                    }}
                   />
                 </div>
               </div>
@@ -819,7 +876,7 @@ export default function TripsTab({ currentUser, projects, users }: any) {
                   Отмена
                 </button>
                 <button type="submit" className="btn-submit">
-                  Сохранить
+                  💾 Сохранить и переформировать PDF
                 </button>
               </div>
             </form>

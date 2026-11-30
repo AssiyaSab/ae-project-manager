@@ -249,6 +249,16 @@ export async function PATCH(request: Request) {
     if (status === 'DOCS_READY' && !isAccountingOrAdmin) {
       return NextResponse.json({ error: 'Только бухгалтерия может принять командировку в работу и сформировать документы' }, { status: 403 });
     }
+    if (
+      (orderNumber !== undefined ||
+        certificateNumber !== undefined ||
+        dailyAllowanceTotal !== undefined ||
+        totalBudget !== undefined ||
+        budget !== undefined) &&
+      !isAccountingOrAdmin
+    ) {
+      return NextResponse.json({ error: 'Только Директор и Бухгалтерия могут редактировать документы и суммы командировки' }, { status: 403 });
+    }
 
     // Бухгалтерия (ACCOUNTANT / CHIEF_ACCOUNTANT) и ADMIN могут скорректировать суточные и итоговую сумму
     if (dailyAllowanceTotal !== undefined && !isNaN(Number(dailyAllowanceTotal)) && isAccountingOrAdmin) {
