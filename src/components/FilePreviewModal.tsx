@@ -18,6 +18,9 @@ export interface ApprovalStampInfo {
   approvedBy: string;
   date?: string;
   projectName?: string;
+  poaEmployeeName?: string | null;
+  poaDeliveryMethod?: string | null;
+  supplierEdoAddress?: string | null;
 }
 
 interface FilePreviewModalProps {
@@ -25,6 +28,7 @@ interface FilePreviewModalProps {
     url: string;
     title: string;
     approvalStamp?: ApprovalStampInfo | null;
+    downloadUrl?: string;
   } | null;
   onClose: () => void;
 }
@@ -35,7 +39,40 @@ export default function FilePreviewModal({ file, onClose }: FilePreviewModalProp
   const [embeddedStampApplied, setEmbeddedStampApplied] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+  const [useGoogleViewer, setUseGoogleViewer] = useState(false);
   const printAreaRef = useRef<HTMLDivElement>(null);
+  const historyPushedRef = useRef(false);
+
+  const handleClose = () => {
+    if (historyPushedRef.current && typeof window !== 'undefined') {
+      historyPushedRef.current = false;
+      window.history.back();
+    } else {
+      onClose();
+    }
+  };
+
+  useEffect(() => {
+    if (!file || typeof window === 'undefined') return;
+    setUseGoogleViewer(false);
+    window.history.pushState({ filePreviewModal: true }, '');
+    historyPushedRef.current = true;
+
+    const handlePopState = () => {
+      if (historyPushedRef.current) {
+        historyPushedRef.current = false;
+        onClose();
+      }
+    };
+
+    window.addEventListener('popstate', handlePopState);
+    return () => {
+      window.removeEventListener('popstate', handlePopState);
+      if (historyPushedRef.current) {
+        historyPushedRef.current = false;
+      }
+    };
+  }, [file, onClose]);
 
   const handlePrintWithStamp = useReactToPrint({
     contentRef: printAreaRef,
@@ -174,60 +211,124 @@ export default function FilePreviewModal({ file, onClose }: FilePreviewModalProp
   };
 
   return (
-    <div style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, background: 'rgba(0,0,0,0.85)', display: 'flex', justifyContent: 'center', alignItems: 'center', zIndex: 1200, padding: '16px' }}>
-      <div className="form-card" style={{ width: '880px', maxWidth: '100%', maxHeight: '92vh', display: 'flex', flexDirection: 'column', background: '#0f172a', border: '1px solid rgba(255,255,255,0.15)' }}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px', gap: '10px', flexWrap: 'wrap' }}>
-          <h3 style={{ margin: 0, fontSize: '1rem' }}>{file.title}</h3>
-          <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
-            {blobUrl && file.approvalStamp && isImage && (
-              <button
-                type="button"
-                onClick={() => handlePrintWithStamp()}
-                className="inline-btn"
-                style={{ background: '#059669', color: '#fff', fontWeight: 600 }}
-              >
-                🖨️ Печать со штампом
-              </button>
-            )}
-            {blobUrl && (
-              <>
-                <a href={blobUrl} target="_blank" rel="noreferrer" className="inline-btn" style={{ background: '#3b82f6', color: '#fff', textDecoration: 'none' }}>
-                  🔗 В новой вкладке
-                </a>
-                <a href={blobUrl} download={isPdf ? 'schet_odobreno.pdf' : 'schet_odobreno.png'} className="inline-btn" style={{ background: '#10b981', color: '#fff', textDecoration: 'none' }}>
-                  📥 Скачать
-                </a>
-              </>
-            )}
-            <button type="button" onClick={onClose} className="inline-btn" style={{ background: 'rgba(239,68,68,0.2)', color: '#f87171' }}>
-              ✕ Закрыть
+    <div
+      style={{
+        position: 'fixed',
+        top: 0,
+        left: 0,
+        right: 0,
+        bottom: 0,
+        background: '#020617',
+        display: 'flex',
+        flexDirection: 'column',
+        zIndex: 1200,
+      }}
+    >
+      {/* Закрепленная верхняя панель навигации (удобно на телефоне и ПК) */}
+      <div
+        style={{
+          display: 'flex',
+          justifyContent: 'space-between',
+          alignItems: 'center',
+          padding: '10px 14px',
+          background: '#0f172a',
+          borderBottom: '1px solid rgba(255,255,255,0.15)',
+          gap: '10px',
+          flexWrap: 'wrap',
+          position: 'sticky',
+          top: 0,
+          zIndex: 10,
+        }}
+      >
+        <div style={{ display: 'flex', alignItems: 'center', gap: '10px', minWidth: 0, flex: '1 1 200px' }}>
+          <button
+            type="button"
+            onClick={handleClose}
+            className="inline-btn"
+            style={{
+              background: '#334155',
+              color: '#fff',
+              fontWeight: 700,
+              padding: '7px 12px',
+              fontSize: '0.84rem',
+              whiteSpace: 'nowrap',
+            }}
+          >
+            ← Назад в приложение
+          </button>
+          <h3 style={{ margin: 0, fontSize: '0.92rem', color: '#f8fafc', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+            {file.title}
+          </h3>
+        </div>
+        <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center' }}>
+          {blobUrl && file.approvalStamp && isImage && (
+            <button
+              type="button"
+              onClick={() => handlePrintWithStamp()}
+              className="inline-btn"
+              style={{ background: '#059669', color: '#fff', fontWeight: 600 }}
+            >
+              🖨️ Печать
             </button>
-          </div>
-        </div>
-
-        <div style={{ flex: 1, minHeight: '420px', maxHeight: '76vh', overflow: 'auto', display: 'flex', flexDirection: 'column', alignItems: 'center', background: '#020617', borderRadius: '8px', padding: '12px' }}>
-          {loading && <div style={{ color: 'var(--text-muted)' }}>⏳ Загрузка и наложение штампа...</div>}
-          {error && <div style={{ color: '#f87171' }}>⚠️ {error}</div>}
-          {!loading && !error && blobUrl && (
-            <div ref={printAreaRef} style={{ width: '100%', display: 'flex', flexDirection: 'column', alignItems: 'center' }}>
-              {isPdf && (
-                <iframe src={blobUrl} style={{ width: '100%', height: '70vh', border: 'none', borderRadius: '6px', background: '#fff' }} title={file.title} />
-              )}
-              {isImage && (
-                <img src={blobUrl} alt={file.title} style={{ maxWidth: '100%', maxHeight: '70vh', objectFit: 'contain', borderRadius: '6px' }} />
-              )}
-              {!isPdf && !isImage && (
-                <div style={{ textAlign: 'center', color: 'var(--text-muted)' }}>
-                  <p>Предпросмотр для этого типа файла недоступен в браузере.</p>
-                  <a href={blobUrl} download className="btn-submit" style={{ textDecoration: 'none', display: 'inline-block' }}>
-                    📥 Скачать файл
-                  </a>
-                </div>
-              )}
-              {renderFallbackHtmlStamp()}
-            </div>
           )}
+          {isPdf && file.url.startsWith('http') && (
+            <button
+              type="button"
+              onClick={() => setUseGoogleViewer(v => !v)}
+              className="inline-btn"
+              style={{ background: 'rgba(14, 165, 233, 0.2)', color: '#38bdf8', fontSize: '0.78rem' }}
+            >
+              {useGoogleViewer ? '📄 Встроенный PDF' : '📱 Режим совместимости PDF'}
+            </button>
+          )}
+          {(file.downloadUrl || blobUrl) && (
+            <a
+              href={file.downloadUrl || blobUrl}
+              download={isPdf ? 'schet_odobreno.pdf' : 'schet_odobreno.png'}
+              className="inline-btn"
+              style={{ background: '#10b981', color: '#fff', textDecoration: 'none', fontWeight: 600 }}
+            >
+              📥 Скачать
+            </a>
+          )}
+          <button type="button" onClick={handleClose} className="inline-btn" style={{ background: 'rgba(239,68,68,0.2)', color: '#f87171' }}>
+            ✕ Закрыть
+          </button>
         </div>
+      </div>
+
+      <div style={{ flex: 1, overflow: 'auto', display: 'flex', flexDirection: 'column', alignItems: 'center', padding: '12px', background: '#020617' }}>
+        {loading && <div style={{ color: 'var(--text-muted)', marginTop: '30px' }}>⏳ Загрузка и наложение штампа...</div>}
+        {error && <div style={{ color: '#f87171', marginTop: '30px' }}>⚠️ {error}</div>}
+        {!loading && !error && blobUrl && (
+          <div ref={printAreaRef} style={{ width: '100%', maxWidth: '960px', display: 'flex', flexDirection: 'column', alignItems: 'center' }}>
+            {isPdf && (
+              <object
+                data={useGoogleViewer && file.url.startsWith('http') ? `https://docs.google.com/gview?embedded=true&url=${encodeURIComponent(file.url)}` : blobUrl}
+                type="application/pdf"
+                style={{ width: '100%', height: 'calc(100vh - 96px)', minHeight: '460px', border: 'none', borderRadius: '6px', background: '#fff' }}
+              >
+                <iframe
+                  src={useGoogleViewer && file.url.startsWith('http') ? `https://docs.google.com/gview?embedded=true&url=${encodeURIComponent(file.url)}` : blobUrl}
+                  style={{ width: '100%', height: 'calc(100vh - 96px)', minHeight: '460px', border: 'none', borderRadius: '6px', background: '#fff' }}
+                  title={file.title}
+                />
+              </object>
+            )}
+            {isImage && (
+              <img src={blobUrl} alt={file.title} style={{ maxWidth: '100%', maxHeight: 'calc(100vh - 110px)', objectFit: 'contain', borderRadius: '6px' }} />
+            )}
+            {!isPdf && !isImage && (
+              <div style={{ textAlign: 'center', color: 'var(--text-muted)', marginTop: '30px' }}>
+                <p>Предпросмотр для этого типа файла недоступен в браузере.</p>
+                <a href={file.downloadUrl || blobUrl} download className="btn-submit" style={{ textDecoration: 'none', display: 'inline-block' }}>
+                  📥 Скачать файл
+                </a>
+              </div>
+            )}
+            {renderFallbackHtmlStamp()}
+          </div>
+        )}
       </div>
     </div>
   );

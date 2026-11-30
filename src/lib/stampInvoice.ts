@@ -4,6 +4,60 @@ export interface StampData {
   approvedBy: string;
   date?: string;
   projectName?: string;
+  poaEmployeeName?: string | null;
+  poaDeliveryMethod?: string | null;
+  supplierEdoAddress?: string | null;
+}
+
+function createPoaStampCanvas(stamp: StampData): HTMLCanvasElement {
+  const canvas = document.createElement('canvas');
+  canvas.width = 580;
+  canvas.height = 152;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return canvas;
+
+  ctx.fillStyle = 'rgba(245, 240, 255, 0.96)';
+  ctx.strokeStyle = '#7a2bbf';
+  ctx.lineWidth = 6;
+
+  const r = 14;
+  const w = canvas.width - 12;
+  const h = canvas.height - 12;
+  const x = 6;
+  const y = 6;
+
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.lineTo(x + w - r, y);
+  ctx.quadraticCurveTo(x + w, y, x + w, y + r);
+  ctx.lineTo(x + w, y + h - r);
+  ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+  ctx.lineTo(x + r, y + h);
+  ctx.quadraticCurveTo(x, y + h, x, y + h - r);
+  ctx.lineTo(x, y + r);
+  ctx.quadraticCurveTo(x, y, x + r, y);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.fillStyle = '#7a2bbf';
+  ctx.textAlign = 'left';
+
+  ctx.font = 'bold 24px Arial, sans-serif';
+  ctx.fillText('ДОВЕРЕННОСТЬ Д-1', 26, 46);
+
+  ctx.font = 'bold 22px Arial, sans-serif';
+  const emp = `Выписать на: ${stamp.poaEmployeeName || 'Не указано'}`;
+  ctx.fillText(emp.length > 40 ? emp.slice(0, 39) + '…' : emp, 26, 86);
+
+  ctx.font = '20px Arial, sans-serif';
+  const fmt =
+    stamp.poaDeliveryMethod === 'EDO'
+      ? `Формат: По ЭДО (${stamp.supplierEdoAddress || 'адрес не указан'})`
+      : 'Формат: Общепринятый вариант';
+  ctx.fillText(fmt.length > 44 ? fmt.slice(0, 43) + '…' : fmt, 26, 122);
+
+  return canvas;
 }
 
 function createStampCanvas(stamp: StampData): HTMLCanvasElement {
@@ -86,6 +140,22 @@ export async function stampPdfBytes(pdfBytes: ArrayBuffer, stamp: StampData): Pr
     height: drawHeight,
   });
 
+  if (stamp.poaEmployeeName || stamp.poaDeliveryMethod) {
+    const poaCanvas = createPoaStampCanvas(stamp);
+    const poaPngBlob = await new Promise<Blob>((resolve, reject) => {
+      poaCanvas.toBlob((b) => (b ? resolve(b) : reject(new Error('Canvas toBlob failed'))), 'image/png');
+    });
+    const poaPngImage = await pdfDoc.embedPng(await poaPngBlob.arrayBuffer());
+    const poaW = Math.min(250, width * 0.45);
+    const poaH = (poaW * poaCanvas.height) / poaCanvas.width;
+    lastPage.drawImage(poaPngImage, {
+      x: 24,
+      y: 20,
+      width: poaW,
+      height: poaH,
+    });
+  }
+
   const saved = await pdfDoc.save();
   return new Blob([new Uint8Array(saved)], { type: 'application/pdf' });
 }
@@ -117,6 +187,19 @@ export async function stampImageBlob(imageBlob: Blob, stamp: StampData): Promise
       drawWidth,
       drawHeight
     );
+
+    if (stamp.poaEmployeeName || stamp.poaDeliveryMethod) {
+      const poaCanvas = createPoaStampCanvas(stamp);
+      const poaW = Math.max(250, Math.min(480, canvas.width * 0.42));
+      const poaH = (poaW * poaCanvas.height) / poaCanvas.width;
+      ctx.drawImage(
+        poaCanvas,
+        24,
+        Math.max(12, canvas.height - poaH - 24),
+        poaW,
+        poaH
+      );
+    }
 
     return await new Promise<Blob>((resolve) => {
       canvas.toBlob((b) => resolve(b || imageBlob), 'image/png');

@@ -108,7 +108,19 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
   const [inTransitModalPurchase, setInTransitModalPurchase] = useState<any>(null);
   const [expectedDeliveryDate, setExpectedDeliveryDate] = useState('');
   const [inlineDeliveryDates, setInlineDeliveryDates] = useState<Record<number, string>>({});
-  const [previewFile, setPreviewFile] = useState<{ url: string; title: string; approvalStamp?: { approvedBy: string; date?: string; projectName?: string } | null } | null>(null);
+  const [previewFile, setPreviewFile] = useState<{
+    url: string;
+    title: string;
+    downloadUrl?: string;
+    approvalStamp?: {
+      approvedBy: string;
+      date?: string;
+      projectName?: string;
+      poaEmployeeName?: string | null;
+      poaDeliveryMethod?: string | null;
+      supplierEdoAddress?: string | null;
+    } | null;
+  } | null>(null);
 
   // Print Ref
   const purchasePrintRef = useRef(null);
@@ -1974,18 +1986,24 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
                       )}
 
                       {p.invoiceFileUrl && (() => {
-                        const isDirectorApproved = ['APPROVED_FOR_PAYMENT', 'PAID_AND_ORDERED', 'PAID', 'POA_ISSUED', 'IN_TRANSIT', 'DELIVERED'].includes(p.status);
+                        const isDirectorApproved = ['APPROVED_FOR_PAYMENT', 'PAID_AND_ORDERED', 'PAID', 'POA_ISSUED', 'IN_TRANSIT', 'PARTIALLY_DELIVERED', 'DELIVERED'].includes(p.status);
                         return (
                           <button
                             type="button"
                             onClick={() => setPreviewFile({
-                              url: p.invoiceFileUrl.startsWith('data:') ? `/api/purchases/invoice-file?id=${p.id}` : formatTelegramOrFileUrl(p.invoiceFileUrl),
+                              url: isDirectorApproved
+                                ? `/api/purchases/invoice-stamped/${p.id}`
+                                : (p.invoiceFileUrl.startsWith('data:') ? `/api/purchases/invoice-file?id=${p.id}` : formatTelegramOrFileUrl(p.invoiceFileUrl)),
+                              downloadUrl: isDirectorApproved ? `/api/purchases/invoice-stamped/${p.id}` : undefined,
                               title: `📄 Счет поставщика (Заявка #${p.id})`,
                               approvalStamp: isDirectorApproved
                                 ? {
                                     approvedBy: 'Быкаев К.Ж.',
-                                    date: formatDate(p.paidAt || p.updatedAt || p.createdAt),
+                                    date: formatDate(p.approvedAt || p.paidAt || p.updatedAt || p.createdAt),
                                     projectName: p.project?.name || undefined,
+                                    poaEmployeeName: p.poaEmployeeName || null,
+                                    poaDeliveryMethod: p.poaDeliveryMethod || null,
+                                    supplierEdoAddress: p.supplierEdoAddress || null,
                                   }
                                 : null,
                             })}
@@ -2330,13 +2348,19 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
                                       <button
                                         type="button"
                                         onClick={() => setPreviewFile({
-                                          url: formatTelegramOrFileUrl(inv.fileUrl),
+                                          url: isInvApproved
+                                            ? `/api/purchases/invoice-stamped/${inv.id}?kind=subinvoice`
+                                            : formatTelegramOrFileUrl(inv.fileUrl),
+                                          downloadUrl: isInvApproved ? `/api/purchases/invoice-stamped/${inv.id}?kind=subinvoice` : undefined,
                                           title: `📄 Счет №${inv.invoiceNumber || inv.id} (${inv.supplierName || 'Поставщик'})`,
                                           approvalStamp: isInvApproved
                                             ? {
                                                 approvedBy: 'Быкаев К.Ж.',
                                                 date: formatDate(inv.paidAt || inv.updatedAt || inv.createdAt),
                                                 projectName: p.project?.name || undefined,
+                                                poaEmployeeName: p.poaEmployeeName || null,
+                                                poaDeliveryMethod: p.poaDeliveryMethod || null,
+                                                supplierEdoAddress: p.supplierEdoAddress || null,
                                               }
                                             : null,
                                         })}
