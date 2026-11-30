@@ -97,12 +97,12 @@ export default function TripsTab({ currentUser, projects, users }: any) {
       const headers = getAuthHeaders();
       const [tripsRes, settingsRes] = await Promise.all([
         fetch('/api/trips', { headers }),
-        fetch('/api/trips/settings', { headers }),
+        isAccountingOrAdmin ? fetch('/api/trips/settings', { headers }) : Promise.resolve(null),
       ]);
       const tRes = await tripsRes.json();
       if (Array.isArray(tRes)) setTrips(tRes);
 
-      if (settingsRes.ok) {
+      if (settingsRes && settingsRes.ok) {
         const sData = await settingsRes.json();
         const nextRates: TripRates = {
           tier3MrpRate: Number(sData.tier3MrpRate) || DEFAULT_TRIP_RATES.tier3MrpRate,

@@ -10,6 +10,9 @@ export async function GET(request: Request) {
   if (!user) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
+  if (!['ADMIN', 'CHIEF_ACCOUNTANT', 'ACCOUNTANT'].includes(user.role)) {
+    return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
+  }
   const rates = await getTripRatesFromDb();
   return NextResponse.json(rates);
 }
