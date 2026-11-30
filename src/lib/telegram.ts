@@ -168,7 +168,21 @@ export async function editTelegramMessageText(
       body: JSON.stringify(payload),
     });
 
-    return await response.json();
+    const result = await response.json();
+    if (!result.ok && result.description && result.description.includes("can't parse entities")) {
+      const plainRes = await fetch(`${TELEGRAM_API_BASE}${token}/editMessageText`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          chat_id: chatId,
+          message_id: messageId,
+          text: text,
+          ...(options?.reply_markup !== undefined ? { reply_markup: options.reply_markup } : {}),
+        }),
+      });
+      return await plainRes.json();
+    }
+    return result;
   } catch (error) {
     console.error('❌ Failed to call Telegram editMessageText:', error);
     return null;

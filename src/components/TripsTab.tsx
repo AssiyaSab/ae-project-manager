@@ -121,6 +121,11 @@ export default function TripsTab({ currentUser, projects, users }: any) {
 
   useEffect(() => {
     fetchData();
+    const onFocus = () => fetchData();
+    if (typeof window !== 'undefined') {
+      window.addEventListener('focus', onFocus);
+      return () => window.removeEventListener('focus', onFocus);
+    }
   }, [pass]);
 
   useEffect(() => {
@@ -279,16 +284,27 @@ export default function TripsTab({ currentUser, projects, users }: any) {
       <div className="card">
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px', marginBottom: '15px' }}>
           <h2 className="card-title" style={{ margin: 0 }}>✈️ Командировки</h2>
-          {isChiefAccountantOrAdmin && (
+          <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
             <button
               type="button"
-              onClick={() => setShowRatesModal(true)}
+              onClick={() => fetchData()}
               className="inline-btn"
-              style={{ fontSize: '0.8rem', padding: '6px 12px', background: 'rgba(59, 130, 246, 0.12)', color: '#60a5fa', border: '1px solid rgba(59, 130, 246, 0.3)', borderRadius: '8px' }}
+              style={{ fontSize: '0.8rem', padding: '6px 10px', background: 'rgba(255,255,255,0.06)', color: 'var(--text-primary)', border: '1px solid var(--border-color)', borderRadius: '8px' }}
+              title="Обновить список командировок"
             >
-              ⚙️ Нормы суточных ({rates.tier3MrpRate.toLocaleString('ru-RU')} / {rates.tierSeniorRate.toLocaleString('ru-RU')} / {rates.standardRate.toLocaleString('ru-RU')} ₸)
+              🔄 Обновить
             </button>
-          )}
+            {isChiefAccountantOrAdmin && (
+              <button
+                type="button"
+                onClick={() => setShowRatesModal(true)}
+                className="inline-btn"
+                style={{ fontSize: '0.8rem', padding: '6px 12px', background: 'rgba(59, 130, 246, 0.12)', color: '#60a5fa', border: '1px solid rgba(59, 130, 246, 0.3)', borderRadius: '8px' }}
+              >
+                ⚙️ Нормы суточных ({rates.tier3MrpRate.toLocaleString('ru-RU')} / {rates.tierSeniorRate.toLocaleString('ru-RU')} / {rates.standardRate.toLocaleString('ru-RU')} ₸)
+              </button>
+            )}
+          </div>
         </div>
 
         <form

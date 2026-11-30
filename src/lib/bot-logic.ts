@@ -1657,8 +1657,7 @@ export async function handleIncomingBotMessage(
         `• *Пункт назначения:* ${trip.destination}\n` +
         `• *Объект / Проект:* ${trip.project?.name || 'Вне проекта'}\n` +
         `• *Транспорт / жилье:* ${logisticsNote}\n` +
-        `• *Даты:* с ${formatDate(trip.startDate)} по ${formatDate(trip.endDate)} (${calc.daysCount} дн.)\n` +
-        `• *Предрасчет суточных:* ${calc.dailyAllowanceTotal.toLocaleString('ru-RU')} ₸ (${calc.daysCount} × ${calc.dailyAllowanceRate.toLocaleString('ru-RU')} ₸)\n\n` +
+        `• *Даты:* с ${formatDate(trip.startDate)} по ${formatDate(trip.endDate)} (${calc.daysCount} дн.)\n\n` +
         `👉 Согласовать командировку?`;
 
       const keyboard = {
@@ -1725,8 +1724,7 @@ export async function handleIncomingBotMessage(
         `✈️ *Командировка #${trip.id} ${statusText}*\n\n` +
         `• *Сотрудник:* ${trip.employee.name}\n` +
         `• *Город:* ${trip.destination}\n` +
-        `• *Даты:* с ${formatDate(trip.startDate)} по ${formatDate(trip.endDate)}\n` +
-        `• *Предрасчет:* ${trip.budget.toLocaleString('ru-RU')} ₸`
+        `• *Даты:* с ${formatDate(trip.startDate)} по ${formatDate(trip.endDate)}`
       );
     }
 
