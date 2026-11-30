@@ -2,6 +2,7 @@
 
 import React, { useEffect, useRef, useState } from 'react';
 import { useReactToPrint } from 'react-to-print';
+import { PRINT_PAGE_STYLE } from '@/lib/printStyles';
 import { stampImageBlob, stampPdfBytes } from '@/lib/stampInvoice';
 
 export function formatTelegramOrFileUrl(url?: string | null): string {
@@ -77,6 +78,7 @@ export default function FilePreviewModal({ file, onClose }: FilePreviewModalProp
   const handlePrintWithStamp = useReactToPrint({
     contentRef: printAreaRef,
     documentTitle: file?.title || 'Document',
+    pageStyle: PRINT_PAGE_STYLE,
   });
 
   useEffect(() => {

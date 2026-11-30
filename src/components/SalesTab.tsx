@@ -3,6 +3,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { formatDate } from '@/lib/formatters';
 import { useReactToPrint } from 'react-to-print';
+import { PRINT_PAGE_STYLE } from '@/lib/printStyles';
 import PrintSaleInvoice from './PrintSaleInvoice';
 import FilePreviewModal, { formatTelegramOrFileUrl } from './FilePreviewModal';
 import { 
@@ -81,7 +82,8 @@ export default function SalesTab({ currentUser }: SalesTabProps) {
 
   const handlePrint = useReactToPrint({
     contentRef: invoicePrintRef,
-    documentTitle: `Schet_Na_Oplatu_${orderToPrint?.orderNumber || 'Sale'}`
+    documentTitle: `Schet_Na_Oplatu_${orderToPrint?.orderNumber || 'Sale'}`,
+    pageStyle: PRINT_PAGE_STYLE,
   });
 
   const triggerPrint = (order: any) => {

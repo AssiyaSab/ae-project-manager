@@ -3,6 +3,7 @@ import DatePicker from 'react-datepicker';
 import 'react-datepicker/dist/react-datepicker.css';
 import { ru } from 'date-fns/locale';
 import { useReactToPrint } from 'react-to-print';
+import { PRINT_PAGE_STYLE } from '@/lib/printStyles';
 import PrintToolAct from './PrintToolAct';
 
 export default function ToolsTab({ currentUser, projects, users }: any) {
@@ -33,7 +34,8 @@ export default function ToolsTab({ currentUser, projects, users }: any) {
   const [activeToolForPrint, setActiveToolForPrint] = useState<any>(null);
   const handlePrintAct = useReactToPrint({
     contentRef: printActRef,
-    documentTitle: 'Akt_Priema_Peredachi'
+    documentTitle: 'Akt_Priema_Peredachi',
+    pageStyle: PRINT_PAGE_STYLE,
   });
 
   const pass = typeof window !== 'undefined' ? localStorage.getItem('ae_admin_password') : '';

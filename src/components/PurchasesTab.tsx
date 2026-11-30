@@ -4,6 +4,7 @@ import 'react-datepicker/dist/react-datepicker.css';
 import { ru } from 'date-fns/locale';
 import { formatDate, formatDateTime } from '@/lib/formatters';
 import { useReactToPrint } from 'react-to-print';
+import { PRINT_PAGE_STYLE } from '@/lib/printStyles';
 import PrintPurchaseRequest from './PrintPurchaseRequest';
 import { useToast } from './ToastProvider';
 import { uploadFileCompressed, compressImageIfNeeded } from '@/lib/imageCompression';
@@ -130,7 +131,8 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
   const [activePurchaseForPrint, setActivePurchaseForPrint] = useState<any>(null);
   const handlePrintPurchase = useReactToPrint({
     contentRef: purchasePrintRef,
-    documentTitle: 'Zayavka_Na_Rashody'
+    documentTitle: 'Zayavka_Na_Rashody',
+    pageStyle: PRINT_PAGE_STYLE,
   });
 
   const generatePurchasePDF = (purchase: any) => {

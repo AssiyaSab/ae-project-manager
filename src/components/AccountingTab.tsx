@@ -4,6 +4,7 @@ import React, { useState, useEffect } from 'react';
 import { formatDate } from '@/lib/formatters';
 import jsPDF from 'jspdf';
 import { useReactToPrint } from 'react-to-print';
+import { PRINT_PAGE_STYLE } from '@/lib/printStyles';
 import { useRef } from 'react';
 import PrintTripOrder from './PrintTripOrder';
 import PrintPurchaseRequest from './PrintPurchaseRequest';
@@ -355,14 +356,16 @@ export default function AccountingTab({ currentUser, projects, users }: any) {
   const [activeTripForPrint, setActiveTripForPrint] = useState<any>(null);
   const handlePrintTrip = useReactToPrint({
     contentRef: tripPrintRef,
-    documentTitle: 'Prikaz_O_Komandirovanii'
+    documentTitle: 'Prikaz_O_Komandirovanii',
+    pageStyle: PRINT_PAGE_STYLE,
   });
 
   const purchasePrintRef = useRef(null);
   const [activePurchaseForPrint, setActivePurchaseForPrint] = useState<any>(null);
   const handlePrintPurchase = useReactToPrint({
     contentRef: purchasePrintRef,
-    documentTitle: 'Zayavka_Na_Rashody'
+    documentTitle: 'Zayavka_Na_Rashody',
+    pageStyle: PRINT_PAGE_STYLE,
   });
 
   const generateTripPDF = (trip: any) => {
