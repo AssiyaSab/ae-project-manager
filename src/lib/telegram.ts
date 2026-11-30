@@ -2,6 +2,7 @@
  * Serverless Telegram Bot API Helper for Next.js on Vercel.
  * Uses native fetch to avoid long-lived connection overhead in serverless environments.
  */
+import { put } from '@vercel/blob';
 
 const TELEGRAM_API_BASE = 'https://api.telegram.org/bot';
 
@@ -171,6 +172,69 @@ export async function editTelegramMessageText(
   } catch (error) {
     console.error('❌ Failed to call Telegram editMessageText:', error);
     return null;
+  }
+}
+
+export async function editTelegramMessageReplyMarkup(
+  chatId: string | number,
+  messageId: string | number,
+  replyMarkup: any = { inline_keyboard: [] }
+) {
+  const token = process.env.TELEGRAM_BOT_TOKEN;
+  if (!token) return null;
+
+  try {
+    const response = await fetch(`${TELEGRAM_API_BASE}${token}/editMessageReplyMarkup`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        chat_id: chatId,
+        message_id: messageId,
+        reply_markup: replyMarkup,
+      }),
+    });
+    return await response.json();
+  } catch (error) {
+    console.error('❌ Failed to call Telegram editMessageReplyMarkup:', error);
+    return null;
+  }
+}
+
+export async function uploadTelegramFileToBlob(
+  fileId: string,
+  folder: string,
+  fileName?: string
+): Promise<string> {
+  const fallbackUrl = `/api/files/telegram/${fileId}`;
+  if (!process.env.BLOB_READ_WRITE_TOKEN) {
+    return fallbackUrl;
+  }
+
+  try {
+    const tgUrl = await getTelegramFileUrl(fileId);
+    if (!tgUrl) return fallbackUrl;
+
+    const res = await fetch(tgUrl);
+    if (!res.ok) return fallbackUrl;
+
+    const arrayBuffer = await res.arrayBuffer();
+    const buffer = Buffer.from(arrayBuffer);
+    const extMatch = tgUrl.match(/\.([a-zA-Z0-9]+)(?:\?|$)/);
+    const ext = extMatch ? extMatch[1] : 'bin';
+    const baseName = (fileName || `tg_${fileId}.${ext}`).replace(/[^a-zA-Z0-9._-]/g, '_');
+    const contentType = res.headers.get('content-type') || (ext === 'pdf' ? 'application/pdf' : 'image/jpeg');
+
+    const blob = await put(`${folder}/${Date.now()}_${baseName}`, buffer, {
+      access: 'public',
+      addRandomSuffix: true,
+      contentType,
+    });
+    return blob.url;
+  } catch (error) {
+    console.error('uploadTelegramFileToBlob failed, using proxy fallback:', error);
+    return fallbackUrl;
   }
 }
 

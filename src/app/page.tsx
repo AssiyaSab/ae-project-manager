@@ -87,6 +87,7 @@ export default function Home() {
   const [alerts, setAlerts] = useState<Alert[]>([]);
   const [auditLogs, setAuditLogs] = useState<any[]>([]);
   const [supplyPurchases, setSupplyPurchases] = useState<any[]>([]);
+  const [expandedProjectIds, setExpandedProjectIds] = useState<number[]>([]);
   
   // Simulator State
   const [selectedPhone, setSelectedPhone] = useState<string>('');
@@ -287,6 +288,14 @@ export default function Home() {
       setTheme(savedTheme);
       document.documentElement.setAttribute('data-theme', savedTheme);
     }
+
+    try {
+      const savedExpanded = localStorage.getItem('ae_dashboard_expanded_projects');
+      if (savedExpanded) {
+        const parsed = JSON.parse(savedExpanded);
+        if (Array.isArray(parsed)) setExpandedProjectIds(parsed.map(Number).filter(n => !isNaN(n)));
+      }
+    } catch {}
 
     const savedUser = localStorage.getItem('ae_current_user');
     const savedPassword = localStorage.getItem('ae_admin_password');
@@ -1138,7 +1147,22 @@ export default function Home() {
         <main className="dashboard-content">
           {activeTab === 'dashboard' && (
             <>
-              <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: '15px' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px', marginBottom: '15px' }}>
+                <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const allExpanded = projects.length > 0 && projects.every(p => expandedProjectIds.includes(p.id));
+                      const next = allExpanded ? [] : projects.map(p => p.id);
+                      setExpandedProjectIds(next);
+                      try { localStorage.setItem('ae_dashboard_expanded_projects', JSON.stringify(next)); } catch {}
+                    }}
+                    className="inline-btn"
+                    style={{ background: 'rgba(255,255,255,0.06)', color: 'var(--text-primary)', border: '1px solid var(--border-color)', padding: '6px 12px', fontSize: '0.82rem', fontWeight: 600 }}
+                  >
+                    {projects.length > 0 && projects.every(p => expandedProjectIds.includes(p.id)) ? '− Свернуть все' : '+ Развернуть все'}
+                  </button>
+                </div>
                 <button 
                   onClick={handleExportProjects} 
                   className="inline-btn" 
@@ -1174,6 +1198,26 @@ export default function Home() {
                   const isProjectBlocked = project.tasks.some(t => t.status === 'BLOCKED');
                   const totalSpent = project.tasks.reduce((sum, t) => sum + (t.cost || 0), 0);
                   const remaining = project.budget ? project.budget - totalSpent : 0;
+                  const isExpanded = expandedProjectIds.includes(project.id);
+                  const toggleProject = () => {
+                    setExpandedProjectIds(prev => {
+                      const next = prev.includes(project.id) ? prev.filter(id => id !== project.id) : [...prev, project.id];
+                      try { localStorage.setItem('ae_dashboard_expanded_projects', JSON.stringify(next)); } catch {}
+                      return next;
+                    });
+                  };
+                  const doneTasksCount = project.tasks.filter(t => t.status === 'DONE').length;
+                  const progressPct = project.tasks.length > 0 ? Math.round((doneTasksCount / project.tasks.length) * 100) : 0;
+                  const activeTasksCount = project.tasks.filter(t => t.status !== 'DONE').length;
+                  const projectPurchases = supplyPurchases.filter((pur: any) => pur.projectId === project.id && pur.status !== 'REJECTED');
+                  const activePurchases = projectPurchases.filter((pur: any) => pur.status !== 'DELIVERED');
+                  const expectedDates = activePurchases
+                    .map((pur: any) => pur.expectedDeliveryDate || pur.plannedDeliveryDate)
+                    .filter(Boolean)
+                    .map((d: string) => new Date(d))
+                    .filter((d: Date) => !isNaN(d.getTime()))
+                    .sort((a: Date, b: Date) => a.getTime() - b.getTime());
+                  const nearestDeadline = expectedDates.length > 0 ? expectedDates[0] : null;
                   
                   return (
                     <article 
@@ -1252,12 +1296,16 @@ export default function Home() {
                         </form>
                       ) : (
                         <>
-                          <div className="project-title-row">
+                          <div
+                            className="project-title-row"
+                            onClick={toggleProject}
+                            style={{ cursor: 'pointer', userSelect: 'none' }}
+                          >
                             <h3 className="project-name" style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
                               {project.name}
                               <button
                                 type="button"
-                                onClick={() => setEstimateProject({ id: project.id, name: project.name })}
+                                onClick={(e) => { e.stopPropagation(); setEstimateProject({ id: project.id, name: project.name }); }}
                                 className="inline-btn"
                                 style={{ fontSize: '0.73rem', padding: '3px 9px', background: 'rgba(139, 92, 246, 0.2)', color: '#c4b5fd', border: '1px solid rgba(139, 92, 246, 0.35)', borderRadius: '6px' }}
                                 title="Открыть смету и сверку комплектации проекта"
@@ -1267,14 +1315,14 @@ export default function Home() {
                               {currentUser?.role === 'ADMIN' && (
                                 <>
                                   <button 
-                                    onClick={() => startEditingProject(project)}
+                                    onClick={(e) => { e.stopPropagation(); startEditingProject(project); }}
                                     style={{ background: 'transparent', border: 'none', cursor: 'pointer', fontSize: '0.95rem', opacity: 0.6, padding: '2px 6px', borderRadius: '4px', display: 'inline-flex', alignItems: 'center' }}
                                     title="Редактировать проект"
                                   >
                                     ✏️
                                   </button>
                                   <button 
-                                    onClick={() => handleDeleteProject(project.id)}
+                                    onClick={(e) => { e.stopPropagation(); handleDeleteProject(project.id); }}
                                     style={{ background: 'transparent', border: 'none', cursor: 'pointer', fontSize: '0.95rem', opacity: 0.6, padding: '2px 6px', borderRadius: '4px', display: 'inline-flex', alignItems: 'center' }}
                                     title="Удалить проект"
                                   >
@@ -1283,14 +1331,56 @@ export default function Home() {
                                 </>
                               )}
                             </h3>
-                            <span className={`badge ${project.status.toLowerCase()}`}>
-                              {project.status === 'DESIGN' && 'Проектирование'}
-                              {project.status === 'PURCHASE' && 'Закупка'}
-                              {project.status === 'ASSEMBLY' && 'Сборка'}
-                              {project.status === 'COMMISSIONING' && 'Пусконаладка'}
-                              {project.status === 'DONE' && 'Завершен'}
-                            </span>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                              <span className={`badge ${project.status.toLowerCase()}`}>
+                                {project.status === 'DESIGN' && 'Проектирование'}
+                                {project.status === 'PURCHASE' && 'Закупка'}
+                                {project.status === 'ASSEMBLY' && 'Сборка'}
+                                {project.status === 'COMMISSIONING' && 'Пусконаладка'}
+                                {project.status === 'DONE' && 'Завершен'}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={(e) => { e.stopPropagation(); toggleProject(); }}
+                                className="inline-btn"
+                                style={{
+                                  minWidth: '30px',
+                                  height: '28px',
+                                  padding: '0 8px',
+                                  fontWeight: 700,
+                                  fontSize: '0.95rem',
+                                  background: isExpanded ? 'rgba(59, 130, 246, 0.18)' : 'rgba(255,255,255,0.08)',
+                                  color: isExpanded ? '#60a5fa' : '#e2e8f0',
+                                  border: '1px solid rgba(255,255,255,0.18)',
+                                  borderRadius: '6px',
+                                }}
+                                title={isExpanded ? 'Свернуть карточку' : 'Развернуть карточку'}
+                              >
+                                {isExpanded ? '−' : '+'}
+                              </button>
+                            </div>
                           </div>
+
+                          {/* Компактная сводка (всегда видна, особенно полезна в свернутом виде) */}
+                          <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', marginBottom: isExpanded ? '10px' : '0px' }}>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '0.76rem', color: 'var(--text-muted)', flexWrap: 'wrap' }}>
+                              <span>Задачи: <strong style={{ color: 'var(--text-primary)' }}>{activeTasksCount}</strong> акт. ({progressPct}%)</span>
+                              <span>•</span>
+                              <span>Закупки ТМЦ: <strong style={{ color: '#38bdf8' }}>{activePurchases.length}</strong> акт.</span>
+                              {nearestDeadline && (
+                                <>
+                                  <span>•</span>
+                                  <span style={{ color: '#fbbf24' }}>🚚 Доставка: {nearestDeadline.toLocaleDateString('ru-RU')}</span>
+                                </>
+                              )}
+                            </div>
+                            <div style={{ height: '5px', width: '100%', background: 'rgba(255,255,255,0.08)', borderRadius: '999px', overflow: 'hidden' }}>
+                              <div style={{ height: '100%', width: `${progressPct}%`, background: progressPct === 100 ? '#10b981' : '#3b82f6', transition: 'width 0.25s ease' }} />
+                            </div>
+                          </div>
+
+                          {isExpanded && (
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
                           
                           {project.description && (
                             <p className="project-desc">{project.description}</p>
@@ -1501,6 +1591,30 @@ export default function Home() {
                               </span>
                             )}
                           </div>
+
+                          {activePurchases.length > 0 && (
+                            <div style={{ marginTop: '6px', padding: '8px 10px', borderRadius: '8px', background: 'rgba(14, 165, 233, 0.08)', border: '1px solid rgba(14, 165, 233, 0.25)', display: 'flex', flexDirection: 'column', gap: '4px' }}>
+                              <div style={{ fontSize: '0.76rem', fontWeight: 700, color: '#38bdf8' }}>
+                                🛒 Активные заявки ТМЦ ({activePurchases.length}):
+                              </div>
+                              {activePurchases.slice(0, 4).map((pur: any) => (
+                                <div
+                                  key={pur.id}
+                                  onClick={() => { setHighlightPurchaseId(pur.id); setActiveTab('purchases'); }}
+                                  style={{ fontSize: '0.75rem', color: 'var(--text-primary)', cursor: 'pointer', display: 'flex', justifyContent: 'space-between', gap: '8px' }}
+                                >
+                                  <span>#{pur.id} {pur.title}</span>
+                                  {(pur.expectedDeliveryDate || pur.plannedDeliveryDate) && (
+                                    <span style={{ color: '#fbbf24', whiteSpace: 'nowrap' }}>
+                                      🚚 {new Date(pur.expectedDeliveryDate || pur.plannedDeliveryDate).toLocaleDateString('ru-RU')}
+                                    </span>
+                                  )}
+                                </div>
+                              ))}
+                            </div>
+                          )}
+                            </div>
+                          )}
                         </>
                       )}
                     </article>
