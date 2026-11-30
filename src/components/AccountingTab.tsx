@@ -644,7 +644,7 @@ export default function AccountingTab({ currentUser, projects, users }: any) {
               </tr>
             </thead>
             <tbody>
-              {purchases.filter(p => !p.isService && ['PAID_AND_ORDERED', 'PAID', 'IN_PRODUCTION', 'ON_ORDER', 'POA_ISSUED', 'IN_TRANSIT', 'PARTIALLY_DELIVERED', 'DELIVERED'].includes(p.status)).map(p => (
+              {purchases.filter(p => !p.isService && ['APPROVED_FOR_PAYMENT', 'PAID_AND_ORDERED', 'PAID', 'IN_PRODUCTION', 'ON_ORDER', 'POA_ISSUED', 'IN_TRANSIT', 'PARTIALLY_DELIVERED', 'DELIVERED'].includes(p.status)).map(p => (
                 <tr key={p.id} style={{ borderBottom: '1px solid var(--border-color)' }}>
                   <td style={{ padding: '10px' }}>
                     <div style={{ fontWeight: 'bold' }}>#{p.id}</div>
@@ -662,6 +662,7 @@ export default function AccountingTab({ currentUser, projects, users }: any) {
                     {p.amount.toLocaleString()} ₸
                   </td>
                   <td style={{ padding: '10px', textAlign: 'center' }}>
+                    {p.status === 'APPROVED_FOR_PAYMENT' && <span style={{ padding: '3px 8px', borderRadius: '4px', fontSize: '11px', background: '#f9731620', color: '#fb923c', border: '1px solid #f9731640' }}>На оплате (ожидает оплаты)</span>}
                     {p.status === 'PAID_AND_ORDERED' && <span style={{ padding: '3px 8px', borderRadius: '4px', fontSize: '11px', background: '#f59e0b20', color: '#fbbf24', border: '1px solid #f59e0b40' }}>Оплачен (Нужна Д-1)</span>}
                     {p.status === 'PAID' && <span style={{ padding: '3px 8px', borderRadius: '4px', fontSize: '11px', background: '#f59e0b20', color: '#fbbf24', border: '1px solid #f59e0b40' }}>Оплачен (Нужна Д-1)</span>}
                     {p.status === 'POA_ISSUED' && <span style={{ padding: '3px 8px', borderRadius: '4px', fontSize: '11px', background: '#8b5cf620', color: '#a78bfa', border: '1px solid #8b5cf640' }}>Доверенность выдана</span>}
@@ -751,7 +752,7 @@ export default function AccountingTab({ currentUser, projects, users }: any) {
                   </td>
                 </tr>
               ))}
-              {purchases.filter(p => !p.isService && ['PAID_AND_ORDERED', 'PAID', 'IN_PRODUCTION', 'ON_ORDER', 'POA_ISSUED', 'IN_TRANSIT', 'PARTIALLY_DELIVERED', 'DELIVERED'].includes(p.status)).length === 0 && (
+              {purchases.filter(p => !p.isService && ['APPROVED_FOR_PAYMENT', 'PAID_AND_ORDERED', 'PAID', 'IN_PRODUCTION', 'ON_ORDER', 'POA_ISSUED', 'IN_TRANSIT', 'PARTIALLY_DELIVERED', 'DELIVERED'].includes(p.status)).length === 0 && (
                 <tr>
                   <td colSpan={7} style={{ padding: '20px', textAlign: 'center', color: 'var(--text-muted)' }}>
                     Нет оплаченных счетов, требующих оформления доверенности.

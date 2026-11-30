@@ -130,7 +130,10 @@ export default function FilePreviewModal({ file, onClose }: FilePreviewModalProp
         let blob = await res.blob();
         let finalMime = blob.type || (normalized.toLowerCase().includes('.pdf') ? 'application/pdf' : 'application/octet-stream');
 
-        if (file.approvalStamp) {
+        const isAlreadyServerStamped = normalized.includes('/api/purchases/invoice-stamped/');
+        if (isAlreadyServerStamped) {
+          if (active) setEmbeddedStampApplied(true);
+        } else if (file.approvalStamp) {
           try {
             if (finalMime.includes('pdf') || normalized.toLowerCase().includes('.pdf')) {
               blob = await stampPdfBytes(await blob.arrayBuffer(), file.approvalStamp);
