@@ -107,6 +107,7 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
   const [deliveryItemQtys, setDeliveryItemQtys] = useState<Record<number, string>>({});
   const [inTransitModalPurchase, setInTransitModalPurchase] = useState<any>(null);
   const [expectedDeliveryDate, setExpectedDeliveryDate] = useState('');
+  const [inlineDeliveryDates, setInlineDeliveryDates] = useState<Record<number, string>>({});
   const [previewFile, setPreviewFile] = useState<{ url: string; title: string; approvalStamp?: { approvedBy: string; date?: string; projectName?: string } | null } | null>(null);
 
   // Print Ref
@@ -1774,23 +1775,88 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
                             </div>
                           </>
                         )}
-                        <div style={{ display: 'flex', gap: '6px', alignItems: 'center', flexWrap: 'wrap' }}>
-                          <span style={{ color: '#bae6fd', fontWeight: 600 }}>🚚 Ожидаемая дата доставки:</span>
-                          <input
-                            type="date"
-                            className="form-input"
-                            style={{ width: 'auto', fontSize: '0.72rem', padding: '2px 6px', height: '26px' }}
-                            value={
-                              p.expectedDeliveryDate
-                                ? new Date(p.expectedDeliveryDate).toISOString().split('T')[0]
-                                : (p.plannedDeliveryDate ? new Date(p.plannedDeliveryDate).toISOString().split('T')[0] : '')
-                            }
-                            onChange={(e) => {
-                              const val = e.target.value || null;
-                              updatePurchaseStatus(p.id, p.status, { plannedDeliveryDate: val, expectedDeliveryDate: val }, `deliv_date_${p.id}`);
-                            }}
-                          />
-                        </div>
+                        {(() => {
+                          const savedDateStr = p.expectedDeliveryDate
+                            ? new Date(p.expectedDeliveryDate).toISOString().split('T')[0]
+                            : (p.plannedDeliveryDate ? new Date(p.plannedDeliveryDate).toISOString().split('T')[0] : '');
+                          const currentVal = inlineDeliveryDates[p.id] !== undefined ? inlineDeliveryDates[p.id] : savedDateStr;
+                          const isValidFullDate = (v: string) => {
+                            if (!v) return true;
+                            const m = v.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+                            if (!m) return false;
+                            const yr = Number(m[1]);
+                            return yr >= 2024 && yr <= 2035;
+                          };
+                          const commitDate = (valToSave: string) => {
+                            if (valToSave && !isValidFullDate(valToSave)) return;
+                            const payloadVal = valToSave || null;
+                            if (payloadVal === (savedDateStr || null)) return;
+                            setPurchases(prev =>
+                              prev.map(item =>
+                                item.id === p.id
+                                  ? { ...item, plannedDeliveryDate: payloadVal, expectedDeliveryDate: payloadVal }
+                                  : item
+                              )
+                            );
+                            updatePurchaseStatus(
+                              p.id,
+                              p.status,
+                              { plannedDeliveryDate: payloadVal, expectedDeliveryDate: payloadVal },
+                              `deliv_date_${p.id}`
+                            );
+                          };
+                          return (
+                            <div style={{ display: 'flex', gap: '6px', alignItems: 'center', flexWrap: 'wrap' }}>
+                              <span style={{ color: '#bae6fd', fontWeight: 600 }}>🚚 Ожидаемая дата доставки:</span>
+                              <input
+                                id={`deliv-input-${p.id}`}
+                                type="date"
+                                min="2024-01-01"
+                                max="2035-12-31"
+                                className="form-input"
+                                style={{ width: 'auto', fontSize: '0.75rem', padding: '2px 8px', height: '28px', colorScheme: 'dark', cursor: 'pointer' }}
+                                value={currentVal}
+                                onClick={(e) => {
+                                  try { (e.currentTarget as any).showPicker?.(); } catch {}
+                                }}
+                                onChange={(e) => {
+                                  const v = e.target.value;
+                                  setInlineDeliveryDates(prev => ({ ...prev, [p.id]: v }));
+                                }}
+                                onBlur={() => {
+                                  if (currentVal && isValidFullDate(currentVal)) {
+                                    commitDate(currentVal);
+                                  }
+                                }}
+                              />
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const el = document.getElementById(`deliv-input-${p.id}`) as any;
+                                  if (el) {
+                                    el.focus();
+                                    try { el.showPicker?.(); } catch {}
+                                  }
+                                }}
+                                className="inline-btn"
+                                style={{ fontSize: '0.72rem', padding: '3px 7px', background: 'rgba(56, 189, 248, 0.16)', color: '#38bdf8' }}
+                                title="Открыть календарь"
+                              >
+                                📅
+                              </button>
+                              {currentVal !== savedDateStr && isValidFullDate(currentVal) && (
+                                <button
+                                  type="button"
+                                  onClick={() => commitDate(currentVal)}
+                                  className="inline-btn"
+                                  style={{ fontSize: '0.72rem', padding: '3px 8px', background: '#10b981', color: '#fff', fontWeight: 600 }}
+                                >
+                                  💾 Сохранить
+                                </button>
+                              )}
+                            </div>
+                          );
+                        })()}
                       </div>
                     )}
 
