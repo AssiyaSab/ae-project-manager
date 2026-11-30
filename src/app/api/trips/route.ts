@@ -49,6 +49,12 @@ export async function POST(request: Request) {
   if (!user) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
+  if (!['ADMIN', 'MANAGER', 'ACCOUNTANT', 'CHIEF_ACCOUNTANT'].includes(user.role)) {
+    return NextResponse.json(
+      { error: 'Подача заявки доступна только через Telegram-бот' },
+      { status: 403 }
+    );
+  }
   try {
     const body = await request.json();
     const {
@@ -187,6 +193,13 @@ export async function PATCH(request: Request) {
       projectId,
       orderNumber,
       certificateNumber,
+      requireCertificate,
+      requireTickets,
+      requireAccommodation,
+      submittedCertificate,
+      submittedTickets,
+      submittedAccommodation,
+      advanceReportFileUrl,
     } = body;
     
     if (!id) {
@@ -281,6 +294,32 @@ export async function PATCH(request: Request) {
     }
     if (status === 'DOCS_SUBMITTED' && !isAccountingOrAdmin) {
       return NextResponse.json({ error: 'Только бухгалтерия может закрывать авансовый отчет' }, { status: 403 });
+    }
+
+    if (isAccountingOrAdmin) {
+      if (requireCertificate !== undefined) data.requireCertificate = Boolean(requireCertificate);
+      if (requireTickets !== undefined) data.requireTickets = Boolean(requireTickets);
+      if (requireAccommodation !== undefined) data.requireAccommodation = Boolean(requireAccommodation);
+      if (submittedCertificate !== undefined) data.submittedCertificate = Boolean(submittedCertificate);
+      if (submittedTickets !== undefined) data.submittedTickets = Boolean(submittedTickets);
+      if (submittedAccommodation !== undefined) data.submittedAccommodation = Boolean(submittedAccommodation);
+      if (advanceReportFileUrl !== undefined) data.advanceReportFileUrl = advanceReportFileUrl ? String(advanceReportFileUrl).trim() : null;
+    }
+
+    if (status === 'DOCS_SUBMITTED') {
+      const reqCert = data.requireCertificate ?? existing.requireCertificate;
+      const reqTickets = data.requireTickets ?? existing.requireTickets;
+      const reqAccom = data.requireAccommodation ?? existing.requireAccommodation;
+      const subCert = data.submittedCertificate ?? existing.submittedCertificate;
+      const subTickets = data.submittedTickets ?? existing.submittedTickets;
+      const subAccom = data.submittedAccommodation ?? existing.submittedAccommodation;
+
+      if ((reqCert && !subCert) || (reqTickets && !subTickets) || (reqAccom && !subAccom)) {
+        return NextResponse.json(
+          { error: 'Необходимо отметить сдачу всех обязательных закрывающих документов' },
+          { status: 400 }
+        );
+      }
     }
 
     const trip = await prisma.businessTrip.update({

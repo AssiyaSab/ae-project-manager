@@ -7,6 +7,9 @@ import { useReactToPrint } from 'react-to-print';
 import PrintTripOrder from './PrintTripOrder';
 import PrintTripCertificate from './PrintTripCertificate';
 import PrintTripRequest from './PrintTripRequest';
+import FilePreviewModal, { formatTelegramOrFileUrl } from './FilePreviewModal';
+import { uploadFileCompressed } from '@/lib/imageCompression';
+import { PRINT_PAGE_STYLE } from '@/lib/printStyles';
 import {
   DEFAULT_TRIP_RATES,
   TripRates,
@@ -47,6 +50,16 @@ export default function TripsTab({ currentUser, projects, users }: any) {
   const [inWorkTransportCost, setInWorkTransportCost] = useState('');
   const [inWorkAccommodationCost, setInWorkAccommodationCost] = useState('');
   const [inWorkBudget, setInWorkBudget] = useState('');
+  const [inWorkRequireTickets, setInWorkRequireTickets] = useState(false);
+  const [inWorkRequireAccommodation, setInWorkRequireAccommodation] = useState(false);
+
+  // Модальное окно «Авансовый отчет / Закрывающие документы»
+  const [advanceReportTrip, setAdvanceReportTrip] = useState<any>(null);
+  const [advSubCert, setAdvSubCert] = useState(false);
+  const [advSubTickets, setAdvSubTickets] = useState(false);
+  const [advSubAccom, setAdvSubAccom] = useState(false);
+  const [advFileUrl, setAdvFileUrl] = useState('');
+  const [previewFile, setPreviewFile] = useState<{ url: string; title: string } | null>(null);
 
   const printPageStyle = `
     @page { size: A4; margin: 12mm; }
@@ -120,6 +133,7 @@ export default function TripsTab({ currentUser, projects, users }: any) {
     (currentUser?.role === 'ACCOUNTANT' && currentUser?.title?.toLowerCase().includes('главн'));
 
   const isAccountingOrAdmin = ['ADMIN', 'CHIEF_ACCOUNTANT', 'ACCOUNTANT'].includes(currentUser?.role);
+  const canCreateTripInWeb = ['ADMIN', 'MANAGER', 'ACCOUNTANT', 'CHIEF_ACCOUNTANT'].includes(currentUser?.role);
   const canManageTrips = ['ADMIN', 'MANAGER', 'CHIEF_ACCOUNTANT', 'ACCOUNTANT'].includes(currentUser?.role);
 
   const fetchData = async () => {
@@ -349,6 +363,7 @@ export default function TripsTab({ currentUser, projects, users }: any) {
           </div>
         </div>
 
+        {canCreateTripInWeb ? (
         <form
           onSubmit={handleTripSubmit}
           style={{
@@ -458,10 +473,15 @@ export default function TripsTab({ currentUser, projects, users }: any) {
 
           <div style={{ display: 'flex', justifyContent: 'flex-end', alignItems: 'center', paddingTop: '6px', borderTop: '1px dashed var(--border-color)' }}>
             <button className="btn-submit" type="submit" style={{ margin: 0, padding: '10px 24px' }}>
-              🚀 Отправить заявку на командировку
+              🚀 + Подать заявку на командировку
             </button>
           </div>
         </form>
+        ) : (
+          <div style={{ marginBottom: '20px', padding: '12px 16px', borderRadius: '10px', background: 'rgba(56, 189, 248, 0.08)', border: '1px solid rgba(56, 189, 248, 0.25)', color: '#bae6fd', fontSize: '0.85rem' }}>
+            ℹ️ Подача заявки на командировку для инженеров и сборщиков выполняется через <strong>Telegram-бот</strong>. Здесь вы можете отслеживать статус своих поездок и скачивать оформленные документы.
+          </div>
+        )}
 
         {/* УНИФИЦИРОВАННЫЕ КАРТОЧКИ КОМАНДИРОВОК (как в разделе Закупки ТМЦ) */}
         <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
@@ -585,6 +605,16 @@ export default function TripsTab({ currentUser, projects, users }: any) {
                         >
                           📄 Командировочное удостоверение (PDF)
                         </button>
+                        {t.advanceReportFileUrl && isAccountingOrAdmin && (
+                          <button
+                            type="button"
+                            onClick={() => setPreviewFile({ url: formatTelegramOrFileUrl(t.advanceReportFileUrl), title: `📎 Авансовый отчет (Командировка #${t.id})` })}
+                            className="inline-btn"
+                            style={{ background: 'rgba(20, 184, 166, 0.16)', color: '#2dd4bf', fontSize: '0.75rem', padding: '5px 10px' }}
+                          >
+                            📎 Скан авансового отчета
+                          </button>
+                        )}
                       </>
                     ) : (
                       <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>
@@ -632,6 +662,8 @@ export default function TripsTab({ currentUser, projects, users }: any) {
                           setInWorkTransportCost(String(t.transportCost ?? 0));
                           setInWorkAccommodationCost(String(t.accommodationCost ?? 0));
                           setInWorkBudget(String(t.totalBudget > 0 ? t.totalBudget : t.budget || 0));
+                          setInWorkRequireTickets(Boolean(t.requireTickets));
+                          setInWorkRequireAccommodation(Boolean(t.requireAccommodation));
                         }}
                         className="inline-btn"
                         style={{ background: '#8b5cf6', color: '#fff', fontWeight: 600 }}
@@ -656,21 +688,22 @@ export default function TripsTab({ currentUser, projects, users }: any) {
                       );
                     })()}
 
-                    {t.status === 'PAID' && isAccountingOrAdmin && (() => {
-                      const k = `trip_${t.id}_DOCS_SUBMITTED`;
-                      const isL = loadingKey === k;
-                      const isC = confirmedKey === k;
-                      return (
-                        <button
-                          disabled={isL}
-                          onClick={() => updateTripStatus(t.id, 'DOCS_SUBMITTED', k)}
-                          className="inline-btn"
-                          style={{ background: isC ? '#10b981' : '#0ea5e9', color: '#fff', fontWeight: 600, opacity: isL ? 0.7 : 1 }}
-                        >
-                          {isL ? '⏳ Сохранение...' : isC ? '✅ Подтверждено' : '📄 Авансовый отчет / Документы сданы'}
-                        </button>
-                      );
-                    })()}
+                    {t.status === 'PAID' && isAccountingOrAdmin && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setAdvanceReportTrip(t);
+                          setAdvSubCert(Boolean(t.submittedCertificate));
+                          setAdvSubTickets(Boolean(t.submittedTickets));
+                          setAdvSubAccom(Boolean(t.submittedAccommodation));
+                          setAdvFileUrl(t.advanceReportFileUrl || '');
+                        }}
+                        className="inline-btn"
+                        style={{ background: '#0ea5e9', color: '#fff', fontWeight: 600 }}
+                      >
+                        📄 Авансовый отчет / Документы сданы
+                      </button>
+                    )}
 
                     {isAccountingOrAdmin && (
                       <button
@@ -910,6 +943,9 @@ export default function TripsTab({ currentUser, projects, users }: any) {
                       dailyAllowanceTotal: Number(inWorkDailyAllowance) || 0,
                       transportCost: Number(inWorkTransportCost) || 0,
                       accommodationCost: Number(inWorkAccommodationCost) || 0,
+                      requireCertificate: true,
+                      requireTickets: inWorkRequireTickets,
+                      requireAccommodation: inWorkRequireAccommodation,
                       ...(inWorkBudget ? { totalBudget: Number(inWorkBudget) } : {}),
                     }),
                   });
@@ -1008,6 +1044,23 @@ export default function TripsTab({ currentUser, projects, users }: any) {
                 </label>
                 <input className="form-input" type="number" min="0" value={inWorkBudget} onChange={(e) => setInWorkBudget(e.target.value)} />
               </div>
+              <div style={{ padding: '10px', borderRadius: '8px', background: 'rgba(14, 165, 233, 0.08)', border: '1px solid rgba(14, 165, 233, 0.25)', display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                <div style={{ fontSize: '0.78rem', fontWeight: 700, color: '#38bdf8' }}>
+                  📋 Что сотрудник должен сдать после поездки:
+                </div>
+                <label style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '0.8rem', opacity: 0.85 }}>
+                  <input type="checkbox" checked disabled />
+                  Командировочное удостоверение (с отметками) — обязательно
+                </label>
+                <label style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '0.8rem', cursor: 'pointer' }}>
+                  <input type="checkbox" checked={inWorkRequireTickets} onChange={(e) => setInWorkRequireTickets(e.target.checked)} />
+                  Билеты на проезд
+                </label>
+                <label style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '0.8rem', cursor: 'pointer' }}>
+                  <input type="checkbox" checked={inWorkRequireAccommodation} onChange={(e) => setInWorkRequireAccommodation(e.target.checked)} />
+                  Документы на проживание
+                </label>
+              </div>
               <div style={{ display: 'flex', gap: '10px', marginTop: '6px' }}>
                 <button type="button" className="inline-btn" onClick={() => setInWorkTrip(null)}>Отмена</button>
                 <button type="submit" disabled={loadingKey === `trip_${inWorkTrip.id}_DOCS_READY`} className="btn-submit" style={{ background: '#8b5cf6' }}>
@@ -1018,6 +1071,130 @@ export default function TripsTab({ currentUser, projects, users }: any) {
           </div>
         </div>
       )}
+
+      {/* Модальное окно «Авансовый отчет / Проверка закрывающих документов» */}
+      {advanceReportTrip && (() => {
+        const reqCert = advanceReportTrip.requireCertificate !== false;
+        const reqTickets = Boolean(advanceReportTrip.requireTickets);
+        const reqAccom = Boolean(advanceReportTrip.requireAccommodation);
+        const allChecked =
+          (!reqCert || advSubCert) &&
+          (!reqTickets || advSubTickets) &&
+          (!reqAccom || advSubAccom);
+        const key = `trip_${advanceReportTrip.id}_DOCS_SUBMITTED`;
+        return (
+          <div style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, background: 'rgba(0,0,0,0.82)', display: 'flex', justifyContent: 'center', alignItems: 'center', zIndex: 1000 }}>
+            <div className="form-card" style={{ width: '460px', maxWidth: '94vw', background: '#151b26' }}>
+              <h3 style={{ marginTop: 0, marginBottom: '6px' }}>📄 Авансовый отчет (Командировка #{advanceReportTrip.id})</h3>
+              <p style={{ fontSize: '0.82rem', color: 'var(--text-muted)', marginTop: 0, marginBottom: '14px' }}>
+                {advanceReportTrip.employee?.name} • {advanceReportTrip.destination}
+              </p>
+              <form
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  if (!allChecked || loadingKey === key) return;
+                  setLoadingKey(key);
+                  try {
+                    const res = await fetch('/api/trips', {
+                      method: 'PATCH',
+                      headers: getAuthHeaders(),
+                      body: JSON.stringify({
+                        id: advanceReportTrip.id,
+                        status: 'DOCS_SUBMITTED',
+                        submittedCertificate: advSubCert,
+                        submittedTickets: advSubTickets,
+                        submittedAccommodation: advSubAccom,
+                        advanceReportFileUrl: advFileUrl.trim() || null,
+                      }),
+                    });
+                    if (!res.ok) {
+                      const err = await res.json().catch(() => ({}));
+                      showToast(err.error || 'Ошибка закрытия авансового отчета', 'error');
+                      return;
+                    }
+                    showToast('✅ Авансовый отчет закрыт, документы приняты', 'success');
+                    setAdvanceReportTrip(null);
+                    fetchData();
+                  } catch (err) {
+                    console.error(err);
+                  } finally {
+                    setLoadingKey(null);
+                  }
+                }}
+                style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}
+              >
+                <div style={{ padding: '10px', borderRadius: '8px', background: 'rgba(16, 185, 129, 0.08)', border: '1px solid rgba(16, 185, 129, 0.25)', display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                  <div style={{ fontSize: '0.8rem', fontWeight: 700, color: '#34d399' }}>
+                    Отметьте фактически сданные документы:
+                  </div>
+                  <label style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '0.84rem', cursor: 'pointer' }}>
+                    <input type="checkbox" checked={advSubCert} onChange={(e) => setAdvSubCert(e.target.checked)} />
+                    Командировочное удостоверение (с отметками) *
+                  </label>
+                  {reqTickets && (
+                    <label style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '0.84rem', cursor: 'pointer' }}>
+                      <input type="checkbox" checked={advSubTickets} onChange={(e) => setAdvSubTickets(e.target.checked)} />
+                      Билеты на проезд *
+                    </label>
+                  )}
+                  {reqAccom && (
+                    <label style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '0.84rem', cursor: 'pointer' }}>
+                      <input type="checkbox" checked={advSubAccom} onChange={(e) => setAdvSubAccom(e.target.checked)} />
+                      Документы на проживание *
+                    </label>
+                  )}
+                </div>
+
+                <div>
+                  <label style={{ display: 'block', fontSize: '0.78rem', color: 'var(--text-muted)', marginBottom: '4px' }}>
+                    Скан закрывающих документов / чеков (опционально)
+                  </label>
+                  <div style={{ display: 'flex', gap: '6px', alignItems: 'center' }}>
+                    <input
+                      className="form-input"
+                      placeholder="https://..."
+                      value={advFileUrl}
+                      onChange={(e) => setAdvFileUrl(e.target.value)}
+                    />
+                    <input
+                      type="file"
+                      accept=".pdf,image/*"
+                      style={{ maxWidth: '145px', fontSize: '0.75rem' }}
+                      onChange={async (e) => {
+                        const f = e.target.files?.[0];
+                        if (!f) return;
+                        const url = await uploadFileCompressed(f, 'trips', getAuthHeaders());
+                        setAdvFileUrl(url);
+                        showToast('📎 Скан сжат и загружен', 'info');
+                      }}
+                    />
+                  </div>
+                </div>
+
+                <div style={{ display: 'flex', gap: '10px', marginTop: '6px' }}>
+                  <button type="button" className="inline-btn" onClick={() => setAdvanceReportTrip(null)}>
+                    Отмена
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={!allChecked || loadingKey === key}
+                    className="btn-submit"
+                    style={{
+                      background: allChecked ? '#10b981' : '#475569',
+                      opacity: allChecked ? 1 : 0.6,
+                      cursor: allChecked ? 'pointer' : 'not-allowed',
+                    }}
+                  >
+                    {loadingKey === key ? '⏳ Сохранение...' : '✅ Закрыть авансовый отчет'}
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>
+        );
+      })()}
+
+      <FilePreviewModal file={previewFile} onClose={() => setPreviewFile(null)} />
 
       <div style={{ display: 'none' }}>
         <PrintTripOrder ref={tripPrintRef} trip={activeTripForPrint} />

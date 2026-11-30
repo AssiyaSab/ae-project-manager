@@ -231,10 +231,17 @@ model BusinessTrip {
   projectId           Int?
   project             Project? @relation(fields: [projectId], references: [id], onDelete: SetNull)
   status              String   @default("PENDING_APPROVAL") // PENDING_APPROVAL | APPROVED_BY_DIRECTOR | DOCS_READY | PAID | DOCS_SUBMITTED | REJECTED
-  orderNumber         String?  // Регистрационный номер приказа (вводит бухгалтерия, напр. 264-л/с)
-  certificateNumber   String?  // Номер командировочного удостоверения
-  approvedAt          DateTime? // Дата одобрения Директором
-  paymentTaskId       Int?
+  orderNumber            String?  // Регистрационный номер приказа (вводит бухгалтерия, напр. 264-л/с)
+  certificateNumber      String?  // Номер командировочного удостоверения
+  approvedAt             DateTime? // Дата одобрения Директором
+  requireCertificate     Boolean  @default(true)
+  requireTickets         Boolean  @default(false)
+  requireAccommodation   Boolean  @default(false)
+  submittedCertificate   Boolean  @default(false)
+  submittedTickets       Boolean  @default(false)
+  submittedAccommodation Boolean  @default(false)
+  advanceReportFileUrl   String?  // Скан закрывающих документов / авансового отчета
+  paymentTaskId          Int?
   createdAt           DateTime @default(now())
   updatedAt           DateTime @updatedAt
 }
