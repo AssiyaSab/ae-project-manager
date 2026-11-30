@@ -16,6 +16,8 @@ export async function GET(request: Request) {
   try {
     const isManagement = ['ADMIN', 'MANAGER', 'CHIEF_ACCOUNTANT', 'ACCOUNTANT'].includes(user.role);
 
+    const canSeeFinance = ['ADMIN', 'CHIEF_ACCOUNTANT', 'ACCOUNTANT'].includes(user.role);
+
     const trips = await prisma.businessTrip.findMany({
       where: isManagement ? undefined : { employeeId: user.id },
       include: {
@@ -24,7 +26,18 @@ export async function GET(request: Request) {
       },
       orderBy: { createdAt: 'desc' },
     });
-    return NextResponse.json(trips);
+    const sanitized = canSeeFinance
+      ? trips
+      : trips.map(t => ({
+          ...t,
+          dailyAllowanceRate: 0,
+          dailyAllowanceTotal: 0,
+          transportCost: 0,
+          accommodationCost: 0,
+          totalBudget: 0,
+          budget: 0,
+        }));
+    return NextResponse.json(sanitized);
   } catch (error) {
     console.error('GET /api/trips error:', error);
     return NextResponse.json({ error: 'Failed to fetch trips' }, { status: 500 });
@@ -43,6 +56,7 @@ export async function POST(request: Request) {
       purpose,
       startDate,
       endDate,
+      dailyAllowanceTotal,
       transportCost,
       accommodationCost,
       projectId,
@@ -98,7 +112,7 @@ export async function POST(request: Request) {
 
     try {
       const approvers = await prisma.user.findMany({
-        where: { role: { in: ['ADMIN', 'MANAGER'] }, telegramId: { not: null } }
+        where: { role: 'ADMIN', telegramId: { not: null } }
       });
       const { sendTelegramMessage } = await import('@/lib/telegram');
       
@@ -129,8 +143,21 @@ export async function POST(request: Request) {
       console.error('Error sending TG notification for trip:', tgError);
     }
 
-    await createAuditLog(user?.id || null, 'CREATE_TRIP', `Создана командировка: ${trip.destination}`); 
-    return NextResponse.json(trip);
+    await createAuditLog(user?.id || null, 'CREATE_TRIP', `Создана командировка: ${trip.destination}`);
+    const canSeeFinance = ['ADMIN', 'CHIEF_ACCOUNTANT', 'ACCOUNTANT'].includes(user.role);
+    return NextResponse.json(
+      canSeeFinance
+        ? trip
+        : {
+            ...trip,
+            dailyAllowanceRate: 0,
+            dailyAllowanceTotal: 0,
+            transportCost: 0,
+            accommodationCost: 0,
+            totalBudget: 0,
+            budget: 0,
+          }
+    );
   } catch (error) {
     console.error('POST /api/trips error:', error);
     return NextResponse.json({ error: 'Failed to create trip request' }, { status: 500 });
@@ -152,6 +179,7 @@ export async function PATCH(request: Request) {
       purpose,
       startDate,
       endDate,
+      dailyAllowanceTotal,
       transportCost,
       accommodationCost,
       totalBudget,
@@ -213,16 +241,33 @@ export async function PATCH(request: Request) {
       data.budget = calc.totalBudget;
     }
 
-    // Бухгалтерия (ACCOUNTANT / CHIEF_ACCOUNTANT) и ADMIN могут скорректировать итоговую сумму
     const isAccountingOrAdmin = ['ADMIN', 'CHIEF_ACCOUNTANT', 'ACCOUNTANT'].includes(user.role);
+
+    if (status === 'APPROVED_BY_DIRECTOR' && user.role !== 'ADMIN') {
+      return NextResponse.json({ error: 'Только Директор может одобрить командировку' }, { status: 403 });
+    }
+    if (status === 'DOCS_READY' && !isAccountingOrAdmin) {
+      return NextResponse.json({ error: 'Только бухгалтерия может принять командировку в работу и сформировать документы' }, { status: 403 });
+    }
+
+    // Бухгалтерия (ACCOUNTANT / CHIEF_ACCOUNTANT) и ADMIN могут скорректировать суточные и итоговую сумму
+    if (dailyAllowanceTotal !== undefined && !isNaN(Number(dailyAllowanceTotal)) && isAccountingOrAdmin) {
+      const nextDaily = Math.max(0, Number(dailyAllowanceTotal));
+      const nextTrans = transportCost !== undefined ? Number(transportCost) || 0 : (data.transportCost ?? existing.transportCost ?? 0);
+      const nextAccom = accommodationCost !== undefined ? Number(accommodationCost) || 0 : (data.accommodationCost ?? existing.accommodationCost ?? 0);
+      data.dailyAllowanceTotal = nextDaily;
+      data.totalBudget = nextDaily + nextTrans + nextAccom;
+      data.budget = data.totalBudget;
+    }
+
     const explicitBudget = totalBudget !== undefined ? Number(totalBudget) : (budget !== undefined ? Number(budget) : undefined);
     if (explicitBudget !== undefined && !isNaN(explicitBudget) && isAccountingOrAdmin) {
       data.totalBudget = explicitBudget;
       data.budget = explicitBudget;
     }
 
-    if (status === 'PAID' && !isAccountingOrAdmin) {
-      return NextResponse.json({ error: 'Только бухгалтерия может подтверждать оплату командировочных' }, { status: 403 });
+    if (status === 'PAID' && !isChiefAccountantUser(user)) {
+      return NextResponse.json({ error: 'Только Главный бухгалтер или Директор может подтверждать оплату командировочных' }, { status: 403 });
     }
     if (status === 'DOCS_SUBMITTED' && !isAccountingOrAdmin) {
       return NextResponse.json({ error: 'Только бухгалтерия может закрывать авансовый отчет' }, { status: 403 });
@@ -241,7 +286,7 @@ export async function PATCH(request: Request) {
       if (status && status !== existing.status) {
         if (status === 'PENDING_APPROVAL') {
           const directors = await prisma.user.findMany({
-            where: { role: { in: ['ADMIN', 'MANAGER'] }, telegramId: { not: null } }
+            where: { role: 'ADMIN', telegramId: { not: null } }
           });
           const msg = `✈️ *Командировка #${trip.id} передана на согласование*\n\n` +
             `*Сотрудник:* ${trip.employee?.name}\n` +

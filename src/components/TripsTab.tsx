@@ -32,16 +32,17 @@ export default function TripsTab({ currentUser, projects, users }: any) {
   const [tripPurpose, setTripPurpose] = useState('');
   const [tripStart, setTripStart] = useState('');
   const [tripEnd, setTripEnd] = useState('');
-  const [tripTransportCost, setTripTransportCost] = useState('');
-  const [tripAccommodationCost, setTripAccommodationCost] = useState('');
+  const [tripTransportMode, setTripTransportMode] = useState('Поезд');
+  const [tripNeedsHousing, setTripNeedsHousing] = useState(false);
   const [tripProject, setTripProject] = useState('');
 
   const [editingTrip, setEditingTrip] = useState<any>(null);
 
-  // Модальное окно «Принять в работу» (Бухгалтерия: номера приказа/удостоверения + корректировка бюджета)
+  // Модальное окно «Принять в работу» (Бухгалтерия: номера приказа/удостоверения + корректировка суточных/бюджета)
   const [inWorkTrip, setInWorkTrip] = useState<any>(null);
   const [inWorkOrderNumber, setInWorkOrderNumber] = useState('');
   const [inWorkCertificateNumber, setInWorkCertificateNumber] = useState('');
+  const [inWorkDailyAllowance, setInWorkDailyAllowance] = useState('');
   const [inWorkTransportCost, setInWorkTransportCost] = useState('');
   const [inWorkAccommodationCost, setInWorkAccommodationCost] = useState('');
   const [inWorkBudget, setInWorkBudget] = useState('');
@@ -128,48 +129,38 @@ export default function TripsTab({ currentUser, projects, users }: any) {
     }
   }, [currentUser]);
 
-  // Автоматический расчет бюджета в реальном времени
-  const selectedEmployee =
-    users.find((u: any) => String(u.id) === String(tripEmployee)) || currentUser;
-  const hasDates = Boolean(tripStart && tripEnd);
-  const liveCalc = calculateTripBudget({
-    startDate: tripStart || new Date(),
-    endDate: tripEnd || tripStart || new Date(),
-    employeeName: selectedEmployee?.name,
-    rates,
-    transportCost: tripTransportCost,
-    accommodationCost: tripAccommodationCost,
-  });
-
   const handleTripSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
+      const logisticsNote = `${tripTransportMode}${tripNeedsHousing ? ', требуется жилье' : ', без жилья'}`;
+      const fullPurpose = `${tripPurpose.trim()} (${logisticsNote})`;
       const res = await fetch('/api/trips', {
         method: 'POST',
         headers: getAuthHeaders(),
         body: JSON.stringify({
           employeeId: tripEmployee || (currentUser?.id > 0 ? currentUser.id : ''),
           destination: tripDest,
-          purpose: tripPurpose,
+          purpose: fullPurpose,
           startDate: tripStart,
           endDate: tripEnd,
-          transportCost: Number(tripTransportCost) || 0,
-          accommodationCost: Number(tripAccommodationCost) || 0,
+          transportCost: 0,
+          accommodationCost: 0,
           projectId: tripProject || null,
         }),
       });
       if (!res.ok) {
         const err = await res.json().catch(() => ({}));
-        alert(err.error || 'Не удалось создать командировку');
+        showToast(err.error || 'Не удалось создать командировку', 'error');
         return;
       }
+      showToast('✅ Заявка на командировку отправлена Директору', 'success');
       setTripEmployee(currentUser?.id && currentUser.id > 0 && currentUser.id !== 999 ? String(currentUser.id) : '');
       setTripDest('');
       setTripPurpose('');
       setTripStart('');
       setTripEnd('');
-      setTripTransportCost('');
-      setTripAccommodationCost('');
+      setTripTransportMode('Поезд');
+      setTripNeedsHousing(false);
       setTripProject('');
       fetchData();
     } catch (e) {
@@ -352,10 +343,10 @@ export default function TripsTab({ currentUser, projects, users }: any) {
             </select>
           </div>
 
-          {/* Строка 2: Даты, Авто-суточные (read-only), Проезд, Проживание */}
+          {/* Строка 2: Даты, Вид транспорта, Потребность в жилье (без отображения сумм и МРП сотруднику) */}
           <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap', alignItems: 'flex-end' }}>
             <div>
-              <label style={{ display: 'block', fontSize: '0.75rem', color: 'var(--text-muted)', marginBottom: '4px' }}>Даты с — по *</label>
+              <label style={{ display: 'block', fontSize: '0.75rem', color: 'var(--text-muted)', marginBottom: '4px' }}>Даты выезда и возвращения *</label>
               <div style={{ display: 'flex', alignItems: 'center', gap: '5px' }}>
                 <DatePicker
                   selected={tripStart ? new Date(tripStart) : null}
@@ -363,7 +354,7 @@ export default function TripsTab({ currentUser, projects, users }: any) {
                   dateFormat="dd/MM/yyyy"
                   locale={ru}
                   className="form-input"
-                  placeholderText="С даты"
+                  placeholderText="Дата выезда"
                   required
                   wrapperClassName="date-picker-wrapper"
                 />
@@ -374,292 +365,278 @@ export default function TripsTab({ currentUser, projects, users }: any) {
                   dateFormat="dd/MM/yyyy"
                   locale={ru}
                   className="form-input"
-                  placeholderText="По дату"
+                  placeholderText="Дата возврата"
                   required
                   wrapperClassName="date-picker-wrapper"
                 />
               </div>
             </div>
 
-            {/* Автоматический расчет суточных (только чтение) */}
-            <div style={{ flex: '1 1 190px' }}>
+            <div style={{ flex: '1 1 180px' }}>
               <label style={{ display: 'block', fontSize: '0.75rem', color: 'var(--text-muted)', marginBottom: '4px' }}>
-                Суточные (авто-расчет)
+                Вид транспорта
               </label>
-              <input
-                className="form-input"
-                readOnly
-                value={
-                  hasDates
-                    ? `${liveCalc.daysCount} дн. × ${liveCalc.dailyAllowanceRate.toLocaleString('ru-RU')} = ${liveCalc.dailyAllowanceTotal.toLocaleString('ru-RU')} ₸`
-                    : 'Выберите даты с и по'
-                }
-                style={{
-                  background: 'rgba(14, 165, 233, 0.08)',
-                  border: '1px solid rgba(14, 165, 233, 0.3)',
-                  color: hasDates ? '#38bdf8' : 'var(--text-muted)',
-                  fontWeight: 600,
-                  cursor: 'not-allowed',
-                }}
-                title="Рассчитывается автоматически по утвержденной норме компании"
-              />
+              <select
+                className="form-select"
+                value={tripTransportMode}
+                onChange={(e) => setTripTransportMode(e.target.value)}
+              >
+                <option value="Поезд">🚆 Поезд</option>
+                <option value="Самолет">✈️ Самолет</option>
+                <option value="Служебное авто">🚗 Служебное авто</option>
+                <option value="Автобус / Такси">🚕 Автобус / Такси</option>
+              </select>
             </div>
 
-            <div style={{ flex: '0 1 145px' }}>
-              <label style={{ display: 'block', fontSize: '0.75rem', color: 'var(--text-muted)', marginBottom: '4px' }}>
-                Проезд / Билеты (₸)
-              </label>
+            <label style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '0.84rem', padding: '8px 12px', borderRadius: '8px', background: 'rgba(255,255,255,0.04)', border: '1px solid var(--border-color)', cursor: 'pointer', height: '38px' }}>
               <input
-                className="form-input"
-                type="number"
-                min="0"
-                placeholder="0 ₸ (опц.)"
-                value={tripTransportCost}
-                onChange={(e) => setTripTransportCost(e.target.value)}
+                type="checkbox"
+                checked={tripNeedsHousing}
+                onChange={(e) => setTripNeedsHousing(e.target.checked)}
               />
-            </div>
-
-            <div style={{ flex: '0 1 145px' }}>
-              <label style={{ display: 'block', fontSize: '0.75rem', color: 'var(--text-muted)', marginBottom: '4px' }}>
-                Проживание (₸)
-              </label>
-              <input
-                className="form-input"
-                type="number"
-                min="0"
-                placeholder="0 ₸ (опц.)"
-                value={tripAccommodationCost}
-                onChange={(e) => setTripAccommodationCost(e.target.value)}
-              />
-            </div>
+              🏨 Требуется жилье / гостиница
+            </label>
           </div>
 
-          {/* Строка 3: Итого к выдаче + кнопка отправки */}
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px', paddingTop: '6px', borderTop: '1px dashed var(--border-color)' }}>
-            <div
-              style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '8px',
-                padding: '6px 14px',
-                borderRadius: '8px',
-                background: 'rgba(16, 185, 129, 0.14)',
-                border: '1px solid rgba(16, 185, 129, 0.35)',
-                color: '#10b981',
-                fontWeight: 700,
-                fontSize: '0.95rem',
-              }}
-            >
-              <span>💰 Итого к выдаче:</span>
-              <span>{hasDates ? `${liveCalc.totalBudget.toLocaleString('ru-RU')} ₸` : '—'}</span>
-            </div>
-
+          <div style={{ display: 'flex', justifyContent: 'flex-end', alignItems: 'center', paddingTop: '6px', borderTop: '1px dashed var(--border-color)' }}>
             <button className="btn-submit" type="submit" style={{ margin: 0, padding: '10px 24px' }}>
               🚀 Отправить заявку на командировку
             </button>
           </div>
         </form>
 
-        <div style={{ overflowX: 'auto' }}>
-          <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.9rem' }}>
-            <thead>
-              <tr style={{ borderBottom: '1px solid var(--border-color)', color: 'var(--text-muted)' }}>
-                <th style={{ padding: '10px', textAlign: 'left' }}>Сотрудник</th>
-                <th style={{ padding: '10px', textAlign: 'left' }}>Назначение</th>
-                <th style={{ padding: '10px', textAlign: 'left' }}>Сроки</th>
-                <th style={{ padding: '10px', textAlign: 'left' }}>Проект</th>
-                <th style={{ padding: '10px', textAlign: 'left' }}>Бюджет</th>
-                <th style={{ padding: '10px', textAlign: 'left' }}>Статус</th>
-                <th style={{ padding: '10px', textAlign: 'left' }}>Документ</th>
-                {canManageTrips && <th style={{ padding: '10px', textAlign: 'left' }}>Действия</th>}
-              </tr>
-            </thead>
-            <tbody>
-              {trips.map((t) => {
-                const displayBudget = t.totalBudget > 0 ? t.totalBudget : t.budget || 0;
-                const breakdown = formatBreakdown(t);
-                return (
-                  <tr key={t.id} style={{ borderBottom: '1px solid var(--border-color)' }}>
-                    <td style={{ padding: '10px', fontWeight: 600 }}>{t.employee?.name}</td>
-                    <td style={{ padding: '10px' }}>{t.destination}</td>
-                    <td style={{ padding: '10px' }}>
-                      <div>
-                        {formatDate(t.startDate)} - {formatDate(t.endDate)}
-                      </div>
-                      {t.daysCount > 0 && (
-                        <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>{t.daysCount} дн.</div>
-                      )}
-                    </td>
-                    <td style={{ padding: '10px' }}>{t.project?.name || '-'}</td>
-                    <td style={{ padding: '10px' }} title={breakdown}>
-                      <div style={{ fontWeight: 700 }}>{displayBudget.toLocaleString('ru-RU')} ₸</div>
-                      <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', marginTop: '2px' }}>{breakdown}</div>
-                    </td>
-                    <td style={{ padding: '10px' }}>
-                      {(() => {
-                        const badgeMap: Record<string, { label: string; bg: string; color: string }> = {
-                          PENDING_APPROVAL: { label: '1. НА СОГЛАСОВАНИИ (ДИРЕКТОР)', bg: 'rgba(245, 158, 11, 0.2)', color: '#f59e0b' },
-                          PENDING_BUDGET: { label: '1. НА СОГЛАСОВАНИИ (ДИРЕКТОР)', bg: 'rgba(245, 158, 11, 0.2)', color: '#f59e0b' },
-                          PENDING: { label: '1. НА СОГЛАСОВАНИИ (ДИРЕКТОР)', bg: 'rgba(245, 158, 11, 0.2)', color: '#f59e0b' },
-                          APPROVED_BY_DIRECTOR: { label: '2. ОДОБРЕНО (В БУХГАЛТЕРИИ)', bg: 'rgba(168, 85, 247, 0.2)', color: '#c084fc' },
-                          DOCS_READY: { label: '3. ДОКУМЕНТЫ ГОТОВЫ (К ОПЛАТЕ)', bg: 'rgba(59, 130, 246, 0.2)', color: '#60a5fa' },
-                          APPROVED_FOR_PAYMENT: { label: '3. ДОКУМЕНТЫ ГОТОВЫ (К ОПЛАТЕ)', bg: 'rgba(59, 130, 246, 0.2)', color: '#60a5fa' },
-                          APPROVED: { label: '3. ДОКУМЕНТЫ ГОТОВЫ (К ОПЛАТЕ)', bg: 'rgba(59, 130, 246, 0.2)', color: '#60a5fa' },
-                          PAID: { label: '4. ОПЛАЧЕНО', bg: 'rgba(16, 185, 129, 0.2)', color: '#10b981' },
-                          DOCS_SUBMITTED: { label: '5. ДОКУМЕНТЫ СДАНЫ', bg: 'rgba(20, 184, 166, 0.2)', color: '#2dd4bf' },
-                          COMPLETED: { label: '5. ДОКУМЕНТЫ СДАНЫ', bg: 'rgba(20, 184, 166, 0.2)', color: '#2dd4bf' },
-                          REJECTED: { label: 'ОТКЛОНЕНО', bg: 'rgba(239, 68, 68, 0.2)', color: '#ef4444' },
-                        };
-                        const info = badgeMap[t.status] || { label: t.status, bg: 'rgba(255,255,255,0.1)', color: '#fff' };
-                        return (
-                          <span style={{ padding: '4px 8px', borderRadius: '4px', fontSize: '0.73rem', fontWeight: 'bold', background: info.bg, color: info.color, whiteSpace: 'nowrap' }}>
-                            {info.label}
-                          </span>
-                        );
-                      })()}
-                      {t.orderNumber && (
-                        <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', marginTop: '4px' }}>
-                          Приказ №{t.orderNumber} {t.certificateNumber ? `• Уд. №${t.certificateNumber}` : ''}
-                        </div>
-                      )}
-                    </td>
-                    <td style={{ padding: '10px' }}>
-                      {['DOCS_READY', 'PAID', 'DOCS_SUBMITTED', 'APPROVED_FOR_PAYMENT', 'APPROVED', 'COMPLETED'].includes(t.status) ? (
-                        <div style={{ display: 'flex', flexDirection: 'column', gap: '5px', alignItems: 'flex-start' }}>
-                          <button
-                            onClick={() => generateTripPDF(t)}
-                            className="inline-btn"
-                            style={{ background: '#3b82f6', color: '#fff', fontSize: '0.75rem', padding: '4px 8px', whiteSpace: 'nowrap' }}
-                          >
-                            📄 Приказ (PDF)
-                          </button>
-                          <button
-                            onClick={() => generateTripCertificatePDF(t)}
-                            className="inline-btn"
-                            style={{ background: '#10b981', color: '#fff', fontSize: '0.75rem', padding: '4px 8px', whiteSpace: 'nowrap' }}
-                          >
-                            📄 Командировочное удостоверение (PDF)
-                          </button>
-                        </div>
-                      ) : (
-                        <span style={{ fontSize: '0.74rem', color: 'var(--text-muted)' }}>
-                          ⏳ После оформления в бухгалтерии
+        {/* УНИФИЦИРОВАННЫЕ КАРТОЧКИ КОМАНДИРОВОК (как в разделе Закупки ТМЦ) */}
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+          {trips.map((t) => {
+            const displayBudget = t.totalBudget > 0 ? t.totalBudget : t.budget || 0;
+            const breakdown = formatBreakdown(t);
+            const badgeMap: Record<string, { label: string; bg: string; color: string }> = {
+              PENDING_APPROVAL: { label: '1. ОЖИДАЕТ ДИРЕКТОРА', bg: 'rgba(245, 158, 11, 0.2)', color: '#f59e0b' },
+              PENDING_BUDGET: { label: '1. ОЖИДАЕТ ДИРЕКТОРА', bg: 'rgba(245, 158, 11, 0.2)', color: '#f59e0b' },
+              PENDING: { label: '1. ОЖИДАЕТ ДИРЕКТОРА', bg: 'rgba(245, 158, 11, 0.2)', color: '#f59e0b' },
+              APPROVED_BY_DIRECTOR: { label: '2. ОДОБРЕНО (ЖДЕТ БУХГАЛТЕРИЮ)', bg: 'rgba(168, 85, 247, 0.2)', color: '#c084fc' },
+              DOCS_READY: { label: '3. ДОКУМЕНТЫ ГОТОВЫ (К ОПЛАТЕ)', bg: 'rgba(59, 130, 246, 0.2)', color: '#60a5fa' },
+              APPROVED_FOR_PAYMENT: { label: '3. ДОКУМЕНТЫ ГОТОВЫ (К ОПЛАТЕ)', bg: 'rgba(59, 130, 246, 0.2)', color: '#60a5fa' },
+              APPROVED: { label: '3. ДОКУМЕНТЫ ГОТОВЫ (К ОПЛАТЕ)', bg: 'rgba(59, 130, 246, 0.2)', color: '#60a5fa' },
+              PAID: { label: '4. ОПЛАЧЕНО', bg: 'rgba(16, 185, 129, 0.2)', color: '#10b981' },
+              DOCS_SUBMITTED: { label: '5. ДОКУМЕНТЫ СДАНЫ', bg: 'rgba(20, 184, 166, 0.2)', color: '#2dd4bf' },
+              COMPLETED: { label: '5. ДОКУМЕНТЫ СДАНЫ', bg: 'rgba(20, 184, 166, 0.2)', color: '#2dd4bf' },
+              REJECTED: { label: 'ОТКЛОНЕНО', bg: 'rgba(239, 68, 68, 0.2)', color: '#ef4444' },
+            };
+            const info = badgeMap[t.status] || { label: t.status, bg: 'rgba(255,255,255,0.1)', color: '#fff' };
+
+            const timelineStages = [
+              { label: 'Создана', done: true, date: t.createdAt },
+              { label: 'Одобрена', done: ['APPROVED_BY_DIRECTOR', 'DOCS_READY', 'APPROVED_FOR_PAYMENT', 'APPROVED', 'PAID', 'DOCS_SUBMITTED', 'COMPLETED'].includes(t.status), date: t.approvedAt },
+              { label: 'Принята бухгалтерией', done: ['DOCS_READY', 'APPROVED_FOR_PAYMENT', 'APPROVED', 'PAID', 'DOCS_SUBMITTED', 'COMPLETED'].includes(t.status) },
+              { label: 'Оплачена', done: ['PAID', 'DOCS_SUBMITTED', 'COMPLETED'].includes(t.status) },
+              { label: 'Документы сданы', done: ['DOCS_SUBMITTED', 'COMPLETED'].includes(t.status) },
+            ];
+
+            return (
+              <div
+                key={t.id}
+                style={{
+                  padding: '14px 16px',
+                  borderRadius: '10px',
+                  background: 'rgba(255,255,255,0.025)',
+                  border: '1px solid var(--border-color)',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: '10px',
+                }}
+              >
+                {/* Шапка карточки */}
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: '10px' }}>
+                  <div>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                      <span style={{ fontWeight: 700, fontSize: '0.95rem', color: 'var(--text-primary)' }}>
+                        Командировка #{t.id} — {t.employee?.name}
+                      </span>
+                      {t.project?.name && (
+                        <span style={{ fontSize: '0.75rem', padding: '2px 8px', borderRadius: '6px', background: 'rgba(56, 189, 248, 0.14)', color: '#38bdf8', fontWeight: 600 }}>
+                          📁 {t.project.name}
                         </span>
                       )}
-                    </td>
-                    {canManageTrips && (
-                      <td style={{ padding: '10px', display: 'flex', gap: '5px', flexWrap: 'wrap' }}>
-                        {(t.status === 'PENDING_APPROVAL' || t.status === 'PENDING' || t.status === 'PENDING_BUDGET') && ['ADMIN', 'MANAGER'].includes(currentUser?.role) && (
-                          <>
-                            {(() => {
-                              const k = `trip_${t.id}_APPROVED_BY_DIRECTOR`;
-                              const isL = loadingKey === k;
-                              const isC = confirmedKey === k;
-                              return (
-                                <button
-                                  disabled={isL}
-                                  onClick={() => updateTripStatus(t.id, 'APPROVED_BY_DIRECTOR', k)}
-                                  className="inline-btn"
-                                  style={{ background: isC ? '#10b981' : 'rgba(16, 185, 129, 0.15)', color: isC ? '#fff' : '#10b981' }}
-                                >
-                                  {isL ? '⏳ Сохранение...' : isC ? '✅ Подтверждено' : '✅ Одобрить'}
-                                </button>
-                              );
-                            })()}
-                            <button
-                              disabled={loadingKey === `trip_${t.id}_REJECTED`}
-                              onClick={() => updateTripStatus(t.id, 'REJECTED', `trip_${t.id}_REJECTED`)}
-                              className="inline-btn"
-                              style={{ background: 'rgba(239, 68, 68, 0.1)', color: '#ef4444' }}
-                            >
-                              {loadingKey === `trip_${t.id}_REJECTED` ? '⏳...' : '❌'}
-                            </button>
-                          </>
-                        )}
-
-                        {t.status === 'APPROVED_BY_DIRECTOR' && isAccountingOrAdmin && (
-                          <button
-                            onClick={() => {
-                              setInWorkTrip(t);
-                              setInWorkOrderNumber(t.orderNumber || `${t.id}-л/с`);
-                              setInWorkCertificateNumber(t.certificateNumber || String(t.id));
-                              setInWorkTransportCost(String(t.transportCost ?? 0));
-                              setInWorkAccommodationCost(String(t.accommodationCost ?? 0));
-                              setInWorkBudget(String(t.totalBudget > 0 ? t.totalBudget : t.budget || 0));
-                            }}
-                            className="inline-btn"
-                            style={{ background: '#8b5cf6', color: '#fff', fontWeight: 600 }}
-                          >
-                            ⚙️ Принять в работу
-                          </button>
-                        )}
-
-                        {(t.status === 'DOCS_READY' || t.status === 'APPROVED_FOR_PAYMENT' || t.status === 'APPROVED') && isAccountingOrAdmin && (() => {
-                          const k = `trip_${t.id}_PAID`;
-                          const isL = loadingKey === k;
-                          const isC = confirmedKey === k;
-                          return (
-                            <button
-                              disabled={isL}
-                              onClick={() => updateTripStatus(t.id, 'PAID', k)}
-                              className="inline-btn"
-                              style={{ background: '#10b981', color: '#fff', fontWeight: 600, opacity: isL ? 0.7 : 1 }}
-                            >
-                              {isL ? '⏳ Сохранение...' : isC ? '✅ Подтверждено' : '💳 Подтвердить оплату'}
-                            </button>
-                          );
-                        })()}
-
-                        {t.status === 'PAID' && isAccountingOrAdmin && (() => {
-                          const k = `trip_${t.id}_DOCS_SUBMITTED`;
-                          const isL = loadingKey === k;
-                          const isC = confirmedKey === k;
-                          return (
-                            <button
-                              disabled={isL}
-                              onClick={() => updateTripStatus(t.id, 'DOCS_SUBMITTED', k)}
-                              className="inline-btn"
-                              style={{ background: isC ? '#10b981' : '#0ea5e9', color: '#fff', fontWeight: 600, opacity: isL ? 0.7 : 1 }}
-                            >
-                              {isL ? '⏳ Сохранение...' : isC ? '✅ Подтверждено' : '📄 Документы сданы'}
-                            </button>
-                          );
-                        })()}
-
-                        {isAccountingOrAdmin && (
-                          <button
-                            onClick={() =>
-                              setEditingTrip({
-                                ...t,
-                                manualOverrideBudget: t.totalBudget > 0 ? t.totalBudget : t.budget || 0,
-                              })
-                            }
-                            className="inline-btn"
-                            style={{ background: 'rgba(59, 130, 246, 0.1)', color: '#3b82f6' }}
-                            title="Редактировать / скорректировать сумму"
-                          >
-                            ✏️
-                          </button>
-                        )}
-                        {currentUser?.role === 'ADMIN' && (
-                          <button onClick={() => handleDeleteTrip(t.id)} className="inline-btn" style={{ background: 'rgba(239, 68, 68, 0.1)', color: '#ef4444' }}>
-                            🗑️
-                          </button>
-                        )}
-                      </td>
+                    </div>
+                    <div style={{ fontSize: '0.84rem', color: 'var(--text-secondary)', marginTop: '4px' }}>
+                      📍 <strong>{t.destination}</strong> • 📅 с {formatDate(t.startDate)} по {formatDate(t.endDate)} ({t.daysCount || 1} дн.)
+                    </div>
+                    {t.purpose && (
+                      <div style={{ fontSize: '0.8rem', color: 'var(--text-muted)', marginTop: '3px' }}>
+                        Цель: {t.purpose}
+                      </div>
                     )}
-                  </tr>
-                );
-              })}
-              {trips.length === 0 && (
-                <tr>
-                  <td colSpan={8} style={{ padding: '20px', textAlign: 'center', color: 'var(--text-muted)' }}>
-                    Командировок нет.
-                  </td>
-                </tr>
-              )}
-            </tbody>
-          </table>
+                    {t.orderNumber && (
+                      <div style={{ fontSize: '0.76rem', color: '#a78bfa', marginTop: '4px', fontWeight: 600 }}>
+                        📜 Приказ №{t.orderNumber} {t.certificateNumber ? `• Удостоверение №${t.certificateNumber}` : ''}
+                      </div>
+                    )}
+                  </div>
+
+                  <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: '6px' }}>
+                    <span style={{ padding: '4px 10px', borderRadius: '6px', fontSize: '0.73rem', fontWeight: 700, background: info.bg, color: info.color }}>
+                      {info.label}
+                    </span>
+                    {isAccountingOrAdmin && (
+                      <div style={{ textAlign: 'right' }} title={breakdown}>
+                        <div style={{ fontWeight: 700, fontSize: '0.95rem', color: '#10b981' }}>
+                          {displayBudget.toLocaleString('ru-RU')} ₸
+                        </div>
+                        <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>{breakdown}</div>
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                {/* Хронологический таймлайн */}
+                <div style={{ fontSize: '0.73rem', color: 'var(--text-muted)', display: 'flex', gap: '6px', flexWrap: 'wrap', alignItems: 'center' }}>
+                  {timelineStages.map((st, idx) => (
+                    <React.Fragment key={st.label}>
+                      <span style={{ color: st.done ? '#38bdf8' : 'var(--text-muted)', fontWeight: st.done ? 600 : 400, opacity: st.done ? 1 : 0.55 }}>
+                        {st.done ? '✓ ' : ''}{st.label}{st.date ? ` (${formatDate(st.date)})` : ''}
+                      </span>
+                      {idx < timelineStages.length - 1 && <span style={{ opacity: 0.4 }}>→</span>}
+                    </React.Fragment>
+                  ))}
+                </div>
+
+                {/* Документы и действия строго по ролям */}
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px', paddingTop: '8px', borderTop: '1px dashed var(--border-color)' }}>
+                  <div>
+                    {['DOCS_READY', 'PAID', 'DOCS_SUBMITTED', 'APPROVED_FOR_PAYMENT', 'APPROVED', 'COMPLETED'].includes(t.status) ? (
+                      <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                        <button
+                          onClick={() => generateTripPDF(t)}
+                          className="inline-btn"
+                          style={{ background: '#3b82f6', color: '#fff', fontSize: '0.75rem', padding: '5px 10px' }}
+                        >
+                          📄 Приказ о командировании (PDF)
+                        </button>
+                        <button
+                          onClick={() => generateTripCertificatePDF(t)}
+                          className="inline-btn"
+                          style={{ background: '#10b981', color: '#fff', fontSize: '0.75rem', padding: '5px 10px' }}
+                        >
+                          📄 Командировочное удостоверение (PDF)
+                        </button>
+                      </div>
+                    ) : (
+                      <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>
+                        ⏳ Печатные формы станут доступны после оформления бухгалтерией
+                      </span>
+                    )}
+                  </div>
+
+                  <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', alignItems: 'center' }}>
+                    {(t.status === 'PENDING_APPROVAL' || t.status === 'PENDING' || t.status === 'PENDING_BUDGET') && currentUser?.role === 'ADMIN' && (
+                      <>
+                        {(() => {
+                          const k = `trip_${t.id}_APPROVED_BY_DIRECTOR`;
+                          const isL = loadingKey === k;
+                          const isC = confirmedKey === k;
+                          return (
+                            <button
+                              disabled={isL}
+                              onClick={() => updateTripStatus(t.id, 'APPROVED_BY_DIRECTOR', k)}
+                              className="inline-btn"
+                              style={{ background: isC ? '#10b981' : 'rgba(16, 185, 129, 0.18)', color: isC ? '#fff' : '#10b981', fontWeight: 600 }}
+                            >
+                              {isL ? '⏳ Сохранение...' : isC ? '✅ Подтверждено' : '✅ Одобрить'}
+                            </button>
+                          );
+                        })()}
+                        <button
+                          disabled={loadingKey === `trip_${t.id}_REJECTED`}
+                          onClick={() => updateTripStatus(t.id, 'REJECTED', `trip_${t.id}_REJECTED`)}
+                          className="inline-btn"
+                          style={{ background: 'rgba(239, 68, 68, 0.14)', color: '#ef4444' }}
+                        >
+                          {loadingKey === `trip_${t.id}_REJECTED` ? '⏳...' : '❌ Отклонить'}
+                        </button>
+                      </>
+                    )}
+
+                    {t.status === 'APPROVED_BY_DIRECTOR' && isAccountingOrAdmin && (
+                      <button
+                        onClick={() => {
+                          setInWorkTrip(t);
+                          setInWorkOrderNumber(t.orderNumber || `${t.id}-л/с`);
+                          setInWorkCertificateNumber(t.certificateNumber || String(t.id));
+                          setInWorkDailyAllowance(String(t.dailyAllowanceTotal ?? 0));
+                          setInWorkTransportCost(String(t.transportCost ?? 0));
+                          setInWorkAccommodationCost(String(t.accommodationCost ?? 0));
+                          setInWorkBudget(String(t.totalBudget > 0 ? t.totalBudget : t.budget || 0));
+                        }}
+                        className="inline-btn"
+                        style={{ background: '#8b5cf6', color: '#fff', fontWeight: 600 }}
+                      >
+                        ⚙️ Принять в работу и оформить
+                      </button>
+                    )}
+
+                    {(t.status === 'DOCS_READY' || t.status === 'APPROVED_FOR_PAYMENT' || t.status === 'APPROVED') && isChiefAccountantOrAdmin && (() => {
+                      const k = `trip_${t.id}_PAID`;
+                      const isL = loadingKey === k;
+                      const isC = confirmedKey === k;
+                      return (
+                        <button
+                          disabled={isL}
+                          onClick={() => updateTripStatus(t.id, 'PAID', k)}
+                          className="inline-btn"
+                          style={{ background: '#10b981', color: '#fff', fontWeight: 600, opacity: isL ? 0.7 : 1 }}
+                        >
+                          {isL ? '⏳ Сохранение...' : isC ? '✅ Подтверждено' : '💳 Подтвердить оплату'}
+                        </button>
+                      );
+                    })()}
+
+                    {t.status === 'PAID' && isAccountingOrAdmin && (() => {
+                      const k = `trip_${t.id}_DOCS_SUBMITTED`;
+                      const isL = loadingKey === k;
+                      const isC = confirmedKey === k;
+                      return (
+                        <button
+                          disabled={isL}
+                          onClick={() => updateTripStatus(t.id, 'DOCS_SUBMITTED', k)}
+                          className="inline-btn"
+                          style={{ background: isC ? '#10b981' : '#0ea5e9', color: '#fff', fontWeight: 600, opacity: isL ? 0.7 : 1 }}
+                        >
+                          {isL ? '⏳ Сохранение...' : isC ? '✅ Подтверждено' : '📄 Авансовый отчет / Документы сданы'}
+                        </button>
+                      );
+                    })()}
+
+                    {isAccountingOrAdmin && (
+                      <button
+                        onClick={() =>
+                          setEditingTrip({
+                            ...t,
+                            manualOverrideBudget: t.totalBudget > 0 ? t.totalBudget : t.budget || 0,
+                          })
+                        }
+                        className="inline-btn"
+                        style={{ background: 'rgba(59, 130, 246, 0.1)', color: '#3b82f6' }}
+                        title="Редактировать / скорректировать сумму"
+                      >
+                        ✏️
+                      </button>
+                    )}
+                    {currentUser?.role === 'ADMIN' && (
+                      <button onClick={() => handleDeleteTrip(t.id)} className="inline-btn" style={{ background: 'rgba(239, 68, 68, 0.1)', color: '#ef4444' }}>
+                        🗑️
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </div>
+            );
+          })}
+          {trips.length === 0 && (
+            <div style={{ padding: '20px', textAlign: 'center', color: 'var(--text-muted)' }}>
+              Командировок нет.
+            </div>
+          )}
         </div>
       </div>
 
@@ -819,6 +796,7 @@ export default function TripsTab({ currentUser, projects, users }: any) {
                       status: 'DOCS_READY',
                       orderNumber: inWorkOrderNumber.trim(),
                       certificateNumber: inWorkCertificateNumber.trim(),
+                      dailyAllowanceTotal: Number(inWorkDailyAllowance) || 0,
                       transportCost: Number(inWorkTransportCost) || 0,
                       accommodationCost: Number(inWorkAccommodationCost) || 0,
                       ...(inWorkBudget ? { totalBudget: Number(inWorkBudget) } : {}),
@@ -864,14 +842,53 @@ export default function TripsTab({ currentUser, projects, users }: any) {
                   required
                 />
               </div>
+              <div>
+                <label style={{ display: 'block', fontSize: '0.78rem', color: '#38bdf8', marginBottom: '4px' }}>
+                  Суточные (авто-расчет, можно скорректировать, ₸)
+                </label>
+                <input
+                  className="form-input"
+                  type="number"
+                  min="0"
+                  value={inWorkDailyAllowance}
+                  onChange={(e) => {
+                    const nextDaily = e.target.value;
+                    setInWorkDailyAllowance(nextDaily);
+                    const total = (Number(nextDaily) || 0) + (Number(inWorkTransportCost) || 0) + (Number(inWorkAccommodationCost) || 0);
+                    setInWorkBudget(String(total));
+                  }}
+                />
+              </div>
               <div style={{ display: 'flex', gap: '8px' }}>
                 <div style={{ flex: 1 }}>
                   <label style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>Проезд (₸)</label>
-                  <input className="form-input" type="number" min="0" value={inWorkTransportCost} onChange={(e) => setInWorkTransportCost(e.target.value)} />
+                  <input
+                    className="form-input"
+                    type="number"
+                    min="0"
+                    value={inWorkTransportCost}
+                    onChange={(e) => {
+                      const v = e.target.value;
+                      setInWorkTransportCost(v);
+                      const total = (Number(inWorkDailyAllowance) || 0) + (Number(v) || 0) + (Number(inWorkAccommodationCost) || 0);
+                      setInWorkBudget(String(total));
+                    }}
+                  />
                 </div>
                 <div style={{ flex: 1 }}>
                   <label style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>Проживание (₸)</label>
-                  <input className="form-input" type="number" min="0" value={inWorkAccommodationCost} onChange={(e) => setInWorkAccommodationCost(e.target.value)} />
+                  <input
+                    className="form-input"
+                    type="number"
+                    min="0"
+                    value={inWorkAccommodationCost}
+                    onChange={(e) => {
+                      const v = e.target.value;
+                      setInWorkAccommodationCost(v);
+                      const total = (Number(inWorkDailyAllowance) || 0) + (Number(inWorkTransportCost) || 0) + (Number(v) || 0);
+                      setInWorkBudget(String(total));
+                    }}
+                  />
                 </div>
               </div>
               <div>
@@ -883,7 +900,7 @@ export default function TripsTab({ currentUser, projects, users }: any) {
               <div style={{ display: 'flex', gap: '10px', marginTop: '6px' }}>
                 <button type="button" className="inline-btn" onClick={() => setInWorkTrip(null)}>Отмена</button>
                 <button type="submit" disabled={loadingKey === `trip_${inWorkTrip.id}_DOCS_READY`} className="btn-submit" style={{ background: '#8b5cf6' }}>
-                  {loadingKey === `trip_${inWorkTrip.id}_DOCS_READY` ? '⏳ Сохранение...' : '✅ Сохранить и открыть PDF'}
+                  {loadingKey === `trip_${inWorkTrip.id}_DOCS_READY` ? '⏳ Сохранение...' : '💾 Сохранить и сформировать документы'}
                 </button>
               </div>
             </form>

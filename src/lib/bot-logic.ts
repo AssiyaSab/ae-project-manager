@@ -1575,14 +1575,13 @@ export async function handleIncomingBotMessage(
 
       return {
         replyText:
-          `📅 *Даты:* с ${formatDate(start)} по ${formatDate(end)} (*${calc.daysCount} дн.*)\n` +
-          `💰 *Суточные по норме (${calc.dailyAllowanceRate.toLocaleString('ru-RU')} ₸/сут):* *${calc.dailyAllowanceTotal.toLocaleString('ru-RU')} ₸*\n\n` +
-          `Шаг 4 из 4: Если дополнительные расходы не требуются, нажмите кнопку ниже. Если нужны средства на билеты / проживание — просто введите дополнительную сумму в тенге (числом):`,
+          `📅 *Даты:* с ${formatDate(start)} по ${formatDate(end)} (*${calc.daysCount} дн.*)\n\n` +
+          `Шаг 4 из 4: Укажите *вид транспорта и потребность в жилье* (например: \`Поезд, требуется жилье\` или \`Самолет, без жилья\`), либо нажмите кнопку ниже:`,
         keyboard: {
           inline_keyboard: [
             [
               {
-                text: `✅ Только суточные (${calc.dailyAllowanceTotal.toLocaleString('ru-RU')} ₸)`,
+                text: '🚗 Служебное авто / Без жилья',
                 callback_data: 'trip_wiz_only_daily',
               }
             ]
@@ -1611,11 +1610,7 @@ export async function handleIncomingBotMessage(
   ) {
     try {
       const data = JSON.parse(tripBudgetLog.details);
-      let extraTransport = 0;
-      if (cleanText !== 'trip_wiz_only_daily') {
-        const numMatch = cleanText.replace(/\s/g, '').match(/\d+/);
-        extraTransport = numMatch ? Number(numMatch[0]) : 0;
-      }
+      const logisticsNote = cleanText === 'trip_wiz_only_daily' ? 'Служебное авто / Без жилья' : cleanText;
 
       const start = data.startDate ? new Date(data.startDate) : parseDateRange(data.datesText || '').start;
       const end = data.endDate ? new Date(data.endDate) : parseDateRange(data.datesText || '').end;
@@ -1625,7 +1620,7 @@ export async function handleIncomingBotMessage(
         endDate: end,
         employeeName: user.name,
         rates,
-        transportCost: extraTransport,
+        transportCost: 0,
         accommodationCost: 0,
       });
 
@@ -1633,15 +1628,15 @@ export async function handleIncomingBotMessage(
         data: {
           employeeId: user.id,
           destination: data.destination,
-          purpose: `Выездные работы по проекту ${data.projectName || ''}`.trim(),
+          purpose: `Выездные работы по проекту ${data.projectName || ''} (${logisticsNote})`.trim(),
           startDate: start,
           endDate: end,
           tripType: calc.tripType,
           daysCount: calc.daysCount,
           dailyAllowanceRate: calc.dailyAllowanceRate,
           dailyAllowanceTotal: calc.dailyAllowanceTotal,
-          transportCost: calc.transportCost,
-          accommodationCost: calc.accommodationCost,
+          transportCost: 0,
+          accommodationCost: 0,
           totalBudget: calc.totalBudget,
           budget: calc.totalBudget,
           projectId: data.projectId > 0 ? Number(data.projectId) : null,
@@ -1652,26 +1647,25 @@ export async function handleIncomingBotMessage(
 
       await prisma.auditLog.delete({ where: { id: tripBudgetLog.id } }).catch(() => {});
 
-      // Notify Admins & Managers with Direct Approval Inline Buttons
+      // Notify Director (ADMIN only) with pre-calculated daily allowance
       const approvers = await prisma.user.findMany({
-        where: { role: { in: ['ADMIN', 'MANAGER'] }, telegramId: { not: null } }
+        where: { role: 'ADMIN', telegramId: { not: null } }
       });
 
       const notifyMsg = `✈️ *Новая заявка на командировку #${trip.id}*\n\n` +
         `• *Сотрудник:* ${user.name} (${user.role})\n` +
         `• *Пункт назначения:* ${trip.destination}\n` +
         `• *Объект / Проект:* ${trip.project?.name || 'Вне проекта'}\n` +
+        `• *Транспорт / жилье:* ${logisticsNote}\n` +
         `• *Даты:* с ${formatDate(trip.startDate)} по ${formatDate(trip.endDate)} (${calc.daysCount} дн.)\n` +
-        `• *Суточные:* ${calc.dailyAllowanceTotal.toLocaleString('ru-RU')} ₸ (${calc.daysCount} × ${calc.dailyAllowanceRate.toLocaleString('ru-RU')} ₸)\n` +
-        (calc.transportCost > 0 ? `• *Проезд / билеты / проживание:* ${calc.transportCost.toLocaleString('ru-RU')} ₸\n` : '') +
-        `• *Итого к выдаче:* *${calc.totalBudget.toLocaleString('ru-RU')} ₸*\n\n` +
+        `• *Предрасчет суточных:* ${calc.dailyAllowanceTotal.toLocaleString('ru-RU')} ₸ (${calc.daysCount} × ${calc.dailyAllowanceRate.toLocaleString('ru-RU')} ₸)\n\n` +
         `👉 Согласовать командировку?`;
 
       const keyboard = {
         inline_keyboard: [
           [
-            { text: 'Одобрить ✅', callback_data: `trip_approve_${trip.id}` },
-            { text: 'Отклонить ❌', callback_data: `trip_reject_${trip.id}` }
+            { text: '✅ Одобрить', callback_data: `trip_approve_${trip.id}` },
+            { text: '❌ Отклонить', callback_data: `trip_reject_${trip.id}` }
           ]
         ]
       };
@@ -1686,10 +1680,8 @@ export async function handleIncomingBotMessage(
         replyText: `🎉 *Заявка на командировку #${trip.id} успешно создана!*\n\n` +
           `• *Город:* ${trip.destination}\n` +
           `• *Даты:* с ${formatDate(trip.startDate)} по ${formatDate(trip.endDate)} (${calc.daysCount} дн.)\n` +
-          `• *Суточные:* ${calc.dailyAllowanceTotal.toLocaleString('ru-RU')} ₸\n` +
-          (calc.transportCost > 0 ? `• *Билеты / проживание:* ${calc.transportCost.toLocaleString('ru-RU')} ₸\n` : '') +
-          `• *Итого к выдаче:* *${calc.totalBudget.toLocaleString('ru-RU')} ₸*\n\n` +
-          `⏳ Заявка направлена Директору/Руководителю на согласование.`,
+          `• *Транспорт / жилье:* ${logisticsNote}\n\n` +
+          `⏳ Заявка направлена Директору на согласование.`,
         keyboard: defaultUserKeyboard,
       };
     } catch (e) {
@@ -1704,8 +1696,13 @@ export async function handleIncomingBotMessage(
   const tripRejectMatch = cleanText.match(/^trip_reject_(\d+)$/);
 
   if (tripApproveMatch || tripRejectMatch) {
-    if (user.role !== 'ADMIN' && user.role !== 'MANAGER') {
-      return { replyText: '⚠️ У вас нет прав для согласования командировок.' };
+    if (user.role !== 'ADMIN') {
+      return { replyText: '', alertText: '⛔ Согласовывать командировку может только Директор.' };
+    }
+    if (messageId && chatId) {
+      await editTelegramMessageReplyMarkup(chatId, messageId, {
+        inline_keyboard: [[{ text: '✅ Обработано', callback_data: 'noop' }]]
+      }).catch(() => {});
     }
 
     const tripId = Number((tripApproveMatch || tripRejectMatch)![1]);
@@ -1729,16 +1726,32 @@ export async function handleIncomingBotMessage(
         `• *Сотрудник:* ${trip.employee.name}\n` +
         `• *Город:* ${trip.destination}\n` +
         `• *Даты:* с ${formatDate(trip.startDate)} по ${formatDate(trip.endDate)}\n` +
-        `• *Бюджет:* ${trip.budget.toLocaleString('ru-RU')} ₸`
+        `• *Предрасчет:* ${trip.budget.toLocaleString('ru-RU')} ₸`
       );
     }
 
-    // Notify Employee
+    // Notify Employee (БЕЗ финансовых сумм!)
     if (trip.employee.telegramId) {
       const empMsg = isApprove
-        ? `🎉 *Ваша командировка в г. ${trip.destination} одобрена Директором!*\n\n• Даты: с ${formatDate(trip.startDate)} по ${formatDate(trip.endDate)}\n• Бюджет: ${trip.budget.toLocaleString('ru-RU')} ₸\n\nПриказ о командировании формируется в бухгалтерии.`
-        : `❌ *Ваша заявка на командировку в г. ${trip.destination} была отклонена руководством.*`;
+        ? `🎉 *Ваша командировка в г. ${trip.destination} одобрена Директором!*\n\n• Даты: с ${formatDate(trip.startDate)} по ${formatDate(trip.endDate)}\n\n⏳ Передано в бухгалтерию для присвоения номера приказа и оформления документов.`
+        : `❌ *Ваша заявка на командировку в г. ${trip.destination} была отклонена Директором.*`;
       await sendTelegramMessage(trip.employee.telegramId, empMsg, { parse_mode: 'Markdown' });
+    }
+
+    // Notify Accounting if approved
+    if (isApprove) {
+      const accUsers = await prisma.user.findMany({
+        where: { role: { in: ['ACCOUNTANT', 'CHIEF_ACCOUNTANT'] }, telegramId: { not: null } }
+      });
+      const accMsg = `✅ *Директор одобрил командировку #${trip.id}*\n\n` +
+        `• *Сотрудник:* ${trip.employee.name}\n` +
+        `• *Город:* ${trip.destination}\n` +
+        `• *Даты:* с ${formatDate(trip.startDate)} по ${formatDate(trip.endDate)}\n` +
+        `• *Предрасчет суточных:* ${trip.dailyAllowanceTotal.toLocaleString('ru-RU')} ₸\n\n` +
+        `👉 Проставьте номер приказа и удостоверения, проверьте суммы и нажмите «Принять в работу» в разделе «Командировки».`;
+      for (const acc of accUsers) {
+        if (acc.telegramId) await sendTelegramMessage(acc.telegramId, accMsg, { parse_mode: 'Markdown' });
+      }
     }
 
     return {
