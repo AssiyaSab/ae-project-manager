@@ -641,7 +641,7 @@ export default function AccountingTab({ currentUser, projects, users }: any) {
               </tr>
             </thead>
             <tbody>
-              {purchases.filter(p => ['PAID_AND_ORDERED', 'PAID', 'POA_ISSUED', 'IN_TRANSIT', 'PARTIALLY_DELIVERED', 'DELIVERED'].includes(p.status)).map(p => (
+              {purchases.filter(p => !p.isService && ['PAID_AND_ORDERED', 'PAID', 'IN_PRODUCTION', 'ON_ORDER', 'POA_ISSUED', 'IN_TRANSIT', 'PARTIALLY_DELIVERED', 'DELIVERED'].includes(p.status)).map(p => (
                 <tr key={p.id} style={{ borderBottom: '1px solid var(--border-color)' }}>
                   <td style={{ padding: '10px' }}>
                     <div style={{ fontWeight: 'bold' }}>#{p.id}</div>
@@ -725,7 +725,7 @@ export default function AccountingTab({ currentUser, projects, users }: any) {
                   </td>
                 </tr>
               ))}
-              {purchases.filter(p => ['PAID_AND_ORDERED', 'PAID', 'POA_ISSUED', 'IN_TRANSIT', 'PARTIALLY_DELIVERED', 'DELIVERED'].includes(p.status)).length === 0 && (
+              {purchases.filter(p => !p.isService && ['PAID_AND_ORDERED', 'PAID', 'IN_PRODUCTION', 'ON_ORDER', 'POA_ISSUED', 'IN_TRANSIT', 'PARTIALLY_DELIVERED', 'DELIVERED'].includes(p.status)).length === 0 && (
                 <tr>
                   <td colSpan={7} style={{ padding: '20px', textAlign: 'center', color: 'var(--text-muted)' }}>
                     Нет оплаченных счетов, требующих оформления доверенности.

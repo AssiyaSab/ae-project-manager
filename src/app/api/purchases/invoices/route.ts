@@ -24,9 +24,11 @@ export async function POST(request: Request) {
       itemIds,
       isFirstTimeSupplier,
       supplierEdoAddress,
+      poaEmployeeId,
       poaEmployeeName,
       poaDeliveryMethod,
       plannedDeliveryDate,
+      readinessType,
     } = body;
 
     if (!purchaseId || !amount || Number(amount) <= 0) {
@@ -41,6 +43,7 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: 'Заявка не найдена' }, { status: 404 });
     }
 
+    const validReadiness = ['IN_STOCK', 'IN_PRODUCTION', 'ON_ORDER'].includes(readinessType) ? readinessType : 'IN_STOCK';
     const invoice = await prisma.purchaseInvoice.create({
       data: {
         purchaseId: Number(purchaseId),
@@ -49,12 +52,15 @@ export async function POST(request: Request) {
         amount: Number(amount),
         fileUrl: fileUrl || null,
         status: 'PENDING_APPROVAL',
+        readinessType: validReadiness,
       },
     });
 
     const parentPoaUpdate: any = {};
+    if (readinessType !== undefined) parentPoaUpdate.readinessType = validReadiness;
     if (isFirstTimeSupplier !== undefined) parentPoaUpdate.isFirstTimeSupplier = Boolean(isFirstTimeSupplier);
     if (supplierEdoAddress !== undefined) parentPoaUpdate.supplierEdoAddress = supplierEdoAddress ? String(supplierEdoAddress).trim() : null;
+    if (poaEmployeeId !== undefined) parentPoaUpdate.poaEmployeeId = poaEmployeeId ? Number(poaEmployeeId) : null;
     if (poaEmployeeName !== undefined) parentPoaUpdate.poaEmployeeName = poaEmployeeName ? String(poaEmployeeName).trim() : null;
     if (poaDeliveryMethod !== undefined) parentPoaUpdate.poaDeliveryMethod = poaDeliveryMethod === 'EDO' ? 'EDO' : 'STANDARD';
     if (plannedDeliveryDate !== undefined) {

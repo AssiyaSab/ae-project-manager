@@ -120,9 +120,12 @@ model PurchaseRequest {
   poaDate              DateTime? // Дата выдачи доверенности
   poaFileUrl           String?   // Скан / фото доверенности
   poaIssuedTo          String?   // ФИО сотрудника, на чье имя выдана доверенность
+  poaEmployeeId        Int?      // ID сотрудника из базы, на кого выписана Д-1 (имеет право на приемку)
   poaEmployeeName      String?   // На кого из сотрудников выписывать доверенность Д-1
   poaDeliveryMethod    String    @default("STANDARD") // "EDO" | "STANDARD"
   poaIsEdo             Boolean   @default(false) // Отправлено по ЭДО (скан не обязателен)
+  isService            Boolean   @default(false) // Признак услуги/работ (без Д-1 и склада)
+  readinessType        String    @default("IN_STOCK") // IN_STOCK | IN_PRODUCTION | ON_ORDER
   
   // Логистика и приемка
   inTransitAt         DateTime? // Когда снабженец забрал товар / груз в пути
@@ -162,6 +165,7 @@ model PurchaseInvoice {
   amount        Float           @default(0)
   fileUrl       String?
   status        String          @default("PENDING_APPROVAL") // PENDING_APPROVAL | APPROVED_FOR_PAYMENT | PAID | REJECTED
+  readinessType String          @default("IN_STOCK") // IN_STOCK | IN_PRODUCTION | ON_ORDER
   paidAt        DateTime?
   createdAt     DateTime        @default(now())
   updatedAt     DateTime        @updatedAt

@@ -44,6 +44,7 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
   const [supplierEdoAddress, setSupplierEdoAddress] = useState('');
   const [poaEmployeeName, setPoaEmployeeName] = useState('');
   const [poaDeliveryMethod, setPoaDeliveryMethod] = useState<'STANDARD' | 'EDO'>('STANDARD');
+  const [isService, setIsService] = useState(false);
   const [purchaseItems, setPurchaseItems] = useState<{ name: string; quantity: number; unit: string; price?: number }[]>([]);
   const [isParsingSpec, setIsParsingSpec] = useState(false);
   const [parseProgress, setParseProgress] = useState('');
@@ -72,6 +73,7 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
   const [supplyEdoAddress, setSupplyEdoAddress] = useState('');
   const [supplyPoaEmployee, setSupplyPoaEmployee] = useState('');
   const [supplyPoaMethod, setSupplyPoaMethod] = useState<'STANDARD' | 'EDO'>('STANDARD');
+  const [supplyReadinessType, setSupplyReadinessType] = useState<'IN_STOCK' | 'IN_PRODUCTION' | 'ON_ORDER'>('IN_STOCK');
   const [isParsingInvoice, setIsParsingInvoice] = useState(false);
   const supplyFileInputRef = useRef<HTMLInputElement>(null);
 
@@ -99,6 +101,7 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
   const [multiInvPoaEmployee, setMultiInvPoaEmployee] = useState('');
   const [multiInvPoaMethod, setMultiInvPoaMethod] = useState<'STANDARD' | 'EDO'>('STANDARD');
   const [multiInvDeliveryDate, setMultiInvDeliveryDate] = useState('');
+  const [multiInvReadinessType, setMultiInvReadinessType] = useState<'IN_STOCK' | 'IN_PRODUCTION' | 'ON_ORDER'>('IN_STOCK');
 
   // Warehouse Delivery Note & In-Transit Modals State
   const [deliveryModalPurchase, setDeliveryModalPurchase] = useState<any>(null);
@@ -184,10 +187,12 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
           fileUrl: purchaseFileUrl,
           directToDirector: role === 'MANAGER' && purchaseType === 'INVOICE' && directToDirector,
           invoiceFileUrl: role === 'MANAGER' && purchaseType === 'INVOICE' && directToDirector ? directInvoiceFileUrl : undefined,
-          isFirstTimeSupplier,
-          supplierEdoAddress: (isFirstTimeSupplier || poaDeliveryMethod === 'EDO') ? (supplierEdoAddress.trim() || undefined) : undefined,
-          poaEmployeeName: poaEmployeeName || undefined,
+          isFirstTimeSupplier: isService ? false : isFirstTimeSupplier,
+          supplierEdoAddress: !isService && (isFirstTimeSupplier || poaDeliveryMethod === 'EDO') ? (supplierEdoAddress.trim() || undefined) : undefined,
+          poaEmployeeId: isService ? undefined : (users.find((u: any) => u.name === poaEmployeeName)?.id || undefined),
+          poaEmployeeName: isService ? undefined : (poaEmployeeName || undefined),
           poaDeliveryMethod,
+          isService,
           requesterId: currentUser?.id && currentUser.id > 0 && currentUser.id !== 999 ? currentUser.id : undefined,
           items: purchaseItems.filter(item => item.name.trim().length > 0)
         })
@@ -207,6 +212,7 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
       setSupplierEdoAddress('');
       setPoaEmployeeName('');
       setPoaDeliveryMethod('STANDARD');
+      setIsService(false);
       setPurchaseItems([]);
       showToast('✅ Заявка успешно создана', 'success');
       setUploadedFiles([]);
@@ -401,6 +407,7 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
     setSupplyEdoAddress(p.supplierEdoAddress || '');
     setSupplyPoaEmployee(p.poaEmployeeName || '');
     setSupplyPoaMethod(p.poaDeliveryMethod === 'EDO' ? 'EDO' : 'STANDARD');
+    setSupplyReadinessType((['IN_STOCK', 'IN_PRODUCTION', 'ON_ORDER'].includes(p.readinessType) ? p.readinessType : 'IN_STOCK') as any);
     setSupplyInvoiceNumber(p.invoiceNumber || '');
     setSupplyInvoiceDate(p.invoiceDate ? p.invoiceDate.split('T')[0] : '');
     setSupplyAmount(p.amount ? String(p.amount) : '');
@@ -482,10 +489,12 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
     try {
       await updatePurchaseStatus(supplyModalPurchase.id, targetStatus, {
         supplierName: supplySupplierName,
-        isFirstTimeSupplier: supplyFirstTime,
-        supplierEdoAddress: (supplyFirstTime || supplyPoaMethod === 'EDO') ? (supplyEdoAddress.trim() || null) : null,
-        poaEmployeeName: supplyPoaEmployee || null,
+        isFirstTimeSupplier: supplyModalPurchase.isService ? false : supplyFirstTime,
+        supplierEdoAddress: !supplyModalPurchase.isService && (supplyFirstTime || supplyPoaMethod === 'EDO') ? (supplyEdoAddress.trim() || null) : null,
+        poaEmployeeId: supplyModalPurchase.isService ? null : (users.find((u: any) => u.name === supplyPoaEmployee)?.id || null),
+        poaEmployeeName: supplyModalPurchase.isService ? null : (supplyPoaEmployee || null),
         poaDeliveryMethod: supplyPoaMethod,
+        readinessType: supplyReadinessType,
         invoiceNumber: supplyInvoiceNumber,
         invoiceDate: supplyInvoiceDate || null,
         amount: Number(supplyAmount) || 0,
@@ -622,6 +631,7 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
     setMultiInvEdoAddress(p.supplierEdoAddress || '');
     setMultiInvPoaEmployee(p.poaEmployeeName || '');
     setMultiInvPoaMethod(p.poaDeliveryMethod === 'EDO' ? 'EDO' : 'STANDARD');
+    setMultiInvReadinessType((['IN_STOCK', 'IN_PRODUCTION', 'ON_ORDER'].includes(p.readinessType) ? p.readinessType : 'IN_STOCK') as any);
     setMultiInvDeliveryDate(
       p.expectedDeliveryDate
         ? new Date(p.expectedDeliveryDate).toISOString().split('T')[0]
@@ -653,10 +663,12 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
           amount: Number(multiInvAmount),
           fileUrl: multiInvFileUrl.trim() || null,
           itemIds: multiInvItemIds,
-          isFirstTimeSupplier: multiInvFirstTime,
-          supplierEdoAddress: (multiInvFirstTime || multiInvPoaMethod === 'EDO') ? (multiInvEdoAddress.trim() || null) : null,
-          poaEmployeeName: multiInvPoaEmployee || null,
+          isFirstTimeSupplier: multiInvoiceModalPurchase.isService ? false : multiInvFirstTime,
+          supplierEdoAddress: !multiInvoiceModalPurchase.isService && (multiInvFirstTime || multiInvPoaMethod === 'EDO') ? (multiInvEdoAddress.trim() || null) : null,
+          poaEmployeeId: multiInvoiceModalPurchase.isService ? null : (users.find((u: any) => u.name === multiInvPoaEmployee)?.id || null),
+          poaEmployeeName: multiInvoiceModalPurchase.isService ? null : (multiInvPoaEmployee || null),
           poaDeliveryMethod: multiInvPoaMethod,
+          readinessType: multiInvReadinessType,
           plannedDeliveryDate: multiInvDeliveryDate || null,
         })
       });
@@ -820,6 +832,21 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
         text = '5. ОПЛАЧЕНО';
         bg = 'rgba(16, 185, 129, 0.2)';
         color = '#10b981';
+        break;
+      case 'IN_PRODUCTION':
+        text = '🏭 ИЗГОТОВЛЕНИЕ';
+        bg = 'rgba(245, 158, 11, 0.2)';
+        color = '#fbbf24';
+        break;
+      case 'ON_ORDER':
+        text = '⚙️ В РАБОТЕ (ПОД ЗАКАЗ)';
+        bg = 'rgba(168, 85, 247, 0.2)';
+        color = '#c084fc';
+        break;
+      case 'COMPLETED':
+        text = '✅ УСЛУГА ОПЛАЧЕНА / ВЫПОЛНЕНА';
+        bg = 'rgba(16, 185, 129, 0.22)';
+        color = '#34d399';
         break;
       case 'POA_ISSUED':
         text = '5. ДОВЕРЕННОСТЬ Д-1 ВЫДАНА';
@@ -1348,6 +1375,26 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
                       />
                     </div>
                   </div>
+                  <div style={{ flex: '1 1 100%', display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap', paddingBottom: '6px' }}>
+                    <span style={{ fontSize: '0.78rem', color: 'var(--text-muted)', fontWeight: 600 }}>Характер заявки:</span>
+                    <button
+                      type="button"
+                      onClick={() => setIsService(false)}
+                      className="inline-btn"
+                      style={{ background: !isService ? '#3b82f6' : 'rgba(255,255,255,0.06)', color: '#fff', fontSize: '0.76rem' }}
+                    >
+                      📦 ТМЦ (Товар)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setIsService(true)}
+                      className="inline-btn"
+                      style={{ background: isService ? '#f59e0b' : 'rgba(255,255,255,0.06)', color: '#fff', fontSize: '0.76rem' }}
+                    >
+                      🛠️ Услуга
+                    </button>
+                  </div>
+                  {!isService && (
                   <div style={{ flex: '1 1 100%', display: 'flex', gap: '10px', flexWrap: 'wrap', paddingTop: '6px', borderTop: '1px dashed rgba(139,92,246,0.25)' }}>
                     <label style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '0.8rem', cursor: 'pointer' }}>
                       <input type="checkbox" checked={isFirstTimeSupplier} onChange={(e) => setIsFirstTimeSupplier(e.target.checked)} />
@@ -1377,6 +1424,7 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
                       </button>
                     </div>
                   </div>
+                  )}
                 </div>
               )}
             </div>
@@ -1710,8 +1758,29 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
                       </div>
                     )}
 
+                    {/* ПРИЗНАК УСЛУГИ ИЛИ ГОТОВНОСТИ */}
+                    <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', marginTop: '6px' }}>
+                      {p.isService ? (
+                        <span style={{ fontSize: '0.7rem', padding: '2px 8px', borderRadius: '999px', background: 'rgba(245, 158, 11, 0.16)', color: '#fbbf24', border: '1px solid rgba(245, 158, 11, 0.35)', fontWeight: 600 }}>
+                          🛠️ Услуга (без Д-1 и склада)
+                        </span>
+                      ) : p.readinessType === 'IN_PRODUCTION' ? (
+                        <span style={{ fontSize: '0.7rem', padding: '2px 8px', borderRadius: '999px', background: 'rgba(245, 158, 11, 0.16)', color: '#fbbf24', border: '1px solid rgba(245, 158, 11, 0.35)', fontWeight: 600 }}>
+                          🏭 Изготовление
+                        </span>
+                      ) : p.readinessType === 'ON_ORDER' ? (
+                        <span style={{ fontSize: '0.7rem', padding: '2px 8px', borderRadius: '999px', background: 'rgba(168, 85, 247, 0.16)', color: '#c084fc', border: '1px solid rgba(168, 85, 247, 0.35)', fontWeight: 600 }}>
+                          ⚙️ В работе (под заказ)
+                        </span>
+                      ) : p.readinessType === 'IN_STOCK' && ['PENDING_PAYMENT_APPROVAL', 'APPROVED_FOR_PAYMENT', 'IN_TRANSIT'].includes(p.status) ? (
+                        <span style={{ fontSize: '0.7rem', padding: '2px 8px', borderRadius: '999px', background: 'rgba(59, 130, 246, 0.16)', color: '#60a5fa', border: '1px solid rgba(59, 130, 246, 0.35)', fontWeight: 600 }}>
+                          🚚 В наличии → В пути после оплаты
+                        </span>
+                      ) : null}
+                    </div>
+
                     {/* POA (ДОВЕРЕННОСТЬ Д-1) INFO */}
-                    {['APPROVED_FOR_PAYMENT', 'PAID_AND_ORDERED', 'PAID', 'POA_ISSUED', 'IN_TRANSIT', 'PARTIALLY_DELIVERED', 'DELIVERED'].includes(p.status) &&
+                    {!p.isService && ['APPROVED_FOR_PAYMENT', 'PAID_AND_ORDERED', 'PAID', 'IN_PRODUCTION', 'ON_ORDER', 'POA_ISSUED', 'IN_TRANSIT', 'PARTIALLY_DELIVERED', 'DELIVERED'].includes(p.status) &&
                       Boolean(p.poaEmployeeName || p.poaDeliveryMethod) && (
                       <div style={{
                         marginTop: '8px',
@@ -1731,7 +1800,7 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
                     )}
 
                     {/* SUPPLY: УТОЧНЕНИЕ ВИДА ДОВЕРЕННОСТИ И ДАТЫ ДОСТАВКИ ДО ЭТАПА ДОВЕРЕННОСТИ */}
-                    {isSupply && ['IN_SUPPLY', 'IN_PROCUREMENT', 'PENDING_PAYMENT_APPROVAL', 'APPROVED_FOR_PAYMENT', 'PAID_AND_ORDERED', 'PAID'].includes(p.status) && (
+                    {isSupply && !p.isService && ['IN_SUPPLY', 'IN_PROCUREMENT', 'PENDING_PAYMENT_APPROVAL', 'APPROVED_FOR_PAYMENT', 'PAID_AND_ORDERED', 'PAID', 'IN_PRODUCTION', 'ON_ORDER'].includes(p.status) && (
                       <div style={{
                         marginTop: '8px',
                         padding: '8px 10px',
@@ -1777,7 +1846,11 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
                                 className="form-select"
                                 style={{ flex: '1 1 150px', fontSize: '0.72rem', padding: '3px 6px', height: '26px' }}
                                 value={p.poaEmployeeName || ''}
-                                onChange={(e) => updatePurchaseStatus(p.id, p.status, { poaEmployeeName: e.target.value || null }, `poa_emp_${p.id}`)}
+                                onChange={(e) => {
+                                  const empName = e.target.value || null;
+                                  const empId = users.find((u: any) => u.name === empName)?.id || null;
+                                  updatePurchaseStatus(p.id, p.status, { poaEmployeeName: empName, poaEmployeeId: empId }, `poa_emp_${p.id}`);
+                                }}
                               >
                                 <option value="">-- На кого Д-1 --</option>
                                 {users.map((u: any) => (
@@ -2001,9 +2074,9 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
                                     approvedBy: 'Быкаев К.Ж.',
                                     date: formatDate(p.approvedAt || p.paidAt || p.updatedAt || p.createdAt),
                                     projectName: p.project?.name || undefined,
-                                    poaEmployeeName: p.poaEmployeeName || null,
-                                    poaDeliveryMethod: p.poaDeliveryMethod || null,
-                                    supplierEdoAddress: p.supplierEdoAddress || null,
+                                    poaEmployeeName: p.isService ? null : (p.poaEmployeeName || null),
+                                    poaDeliveryMethod: p.isService ? null : (p.poaDeliveryMethod || null),
+                                    supplierEdoAddress: p.isService ? null : (p.supplierEdoAddress || null),
                                   }
                                 : null,
                             })}
@@ -2148,8 +2221,8 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
                         })() : null
                       )}
 
-                      {/* 4.5 ACCOUNTANT: ISSUE POA (ДОВЕРЕННОСТЬ Д-1) ONLY AFTER PAYMENT */}
-                      {(p.status === 'PAID_AND_ORDERED' || p.status === 'PAID') && isAccountant && (
+                      {/* 4.5 ACCOUNTANT: ISSUE POA (ДОВЕРЕННОСТЬ Д-1) ONLY AFTER PAYMENT AND IF NOT SERVICE */}
+                      {!p.isService && (p.status === 'PAID_AND_ORDERED' || p.status === 'PAID' || p.status === 'IN_PRODUCTION' || p.status === 'ON_ORDER') && isAccountant && (
                         <button
                           onClick={() => openPoaModal(p)}
                           className="inline-btn"
@@ -2218,7 +2291,7 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
                       })()}
 
                       {/* 6. IN TRANSIT (MANAGER if direct by manager, else SUPPLY; + ADMIN) */}
-                      {(p.status === 'POA_ISSUED' || p.status === 'PAID_AND_ORDERED' || p.status === 'PAID') &&
+                      {(p.status === 'POA_ISSUED' || p.status === 'PAID_AND_ORDERED' || p.status === 'PAID' || p.status === 'IN_PRODUCTION' || p.status === 'ON_ORDER') &&
                         (p.isDirectByManager ? (role === 'MANAGER' || role === 'ADMIN') : (role === 'SUPPLY' || role === 'ADMIN')) && (
                           <button
                             onClick={() => {
@@ -2237,15 +2310,16 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
                           </button>
                         )}
 
-                      {/* 7. WAREHOUSE / SUPPLY: RECEIVE AT WAREHOUSE ON IN_TRANSIT / PARTIALLY_DELIVERED */}
-                      {(p.status === 'IN_TRANSIT' || p.status === 'PARTIALLY_DELIVERED') && (isWarehouse || isSupply) && (
+                      {/* 7. WAREHOUSE / SUPPLY / POA EMPLOYEE: RECEIVE AT WAREHOUSE ON IN_TRANSIT / PARTIALLY_DELIVERED */}
+                      {(p.status === 'IN_TRANSIT' || p.status === 'PARTIALLY_DELIVERED') &&
+                        (isWarehouse || isSupply || (p.poaEmployeeId && currentUser?.id === p.poaEmployeeId)) && (
                         <button
                           onClick={() => openDeliveryModal(p)}
                           className="inline-btn"
                           style={{ background: '#14b8a6', color: '#fff', fontWeight: 600 }}
                           title="Принять поставку (частично или полностью) с загрузкой накладной"
                         >
-                          📥 Принять поставку
+                          📥 Принять на склад
                         </button>
                       )}
 
@@ -2564,6 +2638,22 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
                 </div>
               </div>
 
+              {!supplyModalPurchase.isService && (
+              <>
+              <div style={{ padding: '10px', borderRadius: '8px', background: 'rgba(59,130,246,0.08)', border: '1px solid rgba(59,130,246,0.25)', display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                <label style={{ fontSize: '0.78rem', color: 'var(--text-muted)', fontWeight: 600 }}>Готовность товара у поставщика:</label>
+                <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
+                  <button type="button" onClick={() => setSupplyReadinessType('IN_STOCK')} className="inline-btn" style={{ flex: 1, fontSize: '0.73rem', background: supplyReadinessType === 'IN_STOCK' ? '#3b82f6' : 'rgba(255,255,255,0.06)', color: '#fff' }}>
+                    1. В наличии
+                  </button>
+                  <button type="button" onClick={() => setSupplyReadinessType('IN_PRODUCTION')} className="inline-btn" style={{ flex: 1, fontSize: '0.73rem', background: supplyReadinessType === 'IN_PRODUCTION' ? '#f59e0b' : 'rgba(255,255,255,0.06)', color: '#fff' }}>
+                    2. На изготовлении
+                  </button>
+                  <button type="button" onClick={() => setSupplyReadinessType('ON_ORDER')} className="inline-btn" style={{ flex: 1, fontSize: '0.73rem', background: supplyReadinessType === 'ON_ORDER' ? '#a855f7' : 'rgba(255,255,255,0.06)', color: '#fff' }}>
+                    3. Под заказ
+                  </button>
+                </div>
+              </div>
               <div style={{ padding: '10px', borderRadius: '8px', background: 'rgba(139,92,246,0.08)', border: '1px solid rgba(139,92,246,0.25)', display: 'flex', flexDirection: 'column', gap: '8px' }}>
                 <label style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '0.8rem', cursor: 'pointer' }}>
                   <input type="checkbox" checked={supplyFirstTime} onChange={(e) => setSupplyFirstTime(e.target.checked)} />
@@ -2592,6 +2682,8 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
                   </button>
                 </div>
               </div>
+              </>
+              )}
 
               <div>
                 <label style={{ display: 'block', fontSize: '0.8rem', color: 'var(--text-muted)', marginBottom: '5px' }}>
@@ -2801,6 +2893,22 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
                   />
                 </div>
               </div>
+              {!multiInvoiceModalPurchase.isService && (
+              <>
+              <div style={{ padding: '10px', borderRadius: '8px', background: 'rgba(59,130,246,0.08)', border: '1px solid rgba(59,130,246,0.25)', display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                <label style={{ fontSize: '0.78rem', color: 'var(--text-muted)', fontWeight: 600 }}>Готовность товара у поставщика:</label>
+                <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
+                  <button type="button" onClick={() => setMultiInvReadinessType('IN_STOCK')} className="inline-btn" style={{ flex: 1, fontSize: '0.73rem', background: multiInvReadinessType === 'IN_STOCK' ? '#3b82f6' : 'rgba(255,255,255,0.06)', color: '#fff' }}>
+                    1. В наличии
+                  </button>
+                  <button type="button" onClick={() => setMultiInvReadinessType('IN_PRODUCTION')} className="inline-btn" style={{ flex: 1, fontSize: '0.73rem', background: multiInvReadinessType === 'IN_PRODUCTION' ? '#f59e0b' : 'rgba(255,255,255,0.06)', color: '#fff' }}>
+                    2. На изготовлении
+                  </button>
+                  <button type="button" onClick={() => setMultiInvReadinessType('ON_ORDER')} className="inline-btn" style={{ flex: 1, fontSize: '0.73rem', background: multiInvReadinessType === 'ON_ORDER' ? '#a855f7' : 'rgba(255,255,255,0.06)', color: '#fff' }}>
+                    3. Под заказ
+                  </button>
+                </div>
+              </div>
               <div style={{ padding: '10px', borderRadius: '8px', background: 'rgba(139,92,246,0.08)', border: '1px solid rgba(139,92,246,0.25)', display: 'flex', flexDirection: 'column', gap: '8px' }}>
                 <label style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '0.8rem', cursor: 'pointer' }}>
                   <input type="checkbox" checked={multiInvFirstTime} onChange={(e) => setMultiInvFirstTime(e.target.checked)} />
@@ -2840,6 +2948,8 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
                   />
                 </div>
               </div>
+              </>
+              )}
               {multiInvoiceModalPurchase.items && multiInvoiceModalPurchase.items.length > 0 && (
                 <div>
                   <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 600, marginBottom: '6px' }}>Отметьте позиции, входящие в этот счет:</label>

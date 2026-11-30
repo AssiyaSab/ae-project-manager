@@ -66,8 +66,11 @@ export async function POST(request: Request) {
       directToDirector,
       isFirstTimeSupplier,
       supplierEdoAddress,
+      poaEmployeeId,
       poaEmployeeName,
       poaDeliveryMethod,
+      isService,
+      readinessType,
     } = body;
     
     const isManagement = ['ADMIN', 'MANAGER', 'CHIEF_ACCOUNTANT', 'ACCOUNTANT', 'SUPPLY'].includes(user.role);
@@ -123,9 +126,12 @@ export async function POST(request: Request) {
         invoiceFileUrl: invoiceFileUrl || null,
         supplierName: supplierName || null,
         isFirstTimeSupplier: Boolean(isFirstTimeSupplier),
-        supplierEdoAddress: supplierEdoAddress ? String(supplierEdoAddress).trim() : null,
-        poaEmployeeName: poaEmployeeName ? String(poaEmployeeName).trim() : null,
+        supplierEdoAddress: isService ? null : (supplierEdoAddress ? String(supplierEdoAddress).trim() : null),
+        poaEmployeeId: isService ? null : (poaEmployeeId ? Number(poaEmployeeId) : null),
+        poaEmployeeName: isService ? null : (poaEmployeeName ? String(poaEmployeeName).trim() : null),
         poaDeliveryMethod: poaDeliveryMethod === 'EDO' ? 'EDO' : 'STANDARD',
+        isService: Boolean(isService),
+        readinessType: ['IN_STOCK', 'IN_PRODUCTION', 'ON_ORDER'].includes(readinessType) ? readinessType : 'IN_STOCK',
         isDirectByManager: isDirectInvoiceToDirector,
         invoiceNumber: invoiceNumber || null,
         status: initialStatus,
@@ -278,8 +284,11 @@ export async function PATCH(request: Request) {
       deliveryNoteUrl,
       isFirstTimeSupplier,
       supplierEdoAddress,
+      poaEmployeeId,
       poaEmployeeName,
       poaDeliveryMethod,
+      isService,
+      readinessType,
       expectedDeliveryDate,
       action,
       itemId,
@@ -293,9 +302,6 @@ export async function PATCH(request: Request) {
     }
 
     if (action === 'RECEIVE_DELIVERY') {
-      if (!['WAREHOUSE', 'SUPPLY', 'ADMIN'].includes(user.role)) {
-        return NextResponse.json({ error: 'Недостаточно прав для приемки поставки на склад' }, { status: 403 });
-      }
       const purchaseIdNum = Number(id);
       const targetPurchase = await prisma.purchaseRequest.findUnique({
         where: { id: purchaseIdNum },
@@ -303,6 +309,10 @@ export async function PATCH(request: Request) {
       });
       if (!targetPurchase) {
         return NextResponse.json({ error: 'Заявка не найдена' }, { status: 404 });
+      }
+      const isPoaAssignee = Boolean(targetPurchase.poaEmployeeId && user.id === targetPurchase.poaEmployeeId);
+      if (!['WAREHOUSE', 'SUPPLY', 'ADMIN'].includes(user.role) && !isPoaAssignee) {
+        return NextResponse.json({ error: 'Недостаточно прав для приемки поставки на склад' }, { status: 403 });
       }
 
       if (fileUrl) {
@@ -442,15 +452,18 @@ export async function PATCH(request: Request) {
       }
       if (status === 'IN_TRANSIT') {
         if (currentPurchase.isDirectByManager) {
-          if (!['MANAGER', 'ADMIN'].includes(user.role)) {
+          if (!['MANAGER', 'ADMIN', 'SUPPLY'].includes(user.role)) {
             return NextResponse.json({ error: 'Для прямой заявки Руководителя статус «В пути» подтверждает Руководитель или Директор' }, { status: 403 });
           }
         } else if (!['SUPPLY', 'ADMIN'].includes(user.role)) {
           return NextResponse.json({ error: 'Только Снабженец или Директор может переводить в статус «В пути»' }, { status: 403 });
         }
       }
-      if (status === 'DELIVERED' && !['WAREHOUSE', 'SUPPLY', 'ADMIN'].includes(user.role)) {
-        return NextResponse.json({ error: 'Только Кладовщик, Снабженец или Директор может принять ТМЦ на склад' }, { status: 403 });
+      if (status === 'DELIVERED') {
+        const isPoaAssignee = Boolean(currentPurchase.poaEmployeeId && user.id === currentPurchase.poaEmployeeId);
+        if (!['WAREHOUSE', 'SUPPLY', 'ADMIN'].includes(user.role) && !isPoaAssignee) {
+          return NextResponse.json({ error: 'Только Кладовщик, Снабженец, Директор или сотрудник из доверенности может принять ТМЦ на склад' }, { status: 403 });
+        }
       }
     }
 
@@ -465,8 +478,13 @@ export async function PATCH(request: Request) {
     if (supplierName !== undefined) data.supplierName = supplierName;
     if (isFirstTimeSupplier !== undefined) data.isFirstTimeSupplier = Boolean(isFirstTimeSupplier);
     if (supplierEdoAddress !== undefined) data.supplierEdoAddress = supplierEdoAddress ? String(supplierEdoAddress).trim() : null;
+    if (poaEmployeeId !== undefined) data.poaEmployeeId = poaEmployeeId ? Number(poaEmployeeId) : null;
     if (poaEmployeeName !== undefined) data.poaEmployeeName = poaEmployeeName ? String(poaEmployeeName).trim() : null;
     if (poaDeliveryMethod !== undefined) data.poaDeliveryMethod = poaDeliveryMethod === 'EDO' ? 'EDO' : 'STANDARD';
+    if (isService !== undefined) data.isService = Boolean(isService);
+    if (readinessType !== undefined && ['IN_STOCK', 'IN_PRODUCTION', 'ON_ORDER'].includes(readinessType)) {
+      data.readinessType = readinessType;
+    }
     if (invoiceNumber !== undefined) data.invoiceNumber = invoiceNumber;
     if (invoiceDate !== undefined) data.invoiceDate = invoiceDate ? new Date(invoiceDate) : null;
     if (plannedDeliveryDate !== undefined) data.plannedDeliveryDate = plannedDeliveryDate ? new Date(plannedDeliveryDate) : null;
@@ -492,6 +510,22 @@ export async function PATCH(request: Request) {
     }
     if (status === 'PAID_AND_ORDERED' || status === 'PAID' || status === 'PAID_EXPENSE') {
       data.paidAt = new Date();
+      if (status !== 'PAID_EXPENSE') {
+        if (currentPurchase.isService || data.isService) {
+          data.status = 'COMPLETED';
+          data.deliveredAt = new Date();
+        } else {
+          const effReadiness = data.readinessType || currentPurchase.readinessType || 'IN_STOCK';
+          if (effReadiness === 'IN_STOCK') {
+            data.status = 'IN_TRANSIT';
+            data.inTransitAt = new Date();
+          } else if (effReadiness === 'IN_PRODUCTION') {
+            data.status = 'IN_PRODUCTION';
+          } else if (effReadiness === 'ON_ORDER') {
+            data.status = 'ON_ORDER';
+          }
+        }
+      }
     }
     if (status === 'IN_TRANSIT') {
       data.inTransitAt = new Date();
@@ -718,41 +752,56 @@ export async function PATCH(request: Request) {
           }
         }
 
-        // 4.6 Груз в пути (IN_TRANSIT) -> Уведомляем Склад
-        if (status === 'IN_TRANSIT') {
+        // 4.6 Груз в пути (IN_TRANSIT) -> Уведомляем Склад и сотрудника из доверенности (poaEmployeeId)
+        if (updated.status === 'IN_TRANSIT') {
           const warehouseUsers = await prisma.user.findMany({
             where: { role: { in: ['WAREHOUSE', 'ADMIN'] }, telegramId: { not: null } }
           });
-          const msg = `🚚 *Груз получен у поставщика и направляется на склад!*\n\n` +
-            `*Проект:* ${updated.project?.name}\n` +
+          const poaAssignee = updated.poaEmployeeId
+            ? await prisma.user.findUnique({ where: { id: updated.poaEmployeeId } })
+            : null;
+          const recipientMap = new Map<string, string>();
+          for (const wh of warehouseUsers) {
+            if (wh.telegramId) recipientMap.set(wh.telegramId, wh.telegramId);
+          }
+          if (poaAssignee?.telegramId) {
+            recipientMap.set(poaAssignee.telegramId, poaAssignee.telegramId);
+          }
+
+          const msg = `🚚 *Груз в пути на склад!*\n\n` +
+            `*Заявка:* #${updated.id}\n` +
+            `*Проект:* ${updated.project?.name || 'Складской запас'}\n` +
             `*ТМЦ:* ${updated.title}\n` +
             `*Поставщик:* ${updated.supplierName || 'Поставщик'}\n` +
+            (updated.expectedDeliveryDate ? `*Ожидаемая дата доставки:* ${new Date(updated.expectedDeliveryDate).toLocaleDateString('ru-RU')}\n` : '') +
             (updated.poaNumber ? `*По доверенности:* №${updated.poaNumber} (${updated.poaIssuedTo || ''})\n` : '') +
-            `\n👉 Кладовщику: после проверки и выгрузки нажмите:`;
+            `\n👉 Ответственному за получение: после приемки нажмите:`;
 
           const keyboard = {
             inline_keyboard: [
               [
-                { text: '📦 Принять на склад', callback_data: `pur_delivered_${updated.id}` }
+                { text: '📥 Принять на склад (+ фото накладной)', callback_data: `pur_delivered_${updated.id}` }
+              ],
+              [
+                { text: '📦 Принято частично', callback_data: `pur_partial_${updated.id}` }
               ]
             ]
           };
 
-          for (const wh of warehouseUsers) {
-            if (wh.telegramId) {
-              await sendTelegramMessage(wh.telegramId, msg, { parse_mode: 'Markdown', reply_markup: keyboard });
-            }
+          for (const tgId of recipientMap.keys()) {
+            await sendTelegramMessage(tgId, msg, { parse_mode: 'Markdown', reply_markup: keyboard });
           }
         }
 
-        // 5. Доставлено -> Уведомляем заявителя, завершаем задачу снабжения и сверяем смету
-        if (status === 'DELIVERED') {
+        // 5. Доставлено / Услуга выполнена -> Уведомляем заявителя, завершаем задачу снабжения и сверяем смету
+        if (updated.status === 'DELIVERED' || updated.status === 'COMPLETED') {
           await completeSupplyTask(updated.id);
           await reconcileProjectEstimate(updated.projectId);
 
           if (updated.requester?.telegramId) {
-            const msg = `🎉 *Материалы поступили!*\n\n` +
-              `*Проект:* ${updated.project?.name}\n` +
+            const msg = updated.status === 'COMPLETED'
+              ? `✅ *Услуга оплачена и выполнена!*\n\n*Проект:* ${updated.project?.name}\n*Услуга:* ${updated.title}`
+              : `🎉 *Материалы поступили!*\n\n*Проект:* ${updated.project?.name}\n`;
               `*ТМЦ:* ${updated.title}\n\n` +
               `📦 Заказ доставлен и готов к выдаче в производство / на объект.`;
             await sendTelegramMessage(updated.requester.telegramId, msg, { parse_mode: 'Markdown' });

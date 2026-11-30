@@ -66,6 +66,7 @@ export async function GET(
     let poaEmployeeName: string | null = null;
     let poaDeliveryMethod: string | null = null;
     let supplierEdoAddress: string | null = null;
+    let isService = false;
 
     if (kind === 'subinvoice') {
       const subInv = await prisma.purchaseInvoice.findUnique({
@@ -79,6 +80,7 @@ export async function GET(
       status = subInv.status;
       projectName = subInv.purchase?.project?.name || null;
       approvalDateStr = new Date(subInv.paidAt || subInv.createdAt).toLocaleDateString('ru-RU');
+      isService = Boolean(subInv.purchase?.isService);
       poaEmployeeName = subInv.purchase?.poaEmployeeName || null;
       poaDeliveryMethod = subInv.purchase?.poaDeliveryMethod || null;
       supplierEdoAddress = subInv.purchase?.supplierEdoAddress || null;
@@ -94,6 +96,7 @@ export async function GET(
       status = purchase.status;
       projectName = purchase.project?.name || null;
       approvalDateStr = new Date(purchase.approvedAt || purchase.paidAt || purchase.updatedAt || purchase.createdAt).toLocaleDateString('ru-RU');
+      isService = Boolean(purchase.isService);
       poaEmployeeName = purchase.poaEmployeeName || null;
       poaDeliveryMethod = purchase.poaDeliveryMethod || null;
       supplierEdoAddress = purchase.supplierEdoAddress || null;
@@ -191,8 +194,8 @@ export async function GET(
         color: green,
       });
 
-      // 2. Фиолетовый штамп доверенности Д-1 в левом нижнем углу
-      if (poaEmployeeName || poaDeliveryMethod) {
+      // 2. Фиолетовый штамп доверенности Д-1 в левом нижнем углу (только если НЕ услуга)
+      if (!isService && (poaEmployeeName || poaDeliveryMethod)) {
         const purple = rgb(0.48, 0.17, 0.75);
         const poaBoxW = Math.min(265, width * 0.48);
         const poaBoxH = 58;
