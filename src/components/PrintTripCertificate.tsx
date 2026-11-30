@@ -48,6 +48,7 @@ const PrintTripCertificate = forwardRef<HTMLDivElement, PrintTripCertificateProp
       <style>{`
         @media print {
           @page { size: A4; margin: 10mm; }
+          html, body { background: #ffffff !important; background-color: #ffffff !important; margin: 0 !important; padding: 0 !important; }
           * { -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }
         }
       `}</style>

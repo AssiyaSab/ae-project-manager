@@ -922,3 +922,17 @@ body {
   }
 }
 
+
+
+@media print {
+  html,
+  body,
+  .app-container {
+    background: #ffffff !important;
+    background-color: #ffffff !important;
+    background-image: none !important;
+    color: #000000 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+  }
+}
