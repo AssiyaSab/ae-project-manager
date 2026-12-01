@@ -5,7 +5,7 @@ import { formatDate } from '@/lib/formatters';
 export const dynamic = 'force-dynamic';
 
 import { validateAuth, validateApprover, createAuditLog, isChiefAccountantUser } from '@/lib/auth';
-import { calculateTripBudget } from '@/lib/tripRules';
+import { calculateTripBudget, canApproveTripDepartment } from '@/lib/tripRules';
 import { getTripRatesFromDb } from '@/lib/tripRulesServer';
 
 export async function GET(request: Request) {
@@ -97,7 +97,7 @@ export async function POST(request: Request) {
     });
 
     const dept = ['KIPIA', 'ELECTRIC', 'GENERAL'].includes(department) ? department : 'GENERAL';
-    const isSameDeptHead = user.role === 'MANAGER' && (user as any).department === dept && (dept === 'KIPIA' || dept === 'ELECTRIC');
+    const isSameDeptHead = user.role === 'MANAGER' && (dept === 'KIPIA' || dept === 'ELECTRIC') && canApproveTripDepartment(user as any, dept);
     const needsDeptHead = (dept === 'KIPIA' || dept === 'ELECTRIC') && user.role !== 'ADMIN' && !isSameDeptHead;
     const initialStatus = isSameDeptHead
       ? 'APPROVED_BY_DIRECTOR'
@@ -355,7 +355,7 @@ export async function PATCH(request: Request) {
     }
 
     const isAccountingOrAdmin = ['ADMIN', 'CHIEF_ACCOUNTANT', 'ACCOUNTANT'].includes(user.role);
-    const isMatchingDeptHead = user.role === 'MANAGER' && (user as any).department === existing.department;
+    const isMatchingDeptHead = canApproveTripDepartment(user as any, existing.department);
 
     if ((status === 'PENDING_APPROVAL' || status === 'APPROVED_BY_DIRECTOR') && existing.status === 'PENDING_DEPARTMENT_HEAD') {
       if (user.role !== 'ADMIN' && !isMatchingDeptHead) {

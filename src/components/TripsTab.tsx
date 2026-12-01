@@ -16,6 +16,7 @@ import {
   DEFAULT_TIER_SENIOR_EMPLOYEES,
   TripRates,
   calculateTripBudget,
+  canApproveTripDepartment,
 } from '@/lib/tripRules';
 import { useToast } from './ToastProvider';
 
@@ -672,7 +673,7 @@ export default function TripsTab({ currentUser, projects, users }: any) {
                   </div>
 
                   <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', alignItems: 'center' }}>
-                    {t.status === 'PENDING_DEPARTMENT_HEAD' && (currentUser?.role === 'ADMIN' || (currentUser?.role === 'MANAGER' && currentUser?.department === t.department)) && (
+                    {t.status === 'PENDING_DEPARTMENT_HEAD' && canApproveTripDepartment(currentUser, t.department) && (
                       <>
                         {(() => {
                           const k = `trip_${t.id}_DEPT_APPROVE`;

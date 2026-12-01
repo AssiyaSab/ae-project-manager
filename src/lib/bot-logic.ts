@@ -4,7 +4,7 @@ import { sendTelegramMessage, forwardTelegramMessage, editTelegramMessageText, e
 import { formatDate } from './formatters';
 import { createOrUpdateSupplyTask, completeSupplyTask, cancelSupplyTask, createOrUpdatePaymentTask, completePaymentTask } from './supply-tasks';
 import { isChiefAccountantUser } from './auth';
-import { calculateTripBudget } from './tripRules';
+import { calculateTripBudget, canApproveTripDepartment } from './tripRules';
 import { getTripRatesFromDb } from './tripRulesServer';
 import { START_PWA_BLOCK, OPEN_APP_INLINE_KEYBOARD, getRoleGuideText } from './role-guides';
 
@@ -1739,7 +1739,7 @@ export async function handleIncomingBotMessage(
 
       const dept = ['KIPIA', 'ELECTRIC', 'GENERAL'].includes(data.department) ? data.department : 'GENERAL';
       const deptLabel = dept === 'KIPIA' ? 'КИПиА' : dept === 'ELECTRIC' ? 'Электрика' : 'Общие';
-      const isSameDeptHead = user.role === 'MANAGER' && user.department === dept && (dept === 'KIPIA' || dept === 'ELECTRIC');
+      const isSameDeptHead = user.role === 'MANAGER' && (dept === 'KIPIA' || dept === 'ELECTRIC') && canApproveTripDepartment(user, dept);
       const needsDeptHead = (dept === 'KIPIA' || dept === 'ELECTRIC') && user.role !== 'ADMIN' && !isSameDeptHead;
       const initialStatus = isSameDeptHead
         ? 'APPROVED_BY_DIRECTOR'
@@ -1914,8 +1914,8 @@ export async function handleIncomingBotMessage(
     const tripBefore = await prisma.businessTrip.findUnique({ where: { id: tripId } });
     if (!tripBefore) return { replyText: '⚠️ Заявка не найдена.' };
 
-    const isMatchingDeptHead = user.role === 'MANAGER' && user.department === tripBefore.department;
-    if (user.role !== 'ADMIN' && !isMatchingDeptHead) {
+    const isMatchingDeptHead = canApproveTripDepartment(user, tripBefore.department);
+    if (!isMatchingDeptHead) {
       return { replyText: '', alertText: '⛔ Согласовывать может только руководитель соответствующего направления или Директор.' };
     }
 

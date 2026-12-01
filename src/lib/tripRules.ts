@@ -120,3 +120,23 @@ export function calculateTripBudget(params: {
     totalBudget,
   };
 }
+
+export function canApproveTripDepartment(
+  user: { role?: string | null; department?: string | null; name?: string | null } | null | undefined,
+  tripDepartment?: string | null
+): boolean {
+  if (!user) return false;
+  if (user.role === 'ADMIN') return true;
+  const nameLower = (user.name || '').toLowerCase();
+  if (tripDepartment === 'KIPIA') {
+    return user.department === 'KIPIA' || nameLower.includes('канабеков');
+  }
+  if (tripDepartment === 'ELECTRIC') {
+    return (
+      user.department === 'ELECTRIC' ||
+      nameLower.includes('ан александр') ||
+      /(^|\s)ан(\s|$)/i.test(user.name || '')
+    );
+  }
+  return false;
+}
