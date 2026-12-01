@@ -71,6 +71,7 @@ export async function POST(request: Request) {
       poaDeliveryMethod,
       isService,
       readinessType,
+      expectedDeliveryDate,
     } = body;
     
     const isManagement = ['ADMIN', 'MANAGER', 'CHIEF_ACCOUNTANT', 'ACCOUNTANT', 'SUPPLY'].includes(user.role);
@@ -92,7 +93,7 @@ export async function POST(request: Request) {
     // 3) Срочный подотчет -> PENDING_EXPENSE
     const isDirectInvoiceToDirector =
       requestType === 'INVOICE' &&
-      user.role === 'MANAGER' &&
+      ['MANAGER', 'SUPPLY'].includes(user.role) &&
       Boolean(directToDirector || invoiceFileUrl);
     const isDeptHead =
       user.role === 'MANAGER' &&
@@ -100,7 +101,7 @@ export async function POST(request: Request) {
     const isDirectToSupply =
       requestType === 'INVOICE' &&
       !isDirectInvoiceToDirector &&
-      isDeptHead;
+      (isDeptHead || user.role === 'SUPPLY');
     const initialStatus =
       requestType === 'EXPENSE'
         ? 'PENDING_EXPENSE'
@@ -140,10 +141,12 @@ export async function POST(request: Request) {
         poaDeliveryMethod: poaDeliveryMethod === 'EDO' ? 'EDO' : 'STANDARD',
         isService: Boolean(isService),
         readinessType: ['IN_STOCK', 'IN_PRODUCTION', 'ON_ORDER'].includes(readinessType) ? readinessType : 'IN_STOCK',
-        isDirectByManager: isDirectInvoiceToDirector,
+        expectedDeliveryDate: expectedDeliveryDate ? new Date(expectedDeliveryDate) : null,
+        isDirectByManager: user.role === 'MANAGER' && isDirectInvoiceToDirector,
+        supplyUserId: user.role === 'SUPPLY' && user.id > 0 && user.id !== 999 ? user.id : null,
         invoiceNumber: invoiceNumber || null,
         status: initialStatus,
-        ...(isDirectToSupply ? { inWorkAt: new Date() } : {}),
+        ...((isDirectToSupply || (user.role === 'SUPPLY' && isDirectInvoiceToDirector)) ? { inWorkAt: new Date() } : {}),
         requesterId: finalRequesterId,
         items: Array.isArray(items) && items.length > 0 ? {
           create: items.map((it: any) => ({
@@ -171,7 +174,8 @@ export async function POST(request: Request) {
         const directors = await prisma.user.findMany({
           where: { role: 'ADMIN', telegramId: { not: null } }
         });
-        const msg = `📑 *Счет от Руководителя сразу на утверждение #${purchase.id}*\n\n` +
+        const sourceRoleLabel = user.role === 'SUPPLY' ? 'Снабжения' : 'Руководителя';
+        const msg = `📑 *Счет от ${sourceRoleLabel} сразу на утверждение #${purchase.id}*\n\n` +
           `*Проект:* ${purchase.project?.name || 'Не указан'}\n` +
           `*ТМЦ:* ${purchase.title}\n` +
           (numAmount > 0 ? `*Сумма:* ${numAmount.toLocaleString('ru-RU')} ₸\n` : '') +

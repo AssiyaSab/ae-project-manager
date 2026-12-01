@@ -41,6 +41,10 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
   const [purchaseFileUrl, setPurchaseFileUrl] = useState('');
   const [directToDirector, setDirectToDirector] = useState(false);
   const [directInvoiceFileUrl, setDirectInvoiceFileUrl] = useState('');
+  const [directSupplierName, setDirectSupplierName] = useState('');
+  const [directInvoiceNumber, setDirectInvoiceNumber] = useState('');
+  const [directDeliveryDate, setDirectDeliveryDate] = useState('');
+  const [directReadinessType, setDirectReadinessType] = useState<'IN_STOCK' | 'IN_PRODUCTION' | 'ON_ORDER'>('IN_STOCK');
   const [isFirstTimeSupplier, setIsFirstTimeSupplier] = useState(false);
   const [supplierEdoAddress, setSupplierEdoAddress] = useState('');
   const [poaEmployeeName, setPoaEmployeeName] = useState('');
@@ -192,8 +196,12 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
           amount: purchaseAmount ? Number(purchaseAmount) : 0,
           projectId: purchaseProject,
           fileUrl: purchaseFileUrl,
-          directToDirector: role === 'MANAGER' && purchaseType === 'INVOICE' && directToDirector,
-          invoiceFileUrl: role === 'MANAGER' && purchaseType === 'INVOICE' && directToDirector ? directInvoiceFileUrl : undefined,
+          directToDirector: ['MANAGER', 'SUPPLY'].includes(role) && purchaseType === 'INVOICE' && directToDirector,
+          invoiceFileUrl: ['MANAGER', 'SUPPLY'].includes(role) && purchaseType === 'INVOICE' && directToDirector ? directInvoiceFileUrl : undefined,
+          supplierName: ['MANAGER', 'SUPPLY'].includes(role) && purchaseType === 'INVOICE' && directToDirector ? (directSupplierName.trim() || undefined) : undefined,
+          invoiceNumber: ['MANAGER', 'SUPPLY'].includes(role) && purchaseType === 'INVOICE' && directToDirector ? (directInvoiceNumber.trim() || undefined) : undefined,
+          expectedDeliveryDate: ['MANAGER', 'SUPPLY'].includes(role) && purchaseType === 'INVOICE' && directToDirector ? (directDeliveryDate || undefined) : undefined,
+          readinessType: ['MANAGER', 'SUPPLY'].includes(role) && purchaseType === 'INVOICE' && directToDirector ? directReadinessType : undefined,
           isFirstTimeSupplier: isService ? false : isFirstTimeSupplier,
           supplierEdoAddress: !isService && (isFirstTimeSupplier || poaDeliveryMethod === 'EDO') ? (supplierEdoAddress.trim() || undefined) : undefined,
           poaEmployeeId: isService ? undefined : (users.find((u: any) => u.name === poaEmployeeName)?.id || undefined),
@@ -215,6 +223,10 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
       setPurchaseFileUrl('');
       setDirectToDirector(false);
       setDirectInvoiceFileUrl('');
+      setDirectSupplierName('');
+      setDirectInvoiceNumber('');
+      setDirectDeliveryDate('');
+      setDirectReadinessType('IN_STOCK');
       setIsFirstTimeSupplier(false);
       setSupplierEdoAddress('');
       setPoaEmployeeName('');
@@ -1430,7 +1442,7 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
               )}
             </div>
           )}
-          {role === 'MANAGER' && purchaseType === 'INVOICE' && (
+          {['MANAGER', 'SUPPLY'].includes(role) && purchaseType === 'INVOICE' && (
             <div style={{ marginTop: '14px', padding: '12px 14px', background: 'rgba(139, 92, 246, 0.08)', border: '1px solid rgba(139, 92, 246, 0.3)', borderRadius: '8px' }}>
               <label style={{ display: 'flex', alignItems: 'center', gap: '8px', cursor: 'pointer', fontWeight: 600, fontSize: '0.88rem', color: '#c4b5fd' }}>
                 <input
@@ -1438,10 +1450,49 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
                   checked={directToDirector}
                   onChange={(e) => setDirectToDirector(e.target.checked)}
                 />
-                ⚡ Прикрепить счет сразу (минуя снабжение, напрямую Директору)
+                ⚡ Прикрепить счет сразу (напрямую на утверждение Директору)
               </label>
               {directToDirector && (
                 <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap', marginTop: '10px' }}>
+                  <div style={{ flex: '1 1 180px' }}>
+                    <label style={{ display: 'block', fontSize: '0.75rem', color: 'var(--text-muted)', marginBottom: '4px' }}>Поставщик</label>
+                    <input
+                      className="form-input"
+                      placeholder="Название поставщика"
+                      value={directSupplierName}
+                      onChange={(e) => setDirectSupplierName(e.target.value)}
+                    />
+                  </div>
+                  <div style={{ flex: '1 1 140px' }}>
+                    <label style={{ display: 'block', fontSize: '0.75rem', color: 'var(--text-muted)', marginBottom: '4px' }}>Номер счета</label>
+                    <input
+                      className="form-input"
+                      placeholder="№ счета"
+                      value={directInvoiceNumber}
+                      onChange={(e) => setDirectInvoiceNumber(e.target.value)}
+                    />
+                  </div>
+                  <div style={{ flex: '1 1 150px' }}>
+                    <label style={{ display: 'block', fontSize: '0.75rem', color: 'var(--text-muted)', marginBottom: '4px' }}>Срок поставки</label>
+                    <input
+                      className="form-input"
+                      type="date"
+                      value={directDeliveryDate}
+                      onChange={(e) => setDirectDeliveryDate(e.target.value)}
+                    />
+                  </div>
+                  <div style={{ flex: '1 1 170px' }}>
+                    <label style={{ display: 'block', fontSize: '0.75rem', color: 'var(--text-muted)', marginBottom: '4px' }}>Наличие товара</label>
+                    <select
+                      className="form-select"
+                      value={directReadinessType}
+                      onChange={(e) => setDirectReadinessType(e.target.value as any)}
+                    >
+                      <option value="IN_STOCK">В наличии</option>
+                      <option value="IN_PRODUCTION">На изготовлении</option>
+                      <option value="ON_ORDER">Под заказ</option>
+                    </select>
+                  </div>
                   <div style={{ flex: '1 1 180px' }}>
                     <label style={{ display: 'block', fontSize: '0.75rem', color: 'var(--text-muted)', marginBottom: '4px' }}>Сумма счета (₸) *</label>
                     <input
