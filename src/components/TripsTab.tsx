@@ -141,7 +141,7 @@ export default function TripsTab({ currentUser, projects, users }: any) {
     (currentUser?.role === 'ACCOUNTANT' && currentUser?.title?.toLowerCase().includes('главн'));
 
   const isAccountingOrAdmin = ['ADMIN', 'CHIEF_ACCOUNTANT', 'ACCOUNTANT'].includes(currentUser?.role);
-  const canCreateTripInWeb = ['ADMIN', 'MANAGER', 'ACCOUNTANT', 'CHIEF_ACCOUNTANT'].includes(currentUser?.role);
+  const canCreateTripInWeb = ['ADMIN', 'MANAGER', 'ACCOUNTANT', 'CHIEF_ACCOUNTANT', 'ENGINEER'].includes(currentUser?.role);
   const canManageTrips = ['ADMIN', 'MANAGER', 'CHIEF_ACCOUNTANT', 'ACCOUNTANT'].includes(currentUser?.role);
 
   const fetchData = async () => {
@@ -403,7 +403,14 @@ export default function TripsTab({ currentUser, projects, users }: any) {
         >
           {/* Строка 1: Сотрудник, Направление, Цель, Проект */}
           <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
-            <select className="form-select" value={tripEmployee} onChange={(e) => setTripEmployee(e.target.value)} required style={{ flex: '1 1 170px' }}>
+            <select
+              className="form-select"
+              value={currentUser?.role === 'ENGINEER' ? String(currentUser.id) : tripEmployee}
+              onChange={(e) => setTripEmployee(e.target.value)}
+              disabled={currentUser?.role === 'ENGINEER'}
+              required
+              style={{ flex: '1 1 170px' }}
+            >
               <option value="">-- Сотрудник --</option>
               {users.map((u: any) => (
                 <option key={u.id} value={u.id}>
@@ -516,7 +523,7 @@ export default function TripsTab({ currentUser, projects, users }: any) {
         </form>
         ) : (
           <div style={{ marginBottom: '20px', padding: '12px 16px', borderRadius: '10px', background: 'rgba(56, 189, 248, 0.08)', border: '1px solid rgba(56, 189, 248, 0.25)', color: '#bae6fd', fontSize: '0.85rem' }}>
-            ℹ️ Подача заявки на командировку для инженеров и сборщиков выполняется через <strong>Telegram-бот</strong>. Здесь вы можете отслеживать статус своих поездок и скачивать оформленные документы.
+            ℹ️ Подача заявки на командировку для сборщиков выполняется через <strong>Telegram-бот</strong>. Здесь вы можете отслеживать статус своих поездок и скачивать оформленные документы.
           </div>
         )}
 

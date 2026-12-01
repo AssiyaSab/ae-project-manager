@@ -7,6 +7,7 @@ import { validateAuth, createAuditLog, isChiefAccountantUser } from '@/lib/auth'
 import { sendTelegramMessage } from '@/lib/telegram';
 import { createOrUpdateSupplyTask, completeSupplyTask, cancelSupplyTask, createOrUpdatePaymentTask, completePaymentTask } from '@/lib/supply-tasks';
 import { reconcileProjectEstimate } from '@/lib/estimateReconcile';
+import { canApproveTripDepartment } from '@/lib/tripRules';
 
 export async function GET(request: Request) {
   const user = await validateAuth(request);
@@ -14,10 +15,32 @@ export async function GET(request: Request) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
   try {
-    const isManagement = ['ADMIN', 'MANAGER', 'CHIEF_ACCOUNTANT', 'ACCOUNTANT', 'SUPPLY', 'WAREHOUSE'].includes(user.role);
-    
+    const canSeeAll = ['ADMIN', 'CHIEF_ACCOUNTANT', 'ACCOUNTANT', 'SUPPLY', 'WAREHOUSE'].includes(user.role);
+    const userDept = (user as any).department;
+    let whereClause: any = undefined;
+    if (!canSeeAll) {
+      if (user.role === 'MANAGER') {
+        if (userDept === 'KIPIA' || userDept === 'ELECTRIC') {
+          whereClause = {
+            OR: [
+              { department: userDept },
+              { requesterId: user.id },
+              { poaEmployeeId: user.id },
+            ],
+          };
+        }
+      } else {
+        whereClause = {
+          OR: [
+            { requesterId: user.id },
+            { poaEmployeeId: user.id },
+          ],
+        };
+      }
+    }
+
     const purchases = await prisma.purchaseRequest.findMany({
-      where: isManagement ? undefined : { requesterId: user.id },
+      where: whereClause,
       include: {
         project: true,
         requester: true,
@@ -72,6 +95,9 @@ export async function POST(request: Request) {
       isService,
       readinessType,
       expectedDeliveryDate,
+      department,
+      isReimbursement,
+      receiptFileUrl,
     } = body;
     
     const isManagement = ['ADMIN', 'MANAGER', 'CHIEF_ACCOUNTANT', 'ACCOUNTANT', 'SUPPLY'].includes(user.role);
@@ -85,31 +111,48 @@ export async function POST(request: Request) {
 
     const requestType = type === 'EXPENSE' ? 'EXPENSE' : 'INVOICE';
     const requestDiscipline = ['KIP', 'ELECTRO', 'GENERAL'].includes(discipline) ? discipline : 'GENERAL';
+    const purDept = ['KIPIA', 'ELECTRIC', 'GENERAL'].includes(department) ? department : 'GENERAL';
+    const isReimb = Boolean(isReimbursement);
     const numAmount = amount ? Number(amount) : 0;
-    
-    // Начальный статус:
-    // 1) Руководитель прикрепил счет сразу -> PENDING_PAYMENT_APPROVAL (напрямую Директору)
-    // 2) Обычная заявка на ТМЦ -> NEW (для взятия в работу снабжением)
-    // 3) Срочный подотчет -> PENDING_EXPENSE
+
+    if (isReimb && (!receiptFileUrl || numAmount <= 0)) {
+      return NextResponse.json(
+        { error: 'Для возмещения необходимо указать сумму и прикрепить фото/PDF чека' },
+        { status: 400 }
+      );
+    }
+
     const isDirectInvoiceToDirector =
+      !isReimb &&
       requestType === 'INVOICE' &&
       ['MANAGER', 'SUPPLY'].includes(user.role) &&
       Boolean(directToDirector || invoiceFileUrl);
     const isDeptHead =
       user.role === 'MANAGER' &&
       ['KIPIA', 'ELECTRIC'].includes((user as any).department || '');
+    const isEngineerOrAssembler = ['ENGINEER', 'ASSEMBLER'].includes(user.role);
+    const needsDeptHeadApproval =
+      (purDept === 'KIPIA' || purDept === 'ELECTRIC') &&
+      user.role !== 'ADMIN' &&
+      !canApproveTripDepartment(user as any, purDept) &&
+      (isEngineerOrAssembler || isReimb);
     const isDirectToSupply =
+      !isReimb &&
+      !needsDeptHeadApproval &&
       requestType === 'INVOICE' &&
       !isDirectInvoiceToDirector &&
-      (isDeptHead || user.role === 'SUPPLY');
-    const initialStatus =
-      requestType === 'EXPENSE'
+      (isDeptHead || user.role === 'SUPPLY' || (isEngineerOrAssembler && purDept === 'GENERAL'));
+    const initialStatus = isReimb
+      ? (needsDeptHeadApproval ? 'PENDING_DEPARTMENT_HEAD' : 'PENDING_PAYMENT_APPROVAL')
+      : requestType === 'EXPENSE'
         ? 'PENDING_EXPENSE'
-        : isDirectInvoiceToDirector
-          ? 'PENDING_PAYMENT_APPROVAL'
-          : isDirectToSupply
-            ? 'IN_SUPPLY'
-            : 'NEW';
+        : needsDeptHeadApproval
+          ? 'PENDING_DEPARTMENT_HEAD'
+          : isDirectInvoiceToDirector
+            ? 'PENDING_PAYMENT_APPROVAL'
+            : isDirectToSupply
+              ? 'IN_SUPPLY'
+              : 'NEW';
 
     // Привязка автора заявки к текущему верифицированному пользователю из сессии
     let finalRequesterId: number | null =
@@ -139,8 +182,11 @@ export async function POST(request: Request) {
         poaEmployeeId: isService ? null : (poaEmployeeId ? Number(poaEmployeeId) : null),
         poaEmployeeName: isService ? null : (poaEmployeeName ? String(poaEmployeeName).trim() : null),
         poaDeliveryMethod: poaDeliveryMethod === 'EDO' ? 'EDO' : 'STANDARD',
-        isService: Boolean(isService),
+        isService: isReimb ? false : Boolean(isService),
         readinessType: ['IN_STOCK', 'IN_PRODUCTION', 'ON_ORDER'].includes(readinessType) ? readinessType : 'IN_STOCK',
+        department: purDept,
+        isReimbursement: isReimb,
+        receiptFileUrl: isReimb ? String(receiptFileUrl) : null,
         expectedDeliveryDate: expectedDeliveryDate ? new Date(expectedDeliveryDate) : null,
         isDirectByManager: user.role === 'MANAGER' && isDirectInvoiceToDirector,
         supplyUserId: user.role === 'SUPPLY' && user.id > 0 && user.id !== 999 ? user.id : null,
@@ -170,7 +216,76 @@ export async function POST(request: Request) {
 
     // Telegram уведомление
     try {
-      if (isDirectInvoiceToDirector) {
+      if (initialStatus === 'PENDING_DEPARTMENT_HEAD') {
+        const deptLabel = purDept === 'KIPIA' ? 'КИПиА' : 'Электрика';
+        const deptHeads = await prisma.user.findMany({
+          where: {
+            role: 'MANAGER',
+            OR: [
+              { department: purDept },
+              ...(purDept === 'KIPIA'
+                ? [{ name: { contains: 'Канабеков', mode: 'insensitive' as const } }]
+                : [{ name: { contains: 'Ан Александр', mode: 'insensitive' as const } }]),
+            ],
+          },
+        });
+        try {
+          if (purchase.projectId && deptHeads.length > 0) {
+            await prisma.task.create({
+              data: {
+                projectId: purchase.projectId,
+                name: `${isReimb ? '💳 Согласовать возмещение' : '🛒 Согласовать заявку'} #${purchase.id} (${deptLabel}): ${purchase.title}`,
+                description: `Инициатор: ${purchase.requester?.name || 'Сотрудник'}\nПроект: ${purchase.project?.name || 'Без проекта'}${numAmount > 0 ? `\nСумма: ${numAmount.toLocaleString('ru-RU')} ₸` : ''}`,
+                status: 'IN_PROGRESS',
+                department: purDept,
+                assignees: { connect: deptHeads.map((u) => ({ id: u.id })) },
+              },
+            });
+          }
+        } catch (tErr) {
+          console.error('Dept head purchase task error:', tErr);
+        }
+        const msg =
+          `${isReimb ? '💳 *Возмещение по чеку (командировка)' : '🛒 *Новая заявка на закупку'} #${purchase.id} (${deptLabel})*\n\n` +
+          `*Проект:* ${purchase.project?.name || 'Не указан'}\n` +
+          `*Позиция:* ${purchase.title}\n` +
+          (numAmount > 0 ? `*Сумма:* ${numAmount.toLocaleString('ru-RU')} ₸\n` : '') +
+          `*Инициатор:* ${purchase.requester?.name || (user as any).name || 'Сотрудник'}\n` +
+          (isReimb && purchase.receiptFileUrl ? `📎 [Чек о покупке](${purchase.receiptFileUrl})\n\n` : '\n') +
+          `👉 Согласовать заявку как руководитель направления?`;
+        const kb = {
+          inline_keyboard: [[
+            { text: `✅ Согласовать (${deptLabel})`, callback_data: `pur_dept_approve_${purchase.id}` },
+            { text: '❌ Отклонить', callback_data: `pur_dept_reject_${purchase.id}` },
+          ]],
+        };
+        for (const dh of deptHeads) {
+          if (dh.telegramId) {
+            await sendTelegramMessage(dh.telegramId, msg, { parse_mode: 'Markdown', reply_markup: kb });
+          }
+        }
+      } else if (isReimb && initialStatus === 'PENDING_PAYMENT_APPROVAL') {
+        const directors = await prisma.user.findMany({
+          where: { role: 'ADMIN', telegramId: { not: null } }
+        });
+        const msg =
+          `💳 *Заявка на возмещение по чеку #${purchase.id}*\n\n` +
+          `*Проект:* ${purchase.project?.name || 'Не указан'}\n` +
+          `*Куплено:* ${purchase.title}\n` +
+          `*Сумма к возмещению:* ${numAmount.toLocaleString('ru-RU')} ₸\n` +
+          `*Сотрудник:* ${purchase.requester?.name || (user as any).name || 'Сотрудник'}\n` +
+          (purchase.receiptFileUrl ? `📎 [Открыть фото/PDF чека](${purchase.receiptFileUrl})\n\n` : '\n') +
+          `👉 Утвердить возмещение сотруднику?`;
+        const keyboard = {
+          inline_keyboard: [[
+            { text: '💳 Утвердить возмещение', callback_data: `pur_approve_inv_${purchase.id}` },
+            { text: '❌ Отклонить', callback_data: `pur_reject_${purchase.id}` },
+          ]],
+        };
+        for (const d of directors) {
+          if (d.telegramId) await sendTelegramMessage(d.telegramId, msg, { parse_mode: 'Markdown', reply_markup: keyboard });
+        }
+      } else if (isDirectInvoiceToDirector) {
         const directors = await prisma.user.findMany({
           where: { role: 'ADMIN', telegramId: { not: null } }
         });
@@ -529,13 +644,22 @@ export async function PATCH(request: Request) {
 
     // Security check: Strict role enforcement per lifecycle stage
     if (status && status !== currentPurchase.status) {
-      if ((status === 'IN_SUPPLY' || status === 'IN_PROCUREMENT') && ['NEW', 'PENDING_APPROVAL', 'PENDING'].includes(currentPurchase.status)) {
-        if (!['SUPPLY', 'ADMIN'].includes(user.role)) {
-          return NextResponse.json({ error: 'Только Снабженец или Директор может взять заявку в работу' }, { status: 403 });
+      const isDeptTransition =
+        currentPurchase.status === 'PENDING_DEPARTMENT_HEAD' &&
+        ['IN_SUPPLY', 'PENDING_PAYMENT_APPROVAL', 'REJECTED'].includes(status);
+      if (isDeptTransition) {
+        if (!canApproveTripDepartment(user as any, currentPurchase.department)) {
+          return NextResponse.json({ error: 'Согласовать заявку может только руководитель соответствующего направления или Директор' }, { status: 403 });
         }
-      }
-      if (status === 'PENDING_PAYMENT_APPROVAL' && !['SUPPLY', 'ADMIN'].includes(user.role)) {
-        return NextResponse.json({ error: 'Только Снабженец или Директор может передавать счет на утверждение' }, { status: 403 });
+      } else {
+        if ((status === 'IN_SUPPLY' || status === 'IN_PROCUREMENT') && ['NEW', 'PENDING_APPROVAL', 'PENDING'].includes(currentPurchase.status)) {
+          if (!['SUPPLY', 'ADMIN'].includes(user.role)) {
+            return NextResponse.json({ error: 'Только Снабженец или Директор может взять заявку в работу' }, { status: 403 });
+          }
+        }
+        if (status === 'PENDING_PAYMENT_APPROVAL' && !['SUPPLY', 'ADMIN'].includes(user.role)) {
+          return NextResponse.json({ error: 'Только Снабженец или Директор может передавать счет на утверждение' }, { status: 403 });
+        }
       }
       if (status === 'APPROVED_FOR_PAYMENT' && user.role !== 'ADMIN') {
         return NextResponse.json({ error: 'Только Директор имеет право утверждать счета к оплате' }, { status: 403 });
@@ -625,8 +749,15 @@ export async function PATCH(request: Request) {
     if (deliveryNoteUrl !== undefined) data.deliveryNoteUrl = deliveryNoteUrl;
 
     // Автоматическая фиксация ответственных и таймстемпов при смене статусов
+    if (currentPurchase.status === 'PENDING_DEPARTMENT_HEAD' && status && status !== 'REJECTED') {
+      data.deptHeadApprovedAt = new Date();
+      data.deptHeadName = (user as any).name || 'Руководитель направления';
+      if (currentPurchase.isReimbursement) {
+        data.status = 'PENDING_PAYMENT_APPROVAL';
+      }
+    }
     if (status === 'IN_PROCUREMENT' || status === 'IN_SUPPLY') {
-      data.supplyUserId = user.id || currentPurchase.supplyUserId;
+      data.supplyUserId = currentPurchase.status === 'PENDING_DEPARTMENT_HEAD' ? null : (user.id || currentPurchase.supplyUserId);
       if (!currentPurchase.inWorkAt) data.inWorkAt = new Date();
     }
     if (status === 'APPROVED_FOR_PAYMENT') {
@@ -635,7 +766,10 @@ export async function PATCH(request: Request) {
     if (status === 'PAID_AND_ORDERED' || status === 'PAID' || status === 'PAID_EXPENSE') {
       data.paidAt = new Date();
       if (status !== 'PAID_EXPENSE') {
-        if (currentPurchase.isService || data.isService) {
+        if (currentPurchase.isReimbursement) {
+          data.status = 'COMPLETED';
+          data.deliveredAt = new Date();
+        } else if (currentPurchase.isService || data.isService) {
           data.status = 'AWAITING_ACT';
         } else {
           const effReadiness = data.readinessType || currentPurchase.readinessType || 'IN_STOCK';
@@ -718,30 +852,39 @@ export async function PATCH(request: Request) {
           }
         }
 
-        // 2. Снабженец нашел поставщика и выставил счет -> Уведомляем Директора на утверждение счета
-        if (status === 'PENDING_PAYMENT_APPROVAL') {
+        // 2. Снабженец нашел поставщика и выставил счет (или согласовано возмещение) -> Уведомляем Директора
+        if (updated.status === 'PENDING_PAYMENT_APPROVAL') {
           const admins = await prisma.user.findMany({
-            where: { role: { in: ['ADMIN', 'MANAGER'] }, telegramId: { not: null } }
+            where: { role: 'ADMIN', telegramId: { not: null } }
           });
           const publicBaseUrl = process.env.NEXT_PUBLIC_APP_URL || 'https://ae-project-manager-nu.vercel.app';
-          const tgInvoiceLink = updated.invoiceFileUrl
-            ? (updated.invoiceFileUrl.startsWith('data:') ? `${publicBaseUrl}/api/purchases/invoice-file?id=${updated.id}` : updated.invoiceFileUrl)
+          const docUrl = updated.isReimbursement ? updated.receiptFileUrl : updated.invoiceFileUrl;
+          const tgInvoiceLink = docUrl
+            ? (docUrl.startsWith('data:') ? `${publicBaseUrl}/api/purchases/invoice-file?id=${updated.id}` : docUrl)
             : '';
 
-          const msg = `📑 *Счет готов к согласованию*\n\n` +
-            `*Проект:* ${updated.project?.name}\n` +
-            `*ТМЦ:* ${updated.title}\n` +
-            `*Поставщик:* ${updated.supplierName || 'Не указан'}\n` +
-            `*Номер счета:* ${updated.invoiceNumber || 'б/н'}\n` +
-            `*Сумма:* ${updated.amount.toLocaleString('ru-RU')} ₸\n` +
-            (updated.plannedDeliveryDate ? `*Срок поставки:* ${updated.plannedDeliveryDate.toLocaleDateString('ru-RU')}\n` : '') +
-            (tgInvoiceLink ? `📎 [Открыть счет](${tgInvoiceLink})\n` : '') +
-            `\n👉 Подтвердите оплату счета для передачи в бухгалтерию:`;
+          const msg = updated.isReimbursement
+            ? `💳 *Заявка на возмещение по чеку #${updated.id}*\n\n` +
+              `*Проект:* ${updated.project?.name || 'Не указан'}\n` +
+              `*Куплено:* ${updated.title}\n` +
+              `*Сумма к возмещению:* ${updated.amount.toLocaleString('ru-RU')} ₸\n` +
+              `*Сотрудник:* ${updated.requester?.name || 'Сотрудник'}\n` +
+              (tgInvoiceLink ? `📎 [Открыть чек](${tgInvoiceLink})\n` : '') +
+              `\n👉 Утвердить возмещение сотруднику?`
+            : `📑 *Счет готов к согласованию*\n\n` +
+              `*Проект:* ${updated.project?.name}\n` +
+              `*ТМЦ:* ${updated.title}\n` +
+              `*Поставщик:* ${updated.supplierName || 'Не указан'}\n` +
+              `*Номер счета:* ${updated.invoiceNumber || 'б/н'}\n` +
+              `*Сумма:* ${updated.amount.toLocaleString('ru-RU')} ₸\n` +
+              (updated.plannedDeliveryDate ? `*Срок поставки:* ${updated.plannedDeliveryDate.toLocaleDateString('ru-RU')}\n` : '') +
+              (tgInvoiceLink ? `📎 [Открыть счет](${tgInvoiceLink})\n` : '') +
+              `\n👉 Подтвердите оплату счета для передачи в бухгалтерию:`;
           
           const invoiceKeyboard = {
             inline_keyboard: [
               [
-                { text: '💳 Утвердить счет к оплате', callback_data: `pur_approve_inv_${updated.id}` },
+                { text: updated.isReimbursement ? '💳 Утвердить возмещение' : '💳 Утвердить счет к оплате', callback_data: `pur_approve_inv_${updated.id}` },
                 { text: '❌ Отклонить', callback_data: `pur_reject_${updated.id}` }
               ]
             ]
@@ -836,7 +979,18 @@ export async function PATCH(request: Request) {
             }
           }
 
-          if (updated.status === 'AWAITING_ACT') {
+          if (updated.isReimbursement && updated.status === 'COMPLETED') {
+            if (updated.requester?.telegramId) {
+              await sendTelegramMessage(
+                updated.requester.telegramId,
+                `✅ *Возмещение по заявке №${updated.id} перечислено на ваш счет!*\n\n` +
+                `*Проект:* ${updated.project?.name || 'Без проекта'}\n` +
+                `*Позиция:* ${updated.title}\n` +
+                `*Сумма:* ${updated.amount.toLocaleString('ru-RU')} ₸`,
+                { parse_mode: 'Markdown' }
+              );
+            }
+          } else if (updated.status === 'AWAITING_ACT') {
             if (updated.requester?.telegramId) {
               const svcMsg =
                 `✅ *Ваша заявка на услугу №${updated.id} оплачена.*\n\n` +

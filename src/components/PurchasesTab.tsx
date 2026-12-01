@@ -10,6 +10,7 @@ import { useToast } from './ToastProvider';
 import { uploadFileCompressed, compressImageIfNeeded } from '@/lib/imageCompression';
 import FilePreviewModal, { formatTelegramOrFileUrl } from './FilePreviewModal';
 import WarehousePurchasesView from './WarehousePurchasesView';
+import { canApproveTripDepartment } from '@/lib/tripRules';
 
 export default function PurchasesTab({ currentUser, projects, users, highlightPurchaseId }: any) {
   const { showToast } = useToast();
@@ -50,6 +51,14 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
   const [poaEmployeeName, setPoaEmployeeName] = useState('');
   const [poaDeliveryMethod, setPoaDeliveryMethod] = useState<'STANDARD' | 'EDO'>('STANDARD');
   const [isService, setIsService] = useState(false);
+  const [isReimbursement, setIsReimbursement] = useState(false);
+  const [receiptFileUrl, setReceiptFileUrl] = useState('');
+  const [isUploadingReceipt, setIsUploadingReceipt] = useState(false);
+  const [purchaseDepartment, setPurchaseDepartment] = useState<'KIPIA' | 'ELECTRIC' | 'GENERAL'>(
+    currentUser?.role === 'MANAGER' && ['KIPIA', 'ELECTRIC'].includes(currentUser?.department || '')
+      ? currentUser.department
+      : 'GENERAL'
+  );
   const [purchaseItems, setPurchaseItems] = useState<{ name: string; quantity: number; unit: string; price?: number }[]>([]);
   const [isParsingSpec, setIsParsingSpec] = useState(false);
   const [parseProgress, setParseProgress] = useState('');
@@ -180,6 +189,10 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
       alert('Пожалуйста, выберите проект');
       return;
     }
+    if (isReimbursement && (!receiptFileUrl.trim() || !purchaseAmount || Number(purchaseAmount) <= 0)) {
+      showToast('Для возмещения укажите сумму и прикрепите фото/PDF чека', 'error');
+      return;
+    }
     setIsSubmitting(true);
     try {
       const res = await fetch('/api/purchases', {
@@ -207,9 +220,12 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
           poaEmployeeId: isService ? undefined : (users.find((u: any) => u.name === poaEmployeeName)?.id || undefined),
           poaEmployeeName: isService ? undefined : (poaEmployeeName || undefined),
           poaDeliveryMethod,
-          isService,
+          isService: isReimbursement ? false : isService,
+          department: purchaseDepartment,
+          isReimbursement,
+          receiptFileUrl: isReimbursement ? receiptFileUrl.trim() : undefined,
           requesterId: currentUser?.id && currentUser.id > 0 && currentUser.id !== 999 ? currentUser.id : undefined,
-          items: purchaseItems.filter(item => item.name.trim().length > 0)
+          items: isReimbursement ? [] : purchaseItems.filter(item => item.name.trim().length > 0)
         })
       });
       const data = await res.json().catch(() => ({}));
@@ -232,6 +248,13 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
       setPoaEmployeeName('');
       setPoaDeliveryMethod('STANDARD');
       setIsService(false);
+      setIsReimbursement(false);
+      setReceiptFileUrl('');
+      setPurchaseDepartment(
+        currentUser?.role === 'MANAGER' && ['KIPIA', 'ELECTRIC'].includes(currentUser?.department || '')
+          ? currentUser.department
+          : 'GENERAL'
+      );
       setPurchaseItems([]);
       showToast('✅ Заявка успешно создана', 'success');
       setUploadedFiles([]);
@@ -860,12 +883,19 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
   };
 
   // Helper status badge renderer
-  const renderStatusBadge = (status: string) => {
+  const renderStatusBadge = (status: string, purchase?: any) => {
     let text = status;
     let bg = 'rgba(255, 255, 255, 0.1)';
     let color = '#fff';
 
     switch (status) {
+      case 'PENDING_DEPARTMENT_HEAD': {
+        const dLabel = purchase?.department === 'KIPIA' ? 'КИПиА' : purchase?.department === 'ELECTRIC' ? 'Электрика' : 'Напр.';
+        text = `1. ОЖИДАЕТ РУК. НАПРАВЛЕНИЯ (${dLabel.toUpperCase()})`;
+        bg = 'rgba(234, 179, 8, 0.2)';
+        color = '#facc15';
+        break;
+      }
       case 'NEW':
       case 'PENDING_APPROVAL':
       case 'PENDING':
@@ -912,7 +942,7 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
         color = '#fbbf24';
         break;
       case 'COMPLETED':
-        text = '✅ ПРИНЯТО ПО АВР';
+        text = purchase?.isReimbursement ? '✅ ВОЗМЕЩЕНО СОТРУДНИКУ' : '✅ ПРИНЯТО ПО АВР';
         bg = 'rgba(16, 185, 129, 0.22)';
         color = '#34d399';
         break;
@@ -977,6 +1007,10 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
   // Filtered purchases
   const normalizedSearch = searchQuery.trim().toLowerCase();
   const filteredPurchases = purchases.filter(p => {
+    if (['ENGINEER', 'ASSEMBLER'].includes(currentUser?.role || '')) {
+      const isMine = p.requesterId === currentUser?.id || (p.poaEmployeeId && p.poaEmployeeId === currentUser?.id);
+      if (!isMine) return false;
+    }
     if (normalizedSearch) {
       const haystack = [
         `#${p.id}`,
@@ -1101,8 +1135,49 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
           </div>
         </div>
 
-        {/* CREATE FORM */}
+        {/* CREATE FORM (hidden for ASSEMBLER — Telegram only) */}
+        {role === 'ASSEMBLER' ? (
+          <div style={{ padding: '14px 16px', borderRadius: '10px', background: 'rgba(56, 189, 248, 0.08)', border: '1px solid rgba(56, 189, 248, 0.25)', fontSize: '0.86rem', color: 'var(--text-secondary)' }}>
+            ℹ️ Подача новых заявок для сборщиков выполняется через <strong>Telegram-бот</strong>. Здесь вы можете отслеживать статусы своих заявок, принимать ТМЦ по доверенности Д-1 и закрывать услуги по АВР.
+          </div>
+        ) : (
         <form onSubmit={handlePurchaseSubmit} style={{ display: 'flex', gap: '12px', flexWrap: 'wrap', padding: '20px', background: 'rgba(255,255,255,0.02)', borderRadius: '10px', border: '1px solid rgba(255,255,255,0.05)' }}>
+          {/* Переключатель режима: Обычная заявка vs Куплено за свой счет */}
+          <div style={{ flex: '1 1 100%', display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center', paddingBottom: '8px', borderBottom: '1px solid rgba(255,255,255,0.06)' }}>
+            <span style={{ fontSize: '0.8rem', color: 'var(--text-muted)', fontWeight: 600 }}>Режим заявки:</span>
+            <button
+              type="button"
+              onClick={() => setIsReimbursement(false)}
+              className="inline-btn"
+              style={{
+                padding: '6px 12px',
+                fontSize: '0.8rem',
+                fontWeight: 600,
+                background: !isReimbursement ? '#3b82f6' : 'rgba(255,255,255,0.06)',
+                color: '#fff',
+              }}
+            >
+              🛒 Обычная заявка на закупку
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setIsReimbursement(true);
+                setPurchaseType('INVOICE');
+                setDirectToDirector(false);
+              }}
+              className="inline-btn"
+              style={{
+                padding: '6px 12px',
+                fontSize: '0.8rem',
+                fontWeight: 600,
+                background: isReimbursement ? '#10b981' : 'rgba(255,255,255,0.06)',
+                color: '#fff',
+              }}
+            >
+              💳 Куплено за свой счет в командировке (Возмещение на счет)
+            </button>
+          </div>
           <div style={{ flex: '2 1 300px' }}>
             <label style={{ display: 'block', fontSize: '0.8rem', color: 'var(--text-muted)', marginBottom: '5px' }}>
               {purchaseType === 'INVOICE' ? 'Потребность / Спецификация оборудования' : 'Назначение платежа / Купленные расходники'} *
@@ -1161,6 +1236,23 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
             </div>
           </div>
 
+          <div style={{ flex: '0 1 200px' }}>
+            <label style={{ display: 'block', fontSize: '0.8rem', color: 'var(--text-muted)', marginBottom: '5px' }}>
+              Раздел согласования *
+            </label>
+            <select
+              className="form-select"
+              value={purchaseDepartment}
+              onChange={(e) => setPurchaseDepartment(e.target.value as any)}
+              required
+            >
+              <option value="GENERAL">🏢 Общие</option>
+              <option value="KIPIA">🔧 КИПиА</option>
+              <option value="ELECTRIC">⚡ Электрика</option>
+            </select>
+          </div>
+
+          {!isReimbursement && (
           <div style={{ flex: '0 1 220px' }}>
             <label style={{ display: 'block', fontSize: '0.8rem', color: 'var(--text-muted)', marginBottom: '5px' }}>
               Тип заявки
@@ -1206,20 +1298,60 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
               </button>
             </div>
           </div>
+          )}
 
           <div style={{ flex: '1 1 150px' }}>
             <label style={{ display: 'block', fontSize: '0.8rem', color: 'var(--text-muted)', marginBottom: '5px' }}>
-              {purchaseType === 'INVOICE' ? 'Ориент. сумма ₸ (опц.)' : 'Сумма по чеку ₸ *'}
+              {isReimbursement ? 'Сумма по чеку (возмещение) ₸ *' : (purchaseType === 'INVOICE' ? 'Ориент. сумма ₸ (опц.)' : 'Сумма по чеку ₸ *')}
             </label>
             <input 
               className="form-input" 
               type="number" 
-              placeholder={purchaseType === 'INVOICE' ? 'Определит снабженец' : 'Сумма (KZT)'} 
+              min={isReimbursement ? '1' : undefined}
+              placeholder={isReimbursement ? 'Точная сумма по чеку' : (purchaseType === 'INVOICE' ? 'Определит снабженец' : 'Сумма (KZT)')} 
               value={purchaseAmount} 
               onChange={e => setPurchaseAmount(e.target.value)} 
-              required={purchaseType === 'EXPENSE'} 
+              required={purchaseType === 'EXPENSE' || isReimbursement} 
             />
           </div>
+
+          {isReimbursement && (
+            <div style={{ flex: '2 1 320px', padding: '10px 12px', borderRadius: '8px', background: 'rgba(16, 185, 129, 0.08)', border: '1px solid rgba(16, 185, 129, 0.3)' }}>
+              <label style={{ display: 'block', fontSize: '0.8rem', color: '#34d399', fontWeight: 600, marginBottom: '6px' }}>
+                📎 Фото или PDF чека о покупке * (для возмещения на счет)
+              </label>
+              <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
+                <input
+                  type="file"
+                  accept=".pdf,image/*"
+                  onChange={async (e) => {
+                    const f = e.target.files?.[0];
+                    if (!f) return;
+                    setIsUploadingReceipt(true);
+                    try {
+                      const url = await uploadFileCompressed(f, 'receipts', getAuthHeaders());
+                      setReceiptFileUrl(url);
+                      showToast('📎 Чек сжат и загружен в облако', 'info');
+                    } catch {
+                      showToast('Ошибка загрузки чека', 'error');
+                    } finally {
+                      setIsUploadingReceipt(false);
+                    }
+                  }}
+                />
+                <input
+                  className="form-input"
+                  style={{ flex: '1 1 200px' }}
+                  placeholder="Или вставьте ссылку на чек *"
+                  value={receiptFileUrl}
+                  onChange={(e) => setReceiptFileUrl(e.target.value)}
+                  required={isReimbursement}
+                />
+              </div>
+              {isUploadingReceipt && <div style={{ fontSize: '0.75rem', color: '#38bdf8', marginTop: '4px' }}>⏳ Загрузка чека...</div>}
+              {receiptFileUrl && <div style={{ fontSize: '0.75rem', color: '#34d399', marginTop: '4px' }}>✅ Чек прикреплен</div>}
+            </div>
+          )}
 
           <div style={{ flex: '2 1 320px' }}>
             <label style={{ display: 'block', fontSize: '0.8rem', color: 'var(--text-muted)', marginBottom: '5px' }}>
@@ -1583,6 +1715,7 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
             </div>
           )}
         </form>
+        )}
 
         {/* АНАЛИТИКА И ФИЛЬТР ПО НАПРАВЛЕНИЯМ (КИПиА / ЭЛЕКТРИКА) */}
         <div style={{ display: 'flex', gap: '12px', marginTop: '20px', flexWrap: 'wrap', alignItems: 'center', padding: '12px 15px', background: 'var(--bg-input)', borderRadius: '10px', border: '1px solid var(--border-color)' }}>
@@ -2202,7 +2335,12 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
 
                   {/* STATUS */}
                   <td style={{ padding: '12px 10px', verticalAlign: 'top' }}>
-                    {renderStatusBadge(p.status)}
+                    {renderStatusBadge(p.status, p)}
+                    {p.isReimbursement && (
+                      <div style={{ marginTop: '4px', fontSize: '0.7rem', color: '#34d399', fontWeight: 600 }}>
+                        💳 Возмещение по чеку
+                      </div>
+                    )}
                   </td>
 
                   {/* FILES & PDF */}
@@ -2220,6 +2358,16 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
                           style={{ background: 'rgba(56, 189, 248, 0.14)', color: '#38bdf8', fontSize: '0.73rem', padding: '3px 8px' }}
                         >
                           📎 Чек / Спецификация
+                        </button>
+                      )}
+                      {p.receiptFileUrl && (
+                        <button
+                          type="button"
+                          onClick={() => setPreviewFile({ url: formatTelegramOrFileUrl(p.receiptFileUrl), title: `🧾 Чек возмещения (Заявка #${p.id})` })}
+                          className="inline-btn"
+                          style={{ background: 'rgba(16, 185, 129, 0.16)', color: '#34d399', fontSize: '0.73rem', padding: '3px 8px' }}
+                        >
+                          🧾 Чек о покупке
                         </button>
                       )}
 
@@ -2307,6 +2455,36 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
                   <td style={{ padding: '12px 10px', verticalAlign: 'top' }}>
                     <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
                       
+                      {/* 0. DEPARTMENT HEAD APPROVAL (KIPIA / ELECTRIC) */}
+                      {p.status === 'PENDING_DEPARTMENT_HEAD' && canApproveTripDepartment(currentUser, p.department) && (
+                        <>
+                          {(() => {
+                            const nextDeptStatus = p.isReimbursement ? 'PENDING_PAYMENT_APPROVAL' : 'IN_SUPPLY';
+                            const k = `pur_${p.id}_DEPT_APPROVE`;
+                            const isL = loadingKey === k;
+                            const dLabel = p.department === 'KIPIA' ? 'КИПиА' : 'Электрика';
+                            return (
+                              <button
+                                disabled={isL}
+                                onClick={() => updatePurchaseStatus(p.id, nextDeptStatus, {}, k)}
+                                className="inline-btn"
+                                style={{ background: '#10b981', color: '#fff', fontWeight: 600 }}
+                              >
+                                {isL ? '⏳...' : `✅ Согласовать (${dLabel})`}
+                              </button>
+                            );
+                          })()}
+                          <button
+                            disabled={loadingKey === `pur_${p.id}_REJECTED`}
+                            onClick={() => updatePurchaseStatus(p.id, 'REJECTED', {}, `pur_${p.id}_REJECTED`)}
+                            className="inline-btn"
+                            style={{ background: '#ef4444', color: '#fff' }}
+                          >
+                            {loadingKey === `pur_${p.id}_REJECTED` ? '⏳...' : '❌ Отклонить'}
+                          </button>
+                        </>
+                      )}
+
                       {/* 1. SUPPLY: TAKE NEW PURCHASE INTO WORK */}
                       {(['NEW', 'PENDING_APPROVAL', 'PENDING'].includes(p.status)) && isSupply && (() => {
                         const k = `pur_${p.id}_IN_SUPPLY`;
@@ -2392,9 +2570,9 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
                               onClick={() => updatePurchaseStatus(p.id, 'PAID_AND_ORDERED', {}, k)}
                               className="inline-btn"
                               style={{ background: '#10b981', color: '#fff', fontWeight: 600, opacity: isL ? 0.7 : 1 }}
-                              title="Главный бухгалтер: подтвердить оплату счета"
+                              title={p.isReimbursement ? 'Главный бухгалтер: подтвердить перечисление возмещения сотруднику' : 'Главный бухгалтер: подтвердить оплату счета'}
                             >
-                              {isL ? '⏳ Сохранение...' : isC ? '✅ Подтверждено' : '💳 Подтвердить оплату'}
+                              {isL ? '⏳ Сохранение...' : isC ? '✅ Подтверждено' : (p.isReimbursement ? '💳 Возместить / Перечислено сотруднику' : '💳 Подтвердить оплату')}
                             </button>
                           );
                         })() : null

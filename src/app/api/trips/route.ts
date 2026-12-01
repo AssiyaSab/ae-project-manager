@@ -14,12 +14,28 @@ export async function GET(request: Request) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
   try {
-    const isManagement = ['ADMIN', 'MANAGER', 'CHIEF_ACCOUNTANT', 'ACCOUNTANT'].includes(user.role);
+    const canSeeAll = ['ADMIN', 'CHIEF_ACCOUNTANT', 'ACCOUNTANT'].includes(user.role);
+    const userDept = (user as any).department;
+    let whereClause: any = undefined;
+    if (!canSeeAll) {
+      if (user.role === 'MANAGER') {
+        if (userDept === 'KIPIA' || userDept === 'ELECTRIC') {
+          whereClause = {
+            OR: [
+              { department: userDept },
+              { employeeId: user.id },
+            ],
+          };
+        }
+      } else {
+        whereClause = { employeeId: user.id };
+      }
+    }
 
     const canSeeFinance = ['ADMIN', 'CHIEF_ACCOUNTANT', 'ACCOUNTANT'].includes(user.role);
 
     const trips = await prisma.businessTrip.findMany({
-      where: isManagement ? undefined : { employeeId: user.id },
+      where: whereClause,
       include: {
         employee: true,
         project: true,
@@ -49,7 +65,7 @@ export async function POST(request: Request) {
   if (!user) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
-  if (!['ADMIN', 'MANAGER', 'ACCOUNTANT', 'CHIEF_ACCOUNTANT'].includes(user.role)) {
+  if (!['ADMIN', 'MANAGER', 'ACCOUNTANT', 'CHIEF_ACCOUNTANT', 'ENGINEER'].includes(user.role)) {
     return NextResponse.json(
       { error: 'Подача заявки доступна только через Telegram-бот' },
       { status: 403 }

@@ -128,6 +128,11 @@ model PurchaseRequest {
   poaIsEdo             Boolean   @default(false) // Отправлено по ЭДО (скан не обязателен)
   isService            Boolean   @default(false) // Признак услуги/работ (без Д-1 и склада)
   readinessType        String    @default("IN_STOCK") // IN_STOCK | IN_PRODUCTION | ON_ORDER
+  department           String    @default("GENERAL") // "KIPIA" | "ELECTRIC" | "GENERAL"
+  deptHeadApprovedAt   DateTime? // Дата согласования руководителем направления
+  deptHeadName         String?   // ФИО руководителя направления
+  isReimbursement      Boolean   @default(false) // Куплено за свой счет (Возмещение сотруднику)
+  receiptFileUrl       String?   // Фото/PDF чека о покупке за свой счет
   
   // Закрытие услуги по Акту выполненных работ (АВР)
   actFileUrl           String?   // Ссылка на скан/PDF АВР в Vercel Blob

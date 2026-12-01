@@ -43,7 +43,7 @@ export function HelpGuideModal({ isOpen, onClose, role, department, userName }: 
   const isAccounting = r === 'ACCOUNTANT' || r === 'CHIEF_ACCOUNTANT';
   const isChiefAccountant = r === 'CHIEF_ACCOUNTANT';
   const isAdmin = r === 'ADMIN';
-  const canCreateTripInWeb = ['ADMIN', 'MANAGER', 'ACCOUNTANT', 'CHIEF_ACCOUNTANT'].includes(r);
+  const canCreateTripInWeb = ['ADMIN', 'MANAGER', 'ACCOUNTANT', 'CHIEF_ACCOUNTANT', 'ENGINEER'].includes(r);
   const hasDashboard = ['ADMIN', 'CHIEF_ACCOUNTANT', 'ACCOUNTANT', 'MANAGER', 'SUPPLY'].includes(r);
 
   return (
@@ -175,10 +175,7 @@ export function HelpGuideModal({ isOpen, onClose, role, department, userName }: 
             <ul style={{ margin: 0, paddingLeft: '18px', display: 'flex', flexDirection: 'column', gap: '6px' }}>
               {(isTech || isManager || isSupply || isAdmin) && (
                 <li>
-                  <strong>Подача заявки:</strong> для всех ролей доступен выбор типа{' '}
-                  <strong>📦 ТМЦ</strong> или <strong>🛠️ Услуга</strong>. Позиции можно добавить вручную или через{' '}
-                  <strong>✨ Заполнить список из файлов</strong> (Excel/Word/PDF/фото). В Telegram — кнопка{' '}
-                  <strong>📝 Подать заявку на закупку</strong>.
+                  <strong>Подача заявки и возмещение по чеку:</strong> выберите раздел (<strong>🔧 КИПиА / ⚡ Электрика / 🏢 Общие</strong>) и режим: <strong>🛒 Обычная заявка на закупку</strong> (<code>📦 ТМЦ</code> или <code>🛠️ Услуга</code>) либо <strong>💳 Куплено за свой счет в командировке</strong> (с обязательным фото/PDF чека). Инженеры могут подавать на сайте и в боте; сборщики — через Telegram-бот.
                 </li>
               )}
               {isManager && (
