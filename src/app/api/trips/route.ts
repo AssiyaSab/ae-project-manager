@@ -97,9 +97,14 @@ export async function POST(request: Request) {
     });
 
     const dept = ['KIPIA', 'ELECTRIC', 'GENERAL'].includes(department) ? department : 'GENERAL';
-    const isSameDeptHead = user.role === 'MANAGER' && (user as any).department === dept;
+    const isSameDeptHead = user.role === 'MANAGER' && (user as any).department === dept && (dept === 'KIPIA' || dept === 'ELECTRIC');
     const needsDeptHead = (dept === 'KIPIA' || dept === 'ELECTRIC') && user.role !== 'ADMIN' && !isSameDeptHead;
-    const initialStatus = needsDeptHead ? 'PENDING_DEPARTMENT_HEAD' : 'PENDING_APPROVAL';
+    const initialStatus = isSameDeptHead
+      ? 'APPROVED_BY_DIRECTOR'
+      : needsDeptHead
+        ? 'PENDING_DEPARTMENT_HEAD'
+        : 'PENDING_APPROVAL';
+    const now = new Date();
 
     const trip = await prisma.businessTrip.create({
       data: {
@@ -119,6 +124,13 @@ export async function POST(request: Request) {
         projectId: projectId ? Number(projectId) : null,
         department: dept,
         status: initialStatus,
+        ...(isSameDeptHead
+          ? {
+              deptHeadApprovedAt: now,
+              deptHeadName: (user as any).name || 'Руководитель направления',
+              approvedAt: now,
+            }
+          : {}),
       },
       include: { employee: true, project: true }
     });
@@ -172,6 +184,21 @@ export async function POST(request: Request) {
         for (const dh of deptHeads) {
           if (dh.telegramId) {
             await sendTelegramMessage(dh.telegramId, deptMsg, { parse_mode: 'Markdown', reply_markup: deptKeyboard });
+          }
+        }
+      } else if (initialStatus === 'APPROVED_BY_DIRECTOR') {
+        const accs = await prisma.user.findMany({
+          where: { role: { in: ['ACCOUNTANT', 'CHIEF_ACCOUNTANT'] }, telegramId: { not: null } }
+        });
+        const accMsg = `✅ *Командировка #${trip.id} согласована руководителем направления (${deptLabel}) и передана в бухгалтерию*\n\n` +
+          `*Сотрудник:* ${trip.employee?.name}\n` +
+          `*Маршрут:* ${trip.destination}\n` +
+          `*Даты:* с ${formatDate(trip.startDate)} по ${formatDate(trip.endDate)}\n` +
+          `*Бюджет:* ${(trip.totalBudget || trip.budget).toLocaleString('ru-RU')} ₸\n\n` +
+          `👉 Бухгалтерии: откройте раздел «Командировки» и нажмите *«⚙️ Принять в работу»* для присвоения номера приказа и удостоверения.`;
+        for (const a of accs) {
+          if (a.telegramId) {
+            await sendTelegramMessage(a.telegramId, accMsg, { parse_mode: 'Markdown' });
           }
         }
       } else {
@@ -272,14 +299,17 @@ export async function PATCH(request: Request) {
 
     const data: any = {};
     if (status !== undefined) data.status = status;
-    if (status === 'PENDING_APPROVAL' && existing.status === 'PENDING_DEPARTMENT_HEAD') {
+    if ((status === 'PENDING_APPROVAL' || status === 'APPROVED_BY_DIRECTOR') && existing.status === 'PENDING_DEPARTMENT_HEAD') {
       data.deptHeadApprovedAt = new Date();
       data.deptHeadName = (user as any).name || 'Руководитель направления';
+      if (status === 'APPROVED_BY_DIRECTOR' && !existing.approvedAt) {
+        data.approvedAt = new Date();
+      }
     }
-    if (status === 'APPROVED_BY_DIRECTOR') {
+    if (status === 'APPROVED_BY_DIRECTOR' && existing.status !== 'PENDING_DEPARTMENT_HEAD') {
       if (!existing.approvedAt) data.approvedAt = new Date();
       data.directorApprovedAt = new Date();
-      data.directorName = (user as any).name || 'Быкаев К.Ж.';
+      data.directorName = (user as any).name || 'Быкаев Канат Женисович';
     }
     if (body.department !== undefined && ['KIPIA', 'ELECTRIC', 'GENERAL'].includes(body.department)) {
       data.department = body.department;
@@ -327,7 +357,7 @@ export async function PATCH(request: Request) {
     const isAccountingOrAdmin = ['ADMIN', 'CHIEF_ACCOUNTANT', 'ACCOUNTANT'].includes(user.role);
     const isMatchingDeptHead = user.role === 'MANAGER' && (user as any).department === existing.department;
 
-    if (status === 'PENDING_APPROVAL' && existing.status === 'PENDING_DEPARTMENT_HEAD') {
+    if ((status === 'PENDING_APPROVAL' || status === 'APPROVED_BY_DIRECTOR') && existing.status === 'PENDING_DEPARTMENT_HEAD') {
       if (user.role !== 'ADMIN' && !isMatchingDeptHead) {
         return NextResponse.json({ error: 'Согласовать командировку может только руководитель соответствующего направления или Директор' }, { status: 403 });
       }
@@ -337,7 +367,7 @@ export async function PATCH(request: Request) {
         return NextResponse.json({ error: 'Отклонить заявку на этом этапе может только руководитель направления или Директор' }, { status: 403 });
       }
     }
-    if (status === 'APPROVED_BY_DIRECTOR' && user.role !== 'ADMIN') {
+    if (status === 'APPROVED_BY_DIRECTOR' && existing.status !== 'PENDING_DEPARTMENT_HEAD' && user.role !== 'ADMIN') {
       return NextResponse.json({ error: 'Только Директор может одобрить командировку' }, { status: 403 });
     }
     if (status === 'DOCS_READY' && !isAccountingOrAdmin) {

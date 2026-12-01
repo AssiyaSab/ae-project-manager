@@ -217,9 +217,11 @@ export default function TripsTab({ currentUser, projects, users }: any) {
       }
       const created = await res.json().catch(() => ({}));
       showToast(
-        created.status === 'PENDING_DEPARTMENT_HEAD'
-          ? '✅ Заявка отправлена руководителю направления'
-          : '✅ Заявка на командировку отправлена Директору',
+        created.status === 'APPROVED_BY_DIRECTOR'
+          ? '✅ Заявка согласована и передана в бухгалтерию'
+          : created.status === 'PENDING_DEPARTMENT_HEAD'
+            ? '✅ Заявка отправлена руководителю направления'
+            : '✅ Заявка на командировку отправлена Директору',
         'success'
       );
       setTripEmployee(currentUser?.id && currentUser.id > 0 && currentUser.id !== 999 ? String(currentUser.id) : '');
@@ -678,7 +680,7 @@ export default function TripsTab({ currentUser, projects, users }: any) {
                           return (
                             <button
                               disabled={isL}
-                              onClick={() => updateTripStatus(t.id, 'PENDING_APPROVAL', k)}
+                              onClick={() => updateTripStatus(t.id, 'APPROVED_BY_DIRECTOR', k)}
                               className="inline-btn"
                               style={{ background: 'rgba(16, 185, 129, 0.18)', color: '#10b981', fontWeight: 600 }}
                             >

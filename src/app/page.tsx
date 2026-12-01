@@ -2475,8 +2475,8 @@ export default function Home() {
         />
       </div>
 
-      {/* 2. Interactive Telegram Simulator Panel */}
-      {currentUser?.role === 'ADMIN' && (
+      {/* 2. Interactive Telegram Simulator Panel (hidden in production) */}
+      {process.env.NEXT_PUBLIC_SHOW_BOT_SIMULATOR === 'true' && currentUser?.role === 'ADMIN' && (
         <aside className="simulator-panel">
           <div className="simulator-header">
           <h2 className="simulator-title">📱 Симулятор Telegram-Бота</h2>

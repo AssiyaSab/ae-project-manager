@@ -1739,9 +1739,14 @@ export async function handleIncomingBotMessage(
 
       const dept = ['KIPIA', 'ELECTRIC', 'GENERAL'].includes(data.department) ? data.department : 'GENERAL';
       const deptLabel = dept === 'KIPIA' ? 'КИПиА' : dept === 'ELECTRIC' ? 'Электрика' : 'Общие';
-      const isSameDeptHead = user.role === 'MANAGER' && user.department === dept;
+      const isSameDeptHead = user.role === 'MANAGER' && user.department === dept && (dept === 'KIPIA' || dept === 'ELECTRIC');
       const needsDeptHead = (dept === 'KIPIA' || dept === 'ELECTRIC') && user.role !== 'ADMIN' && !isSameDeptHead;
-      const initialStatus = needsDeptHead ? 'PENDING_DEPARTMENT_HEAD' : 'PENDING_APPROVAL';
+      const initialStatus = isSameDeptHead
+        ? 'APPROVED_BY_DIRECTOR'
+        : needsDeptHead
+          ? 'PENDING_DEPARTMENT_HEAD'
+          : 'PENDING_APPROVAL';
+      const now = new Date();
 
       const trip = await prisma.businessTrip.create({
         data: {
@@ -1761,11 +1766,40 @@ export async function handleIncomingBotMessage(
           projectId: data.projectId > 0 ? Number(data.projectId) : null,
           department: dept,
           status: initialStatus,
+          ...(isSameDeptHead
+            ? {
+                deptHeadApprovedAt: now,
+                deptHeadName: user.name,
+                approvedAt: now,
+              }
+            : {}),
         },
         include: { employee: true, project: true }
       });
 
       await prisma.auditLog.delete({ where: { id: tripBudgetLog.id } }).catch(() => {});
+
+      if (initialStatus === 'APPROVED_BY_DIRECTOR') {
+        const accs = await prisma.user.findMany({
+          where: { role: { in: ['ACCOUNTANT', 'CHIEF_ACCOUNTANT'] }, telegramId: { not: null } }
+        });
+        const accMsg = `✅ *Командировка #${trip.id} согласована руководителем направления (${deptLabel}: ${user.name}) и передана в бухгалтерию*\n\n` +
+          `• *Сотрудник:* ${user.name}\n` +
+          `• *Город:* ${trip.destination}\n` +
+          `• *Даты:* с ${formatDate(trip.startDate)} по ${formatDate(trip.endDate)} (${calc.daysCount} дн.)\n\n` +
+          `👉 Откройте раздел «Командировки» и нажмите *«⚙️ Принять в работу»* для формирования документов.`;
+        for (const a of accs) {
+          if (a.telegramId) await sendTelegramMessage(a.telegramId, accMsg, { parse_mode: 'Markdown' });
+        }
+        return {
+          replyText: `🎉 *Заявка на командировку #${trip.id} создана и сразу передана в бухгалтерию!*\n\n` +
+            `• *Направление:* ${deptLabel}\n` +
+            `• *Город:* ${trip.destination}\n` +
+            `• *Даты:* с ${formatDate(trip.startDate)} по ${formatDate(trip.endDate)} (${calc.daysCount} дн.)\n\n` +
+            `✅ Виза руководителя направления зафиксирована автоматически.`,
+          keyboard: defaultUserKeyboard,
+        };
+      }
 
       if (initialStatus === 'PENDING_DEPARTMENT_HEAD') {
         const deptHeads = await prisma.user.findMany({
@@ -1891,17 +1925,18 @@ export async function handleIncomingBotMessage(
     }
 
     const isApprove = Boolean(tripDeptApproveMatch);
+    const now = new Date();
     const trip = await prisma.businessTrip.update({
       where: { id: tripId },
       data: {
-        status: isApprove ? 'PENDING_APPROVAL' : 'REJECTED',
-        ...(isApprove ? { deptHeadApprovedAt: new Date(), deptHeadName: user.name } : {}),
+        status: isApprove ? 'APPROVED_BY_DIRECTOR' : 'REJECTED',
+        ...(isApprove ? { deptHeadApprovedAt: now, deptHeadName: user.name, approvedAt: now } : {}),
       },
       include: { employee: true, project: true }
     });
 
     if (messageId && chatId) {
-      const statusText = isApprove ? 'СОГЛАСОВАНА РУК. НАПРАВЛЕНИЯ ✅' : 'ОТКЛОНЕНА ❌';
+      const statusText = isApprove ? 'СОГЛАСОВАНА (ПЕРЕДАНА В БУХГАЛТЕРИЮ) ✅' : 'ОТКЛОНЕНА ❌';
       await editTelegramMessageText(
         chatId,
         messageId,
@@ -1913,29 +1948,23 @@ export async function handleIncomingBotMessage(
     }
 
     if (isApprove) {
-      const directors = await prisma.user.findMany({
-        where: { role: 'ADMIN', telegramId: { not: null } }
+      const accs = await prisma.user.findMany({
+        where: { role: { in: ['ACCOUNTANT', 'CHIEF_ACCOUNTANT'] }, telegramId: { not: null } }
       });
       const deptLabel = trip.department === 'KIPIA' ? 'КИПиА' : trip.department === 'ELECTRIC' ? 'Электрика' : 'Общие';
-      const dirMsg = `✈️ *Командировка #${trip.id} согласована (${deptLabel}: ${user.name})*\n\n` +
+      const accMsg = `✅ *Командировка #${trip.id} согласована руководителем направления (${deptLabel}: ${user.name})*\n\n` +
         `• *Сотрудник:* ${trip.employee.name}\n` +
         `• *Направление:* ${deptLabel}\n` +
         `• *Город:* ${trip.destination}\n` +
         `• *Даты:* с ${formatDate(trip.startDate)} по ${formatDate(trip.endDate)}\n\n` +
-        `👉 Утвердить командировку?`;
-      const dirKb = {
-        inline_keyboard: [[
-          { text: '✅ Одобрить', callback_data: `trip_approve_${trip.id}` },
-          { text: '❌ Отклонить', callback_data: `trip_reject_${trip.id}` }
-        ]]
-      };
-      for (const d of directors) {
-        if (d.telegramId) await sendTelegramMessage(d.telegramId, dirMsg, { parse_mode: 'Markdown', reply_markup: dirKb });
+        `👉 Бухгалтерии: откройте раздел «Командировки» и нажмите *«⚙️ Принять в работу»* для формирования документов.`;
+      for (const a of accs) {
+        if (a.telegramId) await sendTelegramMessage(a.telegramId, accMsg, { parse_mode: 'Markdown' });
       }
       if (trip.employee.telegramId) {
         await sendTelegramMessage(
           trip.employee.telegramId,
-          `✅ Руководитель направления (${user.name}) согласовал вашу командировку #${trip.id} в г. ${trip.destination}. Заявка передана Директору.`,
+          `✅ Руководитель направления (${user.name}) согласовал вашу командировку #${trip.id} в г. ${trip.destination}. Заявка передана в бухгалтерию для оформления документов.`,
           { parse_mode: 'Markdown' }
         );
       }
@@ -1948,7 +1977,7 @@ export async function handleIncomingBotMessage(
     }
 
     return {
-      replyText: isApprove ? `✅ Командировка #${trip.id} согласована и передана Директору.` : `❌ Командировка #${trip.id} отклонена.`,
+      replyText: isApprove ? `✅ Командировка #${trip.id} согласована и передана в бухгалтерию.` : `❌ Командировка #${trip.id} отклонена.`,
       keyboard: defaultUserKeyboard,
     };
   }
@@ -1976,7 +2005,7 @@ export async function handleIncomingBotMessage(
       where: { id: tripId },
       data: {
         status: isApprove ? 'APPROVED_BY_DIRECTOR' : 'REJECTED',
-        ...(isApprove ? { approvedAt: new Date(), directorApprovedAt: new Date(), directorName: user.name || 'Быкаев К.Ж.' } : {}),
+        ...(isApprove ? { approvedAt: new Date(), directorApprovedAt: new Date(), directorName: user.name || 'Быкаев Канат Женисович' } : {}),
       },
       include: { employee: true, project: true }
     });

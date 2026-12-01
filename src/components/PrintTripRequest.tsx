@@ -38,9 +38,20 @@ const PrintTripRequest = forwardRef<HTMLDivElement, PrintTripRequestProps>(({ tr
     'COMPLETED',
   ].includes(trip.status);
 
-  const approvalDateStr = new Date(
+  const fmtDateTime = (d: any) => {
+    const dt = new Date(d);
+    if (isNaN(dt.getTime())) return '';
+    return `${dt.toLocaleDateString('ru-RU')} ${String(dt.getHours()).padStart(2, '0')}:${String(dt.getMinutes()).padStart(2, '0')}`;
+  };
+
+  const approvalDateStr = fmtDateTime(
     trip.directorApprovedAt || trip.approvedAt || trip.updatedAt || trip.createdAt
-  ).toLocaleDateString('ru-RU');
+  );
+  const deptApprovalDateStr = fmtDateTime(
+    trip.deptHeadApprovedAt || trip.approvedAt || trip.updatedAt || trip.createdAt
+  );
+  const isDeptRouted = trip.department === 'KIPIA' || trip.department === 'ELECTRIC';
+  const defaultDeptHeadName = trip.department === 'KIPIA' ? 'Канабеков Ерлик' : 'Ан Александр';
   const deptLabel =
     trip.department === 'KIPIA' ? 'КИПиА' : trip.department === 'ELECTRIC' ? 'Электрика' : 'Общие';
 
@@ -168,19 +179,13 @@ const PrintTripRequest = forwardRef<HTMLDivElement, PrintTripRequestProps>(({ tr
 
       {/* Блок согласования (без факсимиле, с зеленым штампом после одобрения) */}
       <div style={{ display: 'flex', flexDirection: 'column', gap: '20px', marginTop: '30px' }}>
-        {(trip.department === 'KIPIA' || trip.department === 'ELECTRIC' || trip.deptHeadName) && (
-          <div>
-            Руководитель направления ({deptLabel}):{' '}
-            {trip.deptHeadApprovedAt
-              ? `✅ Согласовано — ${trip.deptHeadName || 'Руководитель'} (${new Date(trip.deptHeadApprovedAt).toLocaleDateString('ru-RU')})`
-              : '__________________ / _______________ /'}
-          </div>
-        )}
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '16px' }}>
           <div>
-            Согласовано: __________________ / Быкаев К.Ж. /
+            {isDeptRouted
+              ? `Согласовано (${deptLabel}): __________________ / ${trip.deptHeadName || defaultDeptHeadName} /`
+              : 'Согласовано: __________________ / Быкаев К.Ж. /'}
           </div>
-          {isApproved && (
+          {(isDeptRouted ? (isApproved || Boolean(trip.deptHeadApprovedAt)) : isApproved) && (
             <div
               style={{
                 border: '2px solid #16a34a',
@@ -194,13 +199,17 @@ const PrintTripRequest = forwardRef<HTMLDivElement, PrintTripRequestProps>(({ tr
               }}
             >
               <div style={{ fontWeight: 800, fontSize: '12px', letterSpacing: '0.6px' }}>
-                ✅ ОДОБРЕНО ДИРЕКТОРОМ
+                {isDeptRouted
+                  ? `✅ СОГЛАСОВАНО РУКОВОДИТЕЛЕМ НАПРАВЛЕНИЯ (${deptLabel})`
+                  : '✅ ОДОБРЕНО ДИРЕКТОРОМ'}
               </div>
               <div style={{ fontWeight: 700, fontSize: '12px', marginTop: '2px' }}>
-                {trip.directorName || 'Быкаев К.Ж.'}
+                {isDeptRouted
+                  ? (trip.deptHeadName || defaultDeptHeadName)
+                  : (trip.directorName || 'Быкаев Канат Женисович')}
               </div>
               <div style={{ fontSize: '10px', marginTop: '2px' }}>
-                Дата: {approvalDateStr}
+                Дата: {isDeptRouted ? deptApprovalDateStr : approvalDateStr}
               </div>
             </div>
           )}
