@@ -6,10 +6,12 @@ import { createOrUpdateSupplyTask, completeSupplyTask, cancelSupplyTask, createO
 import { isChiefAccountantUser } from './auth';
 import { calculateTripBudget } from './tripRules';
 import { getTripRatesFromDb } from './tripRulesServer';
+import { START_PWA_BLOCK, OPEN_APP_INLINE_KEYBOARD, getRoleGuideText } from './role-guides';
 
 export interface BotResponse {
   replyText: string;
   keyboard?: any; // Telegram keyboard markup
+  extraMessages?: { text: string; keyboard?: any }[];
   updatedTask?: any;
   createdAlert?: any;
   isUnregistered?: boolean;
@@ -20,7 +22,7 @@ export const defaultUserKeyboard = {
   keyboard: [
     [{ text: '📝 Подать заявку на закупку' }, { text: '✈️ Заявка на командировку' }],
     [{ text: '📋 Мои задачи' }, { text: '🛠 Мой инструмент' }],
-    [{ text: '📖 Инструкция' }, { text: '🔄 Главное меню (/start)' }]
+    [{ text: '📖 Инструкция и установка' }, { text: '🔄 Главное меню (/start)' }]
   ],
   resize_keyboard: true,
   is_persistent: true,
@@ -99,6 +101,7 @@ export const FSM_ACTIONS = [
   'IN_TRANSIT_WIZ_DATE',
   'WH_PARTIAL_QTY',
   'WH_WAYBILL_FILE',
+  'TRIP_WIZ_DEPT',
   'TRIP_WIZ_DEST',
   'TRIP_WIZ_DATES',
   'TRIP_WIZ_BUDGET',
@@ -136,6 +139,7 @@ export function isFsmCommandOrMenuButton(text: string): boolean {
     '📋 Мои задачи',
     '🛠 Мой инструмент',
     '📖 Инструкция',
+    '📖 Инструкция и установка',
     '🔄 Главное меню (/start)',
   ];
   return menuButtons.includes(clean);
@@ -1543,20 +1547,54 @@ export async function handleIncomingBotMessage(
     }
 
     await prisma.auditLog.deleteMany({
-      where: { userId: user.id, action: { in: ['TRIP_WIZ_DEST', 'TRIP_WIZ_DATES', 'TRIP_WIZ_BUDGET'] } }
+      where: { userId: user.id, action: { in: ['TRIP_WIZ_DEPT', 'TRIP_WIZ_DEST', 'TRIP_WIZ_DATES', 'TRIP_WIZ_BUDGET'] } }
     }).catch(() => {});
 
     await prisma.auditLog.create({
       data: {
         userId: user.id,
-        action: 'TRIP_WIZ_DEST',
+        action: 'TRIP_WIZ_DEPT',
         details: JSON.stringify({ projectId, projectName })
       }
     });
 
     return {
       replyText: `📁 Проект: *${projectName}*\n\n` +
-        `Шаг 2 из 4: Введите *город назначения* или объект (например: _Астана, ТЭЦ-3_ или _Атырау, м. Тенгиз_):\n\n` +
+        `Шаг 2 из 5: Выберите *направление* командировки:`,
+      keyboard: {
+        inline_keyboard: [
+          [{ text: '🔧 КИПиА', callback_data: 'trip_wiz_dept_KIPIA' }, { text: '⚡ Электрика', callback_data: 'trip_wiz_dept_ELECTRIC' }],
+          [{ text: '🏢 Общие', callback_data: 'trip_wiz_dept_GENERAL' }],
+        ]
+      }
+    };
+  }
+
+  // Handle Department Selection for Trip: trip_wiz_dept_(KIPIA|ELECTRIC|GENERAL)
+  const tripWizDeptMatch = cleanText.match(/^trip_wiz_dept_(KIPIA|ELECTRIC|GENERAL)$/);
+  if (tripWizDeptMatch) {
+    const department = tripWizDeptMatch[1];
+    const deptLog = await prisma.auditLog.findFirst({
+      where: { userId: user.id, action: 'TRIP_WIZ_DEPT' },
+      orderBy: { createdAt: 'desc' }
+    });
+    const baseData = deptLog?.details ? JSON.parse(deptLog.details) : { projectId: 0, projectName: 'Вне проекта' };
+    await prisma.auditLog.deleteMany({
+      where: { userId: user.id, action: { in: ['TRIP_WIZ_DEPT', 'TRIP_WIZ_DEST'] } }
+    }).catch(() => {});
+
+    await prisma.auditLog.create({
+      data: {
+        userId: user.id,
+        action: 'TRIP_WIZ_DEST',
+        details: JSON.stringify({ ...baseData, department })
+      }
+    });
+
+    const deptLabel = department === 'KIPIA' ? '🔧 КИПиА' : department === 'ELECTRIC' ? '⚡ Электрика' : '🏢 Общие';
+    return {
+      replyText: `📁 Проект: *${baseData.projectName}*\n🧭 Направление: *${deptLabel}*\n\n` +
+        `Шаг 3 из 5: Введите *город назначения* или объект (например: _Астана, ТЭЦ-3_ или _Атырау, м. Тенгиз_):\n\n` +
         `_(Для отмены отправьте /cancel)_`
     };
   }
@@ -1684,6 +1722,12 @@ export async function handleIncomingBotMessage(
         accommodationCost: 0,
       });
 
+      const dept = ['KIPIA', 'ELECTRIC', 'GENERAL'].includes(data.department) ? data.department : 'GENERAL';
+      const deptLabel = dept === 'KIPIA' ? 'КИПиА' : dept === 'ELECTRIC' ? 'Электрика' : 'Общие';
+      const isSameDeptHead = user.role === 'MANAGER' && user.department === dept;
+      const needsDeptHead = (dept === 'KIPIA' || dept === 'ELECTRIC') && user.role !== 'ADMIN' && !isSameDeptHead;
+      const initialStatus = needsDeptHead ? 'PENDING_DEPARTMENT_HEAD' : 'PENDING_APPROVAL';
+
       const trip = await prisma.businessTrip.create({
         data: {
           employeeId: user.id,
@@ -1700,20 +1744,80 @@ export async function handleIncomingBotMessage(
           totalBudget: calc.totalBudget,
           budget: calc.totalBudget,
           projectId: data.projectId > 0 ? Number(data.projectId) : null,
-          status: 'PENDING_APPROVAL',
+          department: dept,
+          status: initialStatus,
         },
         include: { employee: true, project: true }
       });
 
       await prisma.auditLog.delete({ where: { id: tripBudgetLog.id } }).catch(() => {});
 
-      // Notify Director (ADMIN only) with pre-calculated daily allowance
+      if (initialStatus === 'PENDING_DEPARTMENT_HEAD') {
+        const deptHeads = await prisma.user.findMany({
+          where: { role: 'MANAGER', department: dept }
+        });
+
+        try {
+          let targetProjectId = trip.projectId;
+          if (!targetProjectId) {
+            const firstProj = await prisma.project.findFirst({ select: { id: true } });
+            targetProjectId = firstProj?.id || null;
+          }
+          if (targetProjectId && deptHeads.length > 0) {
+            await prisma.task.create({
+              data: {
+                projectId: targetProjectId,
+                name: `✈️ Согласовать командировку #${trip.id} (${deptLabel}): ${user.name}`,
+                description: `Направление: ${deptLabel}\nМаршрут: ${trip.destination}\nДаты: с ${formatDate(trip.startDate)} по ${formatDate(trip.endDate)}`,
+                status: 'IN_PROGRESS',
+                assignees: { connect: deptHeads.map((u) => ({ id: u.id })) },
+              },
+            });
+          }
+        } catch (taskErr) {
+          console.error('TG dept head task error:', taskErr);
+        }
+
+        const deptMsg = `✈️ *Новая заявка на командировку #${trip.id} (${deptLabel})*\n\n` +
+          `• *Сотрудник:* ${user.name}\n` +
+          `• *Направление:* ${deptLabel}\n` +
+          `• *Пункт назначения:* ${trip.destination}\n` +
+          `• *Объект / Проект:* ${trip.project?.name || 'Вне проекта'}\n` +
+          `• *Транспорт / жилье:* ${logisticsNote}\n` +
+          `• *Даты:* с ${formatDate(trip.startDate)} по ${formatDate(trip.endDate)} (${calc.daysCount} дн.)\n\n` +
+          `👉 Согласовать командировку как руководитель направления?`;
+
+        const deptKb = {
+          inline_keyboard: [[
+            { text: `✅ Согласовать (${deptLabel})`, callback_data: `trip_dept_approve_${trip.id}` },
+            { text: '❌ Отклонить', callback_data: `trip_dept_reject_${trip.id}` }
+          ]]
+        };
+        for (const dh of deptHeads) {
+          if (dh.telegramId) {
+            await sendTelegramMessage(dh.telegramId, deptMsg, { parse_mode: 'Markdown', reply_markup: deptKb });
+          }
+        }
+
+        return {
+          replyText: `🎉 *Заявка на командировку #${trip.id} успешно создана!*\n\n` +
+            `• *Направление:* ${deptLabel}\n` +
+            `• *Город:* ${trip.destination}\n` +
+            `• *Даты:* с ${formatDate(trip.startDate)} по ${formatDate(trip.endDate)} (${calc.daysCount} дн.)\n` +
+            `• *Транспорт / жилье:* ${logisticsNote}\n\n` +
+            `⏳ Заявка направлена руководителю направления (*${deptLabel}*) на согласование.`,
+          keyboard: defaultUserKeyboard,
+        };
+      }
+
+      // Notify Director (ADMIN only)
       const approvers = await prisma.user.findMany({
         where: { role: 'ADMIN', telegramId: { not: null } }
       });
 
       const notifyMsg = `✈️ *Новая заявка на командировку #${trip.id}*\n\n` +
         `• *Сотрудник:* ${user.name} (${user.role})\n` +
+        `• *Направление:* ${deptLabel}\n` +
         `• *Пункт назначения:* ${trip.destination}\n` +
         `• *Объект / Проект:* ${trip.project?.name || 'Вне проекта'}\n` +
         `• *Транспорт / жилье:* ${logisticsNote}\n` +
@@ -1737,6 +1841,7 @@ export async function handleIncomingBotMessage(
 
       return {
         replyText: `🎉 *Заявка на командировку #${trip.id} успешно создана!*\n\n` +
+          `• *Направление:* ${deptLabel}\n` +
           `• *Город:* ${trip.destination}\n` +
           `• *Даты:* с ${formatDate(trip.startDate)} по ${formatDate(trip.endDate)} (${calc.daysCount} дн.)\n` +
           `• *Транспорт / жилье:* ${logisticsNote}\n\n` +
@@ -1746,6 +1851,91 @@ export async function handleIncomingBotMessage(
     } catch (e) {
       console.error(e);
     }
+  }
+
+  // =========================================================================
+  // 1.10-dept Department Head Trip Approvals (trip_dept_approve_ / trip_dept_reject_)
+  // =========================================================================
+  const tripDeptApproveMatch = cleanText.match(/^trip_dept_approve_(\d+)$/);
+  const tripDeptRejectMatch = cleanText.match(/^trip_dept_reject_(\d+)$/);
+
+  if (tripDeptApproveMatch || tripDeptRejectMatch) {
+    const tripId = Number((tripDeptApproveMatch || tripDeptRejectMatch)![1]);
+    const tripBefore = await prisma.businessTrip.findUnique({ where: { id: tripId } });
+    if (!tripBefore) return { replyText: '⚠️ Заявка не найдена.' };
+
+    const isMatchingDeptHead = user.role === 'MANAGER' && user.department === tripBefore.department;
+    if (user.role !== 'ADMIN' && !isMatchingDeptHead) {
+      return { replyText: '', alertText: '⛔ Согласовывать может только руководитель соответствующего направления или Директор.' };
+    }
+
+    if (messageId && chatId) {
+      await editTelegramMessageReplyMarkup(chatId, messageId, {
+        inline_keyboard: [[{ text: '✅ Обработано', callback_data: 'noop' }]]
+      }).catch(() => {});
+    }
+
+    const isApprove = Boolean(tripDeptApproveMatch);
+    const trip = await prisma.businessTrip.update({
+      where: { id: tripId },
+      data: {
+        status: isApprove ? 'PENDING_APPROVAL' : 'REJECTED',
+        ...(isApprove ? { deptHeadApprovedAt: new Date(), deptHeadName: user.name } : {}),
+      },
+      include: { employee: true, project: true }
+    });
+
+    if (messageId && chatId) {
+      const statusText = isApprove ? 'СОГЛАСОВАНА РУК. НАПРАВЛЕНИЯ ✅' : 'ОТКЛОНЕНА ❌';
+      await editTelegramMessageText(
+        chatId,
+        messageId,
+        `✈️ *Командировка #${trip.id} ${statusText}*\n\n` +
+        `• *Сотрудник:* ${trip.employee.name}\n` +
+        `• *Город:* ${trip.destination}\n` +
+        `• *Даты:* с ${formatDate(trip.startDate)} по ${formatDate(trip.endDate)}`
+      );
+    }
+
+    if (isApprove) {
+      const directors = await prisma.user.findMany({
+        where: { role: 'ADMIN', telegramId: { not: null } }
+      });
+      const deptLabel = trip.department === 'KIPIA' ? 'КИПиА' : trip.department === 'ELECTRIC' ? 'Электрика' : 'Общие';
+      const dirMsg = `✈️ *Командировка #${trip.id} согласована (${deptLabel}: ${user.name})*\n\n` +
+        `• *Сотрудник:* ${trip.employee.name}\n` +
+        `• *Направление:* ${deptLabel}\n` +
+        `• *Город:* ${trip.destination}\n` +
+        `• *Даты:* с ${formatDate(trip.startDate)} по ${formatDate(trip.endDate)}\n\n` +
+        `👉 Утвердить командировку?`;
+      const dirKb = {
+        inline_keyboard: [[
+          { text: '✅ Одобрить', callback_data: `trip_approve_${trip.id}` },
+          { text: '❌ Отклонить', callback_data: `trip_reject_${trip.id}` }
+        ]]
+      };
+      for (const d of directors) {
+        if (d.telegramId) await sendTelegramMessage(d.telegramId, dirMsg, { parse_mode: 'Markdown', reply_markup: dirKb });
+      }
+      if (trip.employee.telegramId) {
+        await sendTelegramMessage(
+          trip.employee.telegramId,
+          `✅ Руководитель направления (${user.name}) согласовал вашу командировку #${trip.id} в г. ${trip.destination}. Заявка передана Директору.`,
+          { parse_mode: 'Markdown' }
+        );
+      }
+    } else if (trip.employee.telegramId) {
+      await sendTelegramMessage(
+        trip.employee.telegramId,
+        `❌ Ваша заявка на командировку #${trip.id} в г. ${trip.destination} отклонена руководителем направления (${user.name}).`,
+        { parse_mode: 'Markdown' }
+      );
+    }
+
+    return {
+      replyText: isApprove ? `✅ Командировка #${trip.id} согласована и передана Директору.` : `❌ Командировка #${trip.id} отклонена.`,
+      keyboard: defaultUserKeyboard,
+    };
   }
 
   // =========================================================================
@@ -1771,7 +1961,7 @@ export async function handleIncomingBotMessage(
       where: { id: tripId },
       data: {
         status: isApprove ? 'APPROVED_BY_DIRECTOR' : 'REJECTED',
-        ...(isApprove ? { approvedAt: new Date() } : {}),
+        ...(isApprove ? { approvedAt: new Date(), directorApprovedAt: new Date(), directorName: user.name || 'Быкаев К.Ж.' } : {}),
       },
       include: { employee: true, project: true }
     });
@@ -2788,33 +2978,24 @@ export async function handleIncomingBotMessage(
   }
 
   // =========================================================================
-  // 4. Command "/start", "Привет" & "/help" / "📖 Инструкция"
+  // 4. Command "/start", "Привет" & "/help" / "📖 Инструкция и установка"
   // =========================================================================
   if (
     cleanText === '/help' ||
     cleanText === '📖 Инструкция' ||
+    cleanText === '📖 Инструкция и установка' ||
     cleanText.toLowerCase() === 'инструкция' ||
     cleanText.toLowerCase() === 'помощь'
   ) {
     return {
-      replyText:
-        `📖 *Шпаргалка по AE Project Manager и боту*\n\n` +
-        `1️⃣ *Заявка на ТМЦ или услугу:*\n` +
-        `• Нажмите *«📝 Подать заявку на закупку»*, выберите проект и отправьте список позиций, Excel/PDF или фото спецификации.\n` +
-        `• Для *Услуги* доверенность Д-1 не оформляется. Для *ТМЦ* при самовывозе бухгалтерия выпишет доверенность на указанного сотрудника.\n\n` +
-        `2️⃣ *Приемка товара по доверенности Д-1:*\n` +
-        `• Когда груз получен, нажмите в сообщении по заявке *«📥 Принять на склад (+ фото накладной)»* (или в веб-приложении *«📥 Принять на склад»*).\n` +
-        `• Можно принять товар *полностью* или *частично* (если привезли в 2 партии) и прикрепить фото накладной.\n\n` +
-        `3️⃣ *Командировка (для инженеров и сборщиков — только через бота):*\n` +
-        `• Нажмите *«✈️ Заявка на командировку»* и ответьте на 5 вопросов: проект, город, даты, цель, транспорт.\n` +
-        `• После одобрения Директором и оплаты скачайте Приказ и Удостоверение в веб-приложении (вкладка *«✈️ Командировки»*).\n` +
-        `• После возвращения обязательно сдайте в бухгалтерию *Командировочное удостоверение с печатями* (и билеты/проживание, если отмечены).\n\n` +
-        `4️⃣ *Полезное:*\n` +
-        `• *«📋 Мои задачи»* и *«🛠 Мой инструмент»* — ваши текущие работы и выданный инструмент.\n` +
-        `• Не нажимайте кнопки дважды подряд — дождитесь ответа 1–2 сек.\n` +
-        `• Если диалог застрял — нажмите *«🔄 Главное меню (/start)»*.\n\n` +
-        `🌐 Веб-приложение: https://ae-project-manager-nu.vercel.app`,
-      keyboard: defaultUserKeyboard,
+      replyText: START_PWA_BLOCK,
+      keyboard: OPEN_APP_INLINE_KEYBOARD,
+      extraMessages: [
+        {
+          text: getRoleGuideText(user.role, user.department),
+          keyboard: defaultUserKeyboard,
+        },
+      ],
     };
   }
 
@@ -2831,12 +3012,18 @@ export async function handleIncomingBotMessage(
         `👋 Здравствуйте, *${user.name}*!\n\n` +
         `Вы авторизованы в системе как *${user.role}* (${user.title || 'Сотрудник'}).\n\n` +
         `📌 *Доступные действия:*\n` +
-        `• *«📝 Подать заявку на закупку»* — пошаговый мастер заказа ТМЦ с фото или спецификацией;\n` +
+        `• *«📝 Подать заявку на закупку»* — пошаговый мастер заказа ТМЦ или услуги;\n` +
         `• *«✈️ Заявка на командировку»* — оформление служебной поездки на объект;\n` +
         `• *«📋 Мои задачи»* — просмотр и отметка статусов назначенных работ;\n` +
-        `• *«🛠 Мой инструмент»* — список выданного оборудования со склада.\n\n` +
-        `Или просто напишите текстовый отчет о проделанной работе своими словами.`,
+        `• *«🛠 Мой инструмент»* — список выданного оборудования со склада;\n` +
+        `• *«📖 Инструкция и установка»* — персональная инструкция для вашей роли и установка на телефон.`,
       keyboard: defaultUserKeyboard,
+      extraMessages: [
+        {
+          text: START_PWA_BLOCK,
+          keyboard: OPEN_APP_INLINE_KEYBOARD,
+        },
+      ],
     };
   }
 

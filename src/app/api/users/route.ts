@@ -26,15 +26,22 @@ export async function POST(request: Request) {
   }
   try {
     const body = await request.json();
-    const { name, phone, role, title, login, password, pinCode } = body;
+    const { name, phone, role, department, title, login, password, pinCode } = body;
     if (!name || !role) {
       return NextResponse.json({ error: 'Name and role are required' }, { status: 400 });
     }
+    const normalizedDept =
+      role === 'MANAGER' && ['KIPIA', 'ELECTRIC', 'GENERAL'].includes(department)
+        ? department
+        : role === 'MANAGER'
+          ? 'GENERAL'
+          : null;
     const user = await prisma.user.create({
       data: {
         name,
         phone: phone || null,
         role,
+        department: normalizedDept,
         title: title || null,
         login: login || null,
         password: password || null,
@@ -56,16 +63,21 @@ export async function PATCH(request: Request) {
   }
   try {
     const body = await request.json();
-    const { userId, name, phone, role, title, isActive, login, password, pinCode } = body;
+    const { userId, name, phone, role, department, title, isActive, login, password, pinCode } = body;
     if (!userId) {
       return NextResponse.json({ error: 'userId is required' }, { status: 400 });
     }
+    const normalizedDept =
+      role === 'MANAGER'
+        ? (['KIPIA', 'ELECTRIC', 'GENERAL'].includes(department) ? department : 'GENERAL')
+        : (role !== undefined ? null : undefined);
     const user = await prisma.user.update({
       where: { id: Number(userId) },
       data: {
         ...(name !== undefined && { name }),
         ...(phone !== undefined && { phone: phone || null }),
         ...(role !== undefined && { role }),
+        ...(normalizedDept !== undefined && { department: normalizedDept }),
         ...(title !== undefined && { title: title || null }),
         ...(isActive !== undefined && { isActive: Boolean(isActive) }),
         ...(login !== undefined && { login: login || null }),

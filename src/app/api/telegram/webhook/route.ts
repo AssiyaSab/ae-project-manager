@@ -58,6 +58,13 @@ export async function POST(req: NextRequest) {
         const options: any = { parse_mode: 'Markdown' };
         if (response.keyboard) options.reply_markup = response.keyboard;
         await sendTelegramMessage(chatId, response.replyText, options);
+        if (response.extraMessages && response.extraMessages.length > 0) {
+          for (const extra of response.extraMessages) {
+            const extraOpts: any = { parse_mode: 'Markdown' };
+            if (extra.keyboard) extraOpts.reply_markup = extra.keyboard;
+            await sendTelegramMessage(chatId, extra.text, extraOpts);
+          }
+        }
         return NextResponse.json({ ok: true });
       }
 
@@ -78,6 +85,13 @@ export async function POST(req: NextRequest) {
         const options: any = { parse_mode: 'Markdown' };
         if (response.keyboard) options.reply_markup = response.keyboard;
         await sendTelegramMessage(chatId, response.replyText, options);
+        if (response.extraMessages && response.extraMessages.length > 0) {
+          for (const extra of response.extraMessages) {
+            const extraOpts: any = { parse_mode: 'Markdown' };
+            if (extra.keyboard) extraOpts.reply_markup = extra.keyboard;
+            await sendTelegramMessage(chatId, extra.text, extraOpts);
+          }
+        }
         return NextResponse.json({ ok: true });
       }
 

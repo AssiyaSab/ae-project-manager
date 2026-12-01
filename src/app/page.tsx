@@ -17,6 +17,7 @@ interface User {
   phone: string;
   telegramId: string | null;
   role: string;
+  department?: string | null;
   title: string | null;
   isActive: boolean;
   login: string | null;
@@ -133,6 +134,7 @@ export default function Home() {
   const [editUserName, setEditUserName] = useState('');
   const [editUserPhone, setEditUserPhone] = useState('');
   const [editUserRole, setEditUserRole] = useState('');
+  const [editUserDepartment, setEditUserDepartment] = useState('GENERAL');
   const [editUserTitle, setEditUserTitle] = useState('');
   const [editUserLogin, setEditUserLogin] = useState('');
   const [editUserPassword, setEditUserPassword] = useState('');
@@ -143,6 +145,7 @@ export default function Home() {
   const [newUserName, setNewUserName] = useState('');
   const [newUserPhone, setNewUserPhone] = useState('');
   const [newUserRole, setNewUserRole] = useState('ENGINEER');
+  const [newUserDepartment, setNewUserDepartment] = useState('GENERAL');
   const [newUserTitle, setNewUserTitle] = useState('');
   const [newUserLogin, setNewUserLogin] = useState('');
   const [newUserPassword, setNewUserPassword] = useState('');
@@ -726,6 +729,7 @@ export default function Home() {
     setEditUserName(user.name);
     setEditUserPhone(user.phone || '');
     setEditUserRole(user.role);
+    setEditUserDepartment(user.department || 'GENERAL');
     setEditUserTitle(user.title || '');
     setEditUserLogin((user as any).login || '');
     setEditUserPassword(''); // never populate password back
@@ -747,6 +751,7 @@ export default function Home() {
           name: editUserName,
           phone: editUserPhone || null,
           role: editUserRole,
+          department: editUserRole === 'MANAGER' ? editUserDepartment : null,
           title: editUserTitle || null,
           login: editUserLogin || null,
           password: editUserPassword || undefined,
@@ -807,6 +812,7 @@ export default function Home() {
           name: newUserName,
           phone: newUserPhone || null,
           role: newUserRole,
+          department: newUserRole === 'MANAGER' ? newUserDepartment : null,
           title: newUserTitle || null,
           login: newUserLogin || null,
           password: newUserPassword || null,
@@ -816,6 +822,7 @@ export default function Home() {
       setNewUserName('');
       setNewUserPhone('');
       setNewUserRole('ENGINEER');
+      setNewUserDepartment('GENERAL');
       setNewUserTitle('');
       setNewUserLogin('');
       setNewUserPassword('');
@@ -2063,6 +2070,20 @@ export default function Home() {
                       <option value="ASSEMBLER">Сборщик</option>
                     </select>
                   </div>
+                  {newUserRole === 'MANAGER' && (
+                    <div className="form-group" style={{ flex: '1 1 180px', marginBottom: '0px' }}>
+                      <label className="form-label">Направление руководителя</label>
+                      <select
+                        className="form-select"
+                        value={newUserDepartment}
+                        onChange={(e) => setNewUserDepartment(e.target.value)}
+                      >
+                        <option value="KIPIA">🔧 КИПиА</option>
+                        <option value="ELECTRIC">⚡ Электрика</option>
+                        <option value="GENERAL">🏢 Общие / Проекты</option>
+                      </select>
+                    </div>
+                  )}
                   <div className="form-group" style={{ flex: '1 1 200px', marginBottom: '0px' }}>
                     <label className="form-label">Должность</label>
                     <input 
@@ -2161,7 +2182,7 @@ export default function Home() {
                             <td style={{ padding: '10px' }}>{u.title || '—'}</td>
                             <td style={{ padding: '10px' }}>
                               <span className={`badge ${u.role.toLowerCase() === 'admin' ? 'design' : u.role.toLowerCase() === 'manager' ? 'design' : u.role.toLowerCase().includes('accountant') ? 'purchase' : u.role.toLowerCase() === 'supply' ? 'purchase' : u.role.toLowerCase() === 'engineer' ? 'commissioning' : 'assembly'}`}>
-                                {u.role === 'ADMIN' ? 'Директор' : u.role === 'MANAGER' ? 'Руководитель' : u.role === 'CHIEF_ACCOUNTANT' ? 'Главный бухгалтер' : u.role === 'ACCOUNTANT' ? 'Бухгалтер' : u.role === 'SUPPLY' ? 'Снабжение' : u.role === 'WAREHOUSE' ? 'Кладовщик' : u.role === 'ENGINEER' ? 'Инженер' : 'Сборщик'}
+                                {u.role === 'ADMIN' ? 'Директор' : u.role === 'MANAGER' ? `Руководитель${u.department === 'KIPIA' ? ' • КИПиА' : u.department === 'ELECTRIC' ? ' • Электрика' : u.department === 'GENERAL' ? ' • Общие' : ''}` : u.role === 'CHIEF_ACCOUNTANT' ? 'Главный бухгалтер' : u.role === 'ACCOUNTANT' ? 'Бухгалтер' : u.role === 'SUPPLY' ? 'Снабжение' : u.role === 'WAREHOUSE' ? 'Кладовщик' : u.role === 'ENGINEER' ? 'Инженер' : 'Сборщик'}
                               </span>
                             </td>
                             <td style={{ padding: '10px' }}>
@@ -2684,6 +2705,20 @@ export default function Home() {
                   <option value="ASSEMBLER">Сборщик</option>
                 </select>
               </div>
+              {editUserRole === 'MANAGER' && (
+                <div className="form-group">
+                  <label className="form-label">Направление руководителя</label>
+                  <select
+                    className="form-select"
+                    value={editUserDepartment}
+                    onChange={(e) => setEditUserDepartment(e.target.value)}
+                  >
+                    <option value="KIPIA">🔧 КИПиА</option>
+                    <option value="ELECTRIC">⚡ Электрика</option>
+                    <option value="GENERAL">🏢 Общие / Проекты</option>
+                  </select>
+                </div>
+              )}
               
               <div className="form-group" style={{ flexDirection: 'row', alignItems: 'center', gap: '10px', marginTop: '5px' }}>
                 <input 

@@ -66,6 +66,7 @@ export async function POST(request: Request) {
       transportCost,
       accommodationCost,
       projectId,
+      department,
     } = body;
     let { employeeId } = body;
     
@@ -95,6 +96,11 @@ export async function POST(request: Request) {
       accommodationCost,
     });
 
+    const dept = ['KIPIA', 'ELECTRIC', 'GENERAL'].includes(department) ? department : 'GENERAL';
+    const isSameDeptHead = user.role === 'MANAGER' && (user as any).department === dept;
+    const needsDeptHead = (dept === 'KIPIA' || dept === 'ELECTRIC') && user.role !== 'ADMIN' && !isSameDeptHead;
+    const initialStatus = needsDeptHead ? 'PENDING_DEPARTMENT_HEAD' : 'PENDING_APPROVAL';
+
     const trip = await prisma.businessTrip.create({
       data: {
         employeeId: Number(employeeId),
@@ -111,38 +117,91 @@ export async function POST(request: Request) {
         totalBudget: calc.totalBudget,
         budget: calc.totalBudget,
         projectId: projectId ? Number(projectId) : null,
-        status: 'PENDING_APPROVAL',
+        department: dept,
+        status: initialStatus,
       },
       include: { employee: true, project: true }
     });
 
     try {
-      const approvers = await prisma.user.findMany({
-        where: { role: 'ADMIN', telegramId: { not: null } }
-      });
       const { sendTelegramMessage } = await import('@/lib/telegram');
-      
-      const message = `✈️ *Новая заявка на командировку #${trip.id}*\n\n` +
-        `*Сотрудник:* ${trip.employee?.name || 'Система'}\n` +
-        `*Пункт назначения:* ${trip.destination}\n` +
-        `*Цель:* ${trip.purpose}\n` +
-        `*Даты:* с ${formatDate(trip.startDate)} по ${formatDate(trip.endDate)} (${calc.daysCount} дн.)\n` +
-        `*Суточные:* ${calc.dailyAllowanceTotal.toLocaleString('ru-RU')} ₸ (${calc.daysCount} дн. × ${calc.dailyAllowanceRate.toLocaleString('ru-RU')} ₸)\n` +
-        (calc.transportCost > 0 ? `*Проезд / билеты:* ${calc.transportCost.toLocaleString('ru-RU')} ₸\n` : '') +
-        (calc.accommodationCost > 0 ? `*Проживание:* ${calc.accommodationCost.toLocaleString('ru-RU')} ₸\n` : '') +
-        `*Итого к выдаче:* *${calc.totalBudget.toLocaleString('ru-RU')} ₸*\n\n` +
-        `👉 Согласовать командировку?`;
+      const deptLabel = dept === 'KIPIA' ? 'КИПиА' : dept === 'ELECTRIC' ? 'Электрика' : 'Общие';
 
-      const keyboard = {
-        inline_keyboard: [[
-          { text: 'Одобрить ✅', callback_data: `trip_approve_${trip.id}` },
-          { text: 'Отклонить ❌', callback_data: `trip_reject_${trip.id}` }
-        ]]
-      };
+      if (initialStatus === 'PENDING_DEPARTMENT_HEAD') {
+        const deptHeads = await prisma.user.findMany({
+          where: { role: 'MANAGER', department: dept }
+        });
 
-      for (const r of approvers) {
-        if (r.telegramId) {
-          await sendTelegramMessage(r.telegramId, message, { parse_mode: 'Markdown', reply_markup: keyboard });
+        // Создаем задачу в браузере для руководителя направления
+        try {
+          let targetProjectId = trip.projectId;
+          if (!targetProjectId) {
+            const firstProj = await prisma.project.findFirst({ select: { id: true } });
+            targetProjectId = firstProj?.id || null;
+          }
+          if (targetProjectId && deptHeads.length > 0) {
+            await prisma.task.create({
+              data: {
+                projectId: targetProjectId,
+                name: `✈️ Согласовать командировку #${trip.id} (${deptLabel}): ${trip.employee?.name || 'Сотрудник'}`,
+                description: `Направление: ${deptLabel}\nМаршрут: ${trip.destination}\nДаты: с ${formatDate(trip.startDate)} по ${formatDate(trip.endDate)}\nЦель: ${trip.purpose}`,
+                status: 'IN_PROGRESS',
+                assignees: { connect: deptHeads.map((u) => ({ id: u.id })) },
+              },
+            });
+          }
+        } catch (taskErr) {
+          console.error('Error creating dept head trip task:', taskErr);
+        }
+
+        const deptMsg = `✈️ *Новая заявка на командировку #${trip.id} (${deptLabel})*\n\n` +
+          `*Сотрудник:* ${trip.employee?.name || 'Система'}\n` +
+          `*Направление:* ${deptLabel}\n` +
+          `*Пункт назначения:* ${trip.destination}\n` +
+          `*Цель:* ${trip.purpose}\n` +
+          `*Даты:* с ${formatDate(trip.startDate)} по ${formatDate(trip.endDate)} (${calc.daysCount} дн.)\n\n` +
+          `👉 Согласовать командировку как руководитель направления?`;
+
+        const deptKeyboard = {
+          inline_keyboard: [[
+            { text: `✅ Согласовать (${deptLabel})`, callback_data: `trip_dept_approve_${trip.id}` },
+            { text: '❌ Отклонить', callback_data: `trip_dept_reject_${trip.id}` }
+          ]]
+        };
+
+        for (const dh of deptHeads) {
+          if (dh.telegramId) {
+            await sendTelegramMessage(dh.telegramId, deptMsg, { parse_mode: 'Markdown', reply_markup: deptKeyboard });
+          }
+        }
+      } else {
+        const approvers = await prisma.user.findMany({
+          where: { role: 'ADMIN', telegramId: { not: null } }
+        });
+
+        const message = `✈️ *Новая заявка на командировку #${trip.id}*\n\n` +
+          `*Сотрудник:* ${trip.employee?.name || 'Система'}\n` +
+          `*Направление:* ${deptLabel}\n` +
+          `*Пункт назначения:* ${trip.destination}\n` +
+          `*Цель:* ${trip.purpose}\n` +
+          `*Даты:* с ${formatDate(trip.startDate)} по ${formatDate(trip.endDate)} (${calc.daysCount} дн.)\n` +
+          `*Суточные:* ${calc.dailyAllowanceTotal.toLocaleString('ru-RU')} ₸ (${calc.daysCount} дн. × ${calc.dailyAllowanceRate.toLocaleString('ru-RU')} ₸)\n` +
+          (calc.transportCost > 0 ? `*Проезд / билеты:* ${calc.transportCost.toLocaleString('ru-RU')} ₸\n` : '') +
+          (calc.accommodationCost > 0 ? `*Проживание:* ${calc.accommodationCost.toLocaleString('ru-RU')} ₸\n` : '') +
+          `*Итого к выдаче:* *${calc.totalBudget.toLocaleString('ru-RU')} ₸*\n\n` +
+          `👉 Согласовать командировку?`;
+
+        const keyboard = {
+          inline_keyboard: [[
+            { text: 'Одобрить ✅', callback_data: `trip_approve_${trip.id}` },
+            { text: 'Отклонить ❌', callback_data: `trip_reject_${trip.id}` }
+          ]]
+        };
+
+        for (const r of approvers) {
+          if (r.telegramId) {
+            await sendTelegramMessage(r.telegramId, message, { parse_mode: 'Markdown', reply_markup: keyboard });
+          }
         }
       }
     } catch (tgError) {
@@ -213,7 +272,18 @@ export async function PATCH(request: Request) {
 
     const data: any = {};
     if (status !== undefined) data.status = status;
-    if (status === 'APPROVED_BY_DIRECTOR' && !existing.approvedAt) data.approvedAt = new Date();
+    if (status === 'PENDING_APPROVAL' && existing.status === 'PENDING_DEPARTMENT_HEAD') {
+      data.deptHeadApprovedAt = new Date();
+      data.deptHeadName = (user as any).name || 'Руководитель направления';
+    }
+    if (status === 'APPROVED_BY_DIRECTOR') {
+      if (!existing.approvedAt) data.approvedAt = new Date();
+      data.directorApprovedAt = new Date();
+      data.directorName = (user as any).name || 'Быкаев К.Ж.';
+    }
+    if (body.department !== undefined && ['KIPIA', 'ELECTRIC', 'GENERAL'].includes(body.department)) {
+      data.department = body.department;
+    }
     if (orderNumber !== undefined) data.orderNumber = orderNumber ? String(orderNumber).trim() : null;
     if (certificateNumber !== undefined) data.certificateNumber = certificateNumber ? String(certificateNumber).trim() : null;
     if (employeeId !== undefined) data.employeeId = Number(employeeId);
@@ -255,7 +325,18 @@ export async function PATCH(request: Request) {
     }
 
     const isAccountingOrAdmin = ['ADMIN', 'CHIEF_ACCOUNTANT', 'ACCOUNTANT'].includes(user.role);
+    const isMatchingDeptHead = user.role === 'MANAGER' && (user as any).department === existing.department;
 
+    if (status === 'PENDING_APPROVAL' && existing.status === 'PENDING_DEPARTMENT_HEAD') {
+      if (user.role !== 'ADMIN' && !isMatchingDeptHead) {
+        return NextResponse.json({ error: 'Согласовать командировку может только руководитель соответствующего направления или Директор' }, { status: 403 });
+      }
+    }
+    if (status === 'REJECTED' && existing.status === 'PENDING_DEPARTMENT_HEAD') {
+      if (user.role !== 'ADMIN' && !isMatchingDeptHead) {
+        return NextResponse.json({ error: 'Отклонить заявку на этом этапе может только руководитель направления или Директор' }, { status: 403 });
+      }
+    }
     if (status === 'APPROVED_BY_DIRECTOR' && user.role !== 'ADMIN') {
       return NextResponse.json({ error: 'Только Директор может одобрить командировку' }, { status: 403 });
     }

@@ -39,8 +39,10 @@ const PrintTripRequest = forwardRef<HTMLDivElement, PrintTripRequestProps>(({ tr
   ].includes(trip.status);
 
   const approvalDateStr = new Date(
-    trip.approvedAt || trip.updatedAt || trip.createdAt
+    trip.directorApprovedAt || trip.approvedAt || trip.updatedAt || trip.createdAt
   ).toLocaleDateString('ru-RU');
+  const deptLabel =
+    trip.department === 'KIPIA' ? 'КИПиА' : trip.department === 'ELECTRIC' ? 'Электрика' : 'Общие';
 
   const employeeTitle =
     trip.employee?.title ||
@@ -96,6 +98,10 @@ const PrintTripRequest = forwardRef<HTMLDivElement, PrintTripRequestProps>(({ tr
         <div>
           <strong>Проект / объект:</strong>{' '}
           <span style={{ textDecoration: 'underline' }}>{trip.project?.name || 'Общие работы / Вне проекта'}</span>
+        </div>
+        <div>
+          <strong>Направление:</strong>{' '}
+          <span style={{ textDecoration: 'underline' }}>{deptLabel}</span>
         </div>
         <div>
           <strong>Город / страна назначения:</strong>{' '}
@@ -161,7 +167,15 @@ const PrintTripRequest = forwardRef<HTMLDivElement, PrintTripRequestProps>(({ tr
       )}
 
       {/* Блок согласования (без факсимиле, с зеленым штампом после одобрения) */}
-      <div style={{ display: 'flex', flexDirection: 'column', gap: '28px', marginTop: '36px' }}>
+      <div style={{ display: 'flex', flexDirection: 'column', gap: '20px', marginTop: '30px' }}>
+        {(trip.department === 'KIPIA' || trip.department === 'ELECTRIC' || trip.deptHeadName) && (
+          <div>
+            Руководитель направления ({deptLabel}):{' '}
+            {trip.deptHeadApprovedAt
+              ? `✅ Согласовано — ${trip.deptHeadName || 'Руководитель'} (${new Date(trip.deptHeadApprovedAt).toLocaleDateString('ru-RU')})`
+              : '__________________ / _______________ /'}
+          </div>
+        )}
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '16px' }}>
           <div>
             Согласовано: __________________ / Быкаев К.Ж. /
@@ -180,10 +194,10 @@ const PrintTripRequest = forwardRef<HTMLDivElement, PrintTripRequestProps>(({ tr
               }}
             >
               <div style={{ fontWeight: 800, fontSize: '12px', letterSpacing: '0.6px' }}>
-                ОДОБРЕНО ДИРЕКТОРОМ
+                ✅ ОДОБРЕНО ДИРЕКТОРОМ
               </div>
               <div style={{ fontWeight: 700, fontSize: '12px', marginTop: '2px' }}>
-                Быкаев К.Ж.
+                {trip.directorName || 'Быкаев К.Ж.'}
               </div>
               <div style={{ fontSize: '10px', marginTop: '2px' }}>
                 Дата: {approvalDateStr}

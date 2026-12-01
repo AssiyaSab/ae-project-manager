@@ -43,6 +43,7 @@ export default function TripsTab({ currentUser, projects, users }: any) {
   const [tripStart, setTripStart] = useState('');
   const [tripEnd, setTripEnd] = useState('');
   const [tripTransportMode, setTripTransportMode] = useState('Поезд');
+  const [tripDepartment, setTripDepartment] = useState<'KIPIA' | 'ELECTRIC' | 'GENERAL'>('GENERAL');
   const [tripNeedsHousing, setTripNeedsHousing] = useState(false);
   const [tripProject, setTripProject] = useState('');
 
@@ -206,6 +207,7 @@ export default function TripsTab({ currentUser, projects, users }: any) {
           transportCost: 0,
           accommodationCost: 0,
           projectId: tripProject || null,
+          department: tripDepartment,
         }),
       });
       if (!res.ok) {
@@ -213,7 +215,13 @@ export default function TripsTab({ currentUser, projects, users }: any) {
         showToast(err.error || 'Не удалось создать командировку', 'error');
         return;
       }
-      showToast('✅ Заявка на командировку отправлена Директору', 'success');
+      const created = await res.json().catch(() => ({}));
+      showToast(
+        created.status === 'PENDING_DEPARTMENT_HEAD'
+          ? '✅ Заявка отправлена руководителю направления'
+          : '✅ Заявка на командировку отправлена Директору',
+        'success'
+      );
       setTripEmployee(currentUser?.id && currentUser.id > 0 && currentUser.id !== 999 ? String(currentUser.id) : '');
       setTripDest('');
       setTripPurpose('');
@@ -222,6 +230,7 @@ export default function TripsTab({ currentUser, projects, users }: any) {
       setTripTransportMode('Поезд');
       setTripNeedsHousing(false);
       setTripProject('');
+      setTripDepartment('GENERAL');
       fetchData();
     } catch (e) {
       console.error(e);
@@ -426,6 +435,19 @@ export default function TripsTab({ currentUser, projects, users }: any) {
                 </option>
               ))}
             </select>
+
+            <select
+              className="form-select"
+              value={tripDepartment}
+              onChange={(e) => setTripDepartment(e.target.value as any)}
+              required
+              style={{ flex: '1 1 160px' }}
+              title="Направление согласования"
+            >
+              <option value="GENERAL">🏢 Общие</option>
+              <option value="KIPIA">🔧 КИПиА</option>
+              <option value="ELECTRIC">⚡ Электрика</option>
+            </select>
           </div>
 
           {/* Строка 2: Даты, Вид транспорта, Потребность в жилье (без отображения сумм и МРП сотруднику) */}
@@ -500,7 +522,9 @@ export default function TripsTab({ currentUser, projects, users }: any) {
           {trips.map((t) => {
             const displayBudget = t.totalBudget > 0 ? t.totalBudget : t.budget || 0;
             const breakdown = formatBreakdown(t);
+            const deptLabel = t.department === 'KIPIA' ? 'КИПиА' : t.department === 'ELECTRIC' ? 'Электрика' : 'Общие';
             const badgeMap: Record<string, { label: string; bg: string; color: string }> = {
+              PENDING_DEPARTMENT_HEAD: { label: `1. ОЖИДАЕТ РУК. НАПРАВЛЕНИЯ (${deptLabel.toUpperCase()})`, bg: 'rgba(234, 179, 8, 0.2)', color: '#facc15' },
               PENDING_APPROVAL: { label: '1. ОЖИДАЕТ ДИРЕКТОРА', bg: 'rgba(245, 158, 11, 0.2)', color: '#f59e0b' },
               PENDING_BUDGET: { label: '1. ОЖИДАЕТ ДИРЕКТОРА', bg: 'rgba(245, 158, 11, 0.2)', color: '#f59e0b' },
               PENDING: { label: '1. ОЖИДАЕТ ДИРЕКТОРА', bg: 'rgba(245, 158, 11, 0.2)', color: '#f59e0b' },
@@ -517,7 +541,14 @@ export default function TripsTab({ currentUser, projects, users }: any) {
 
             const timelineStages = [
               { label: 'Создана', done: true, date: t.createdAt },
-              { label: 'Одобрена', done: ['APPROVED_BY_DIRECTOR', 'DOCS_READY', 'APPROVED_FOR_PAYMENT', 'APPROVED', 'PAID', 'DOCS_SUBMITTED', 'COMPLETED'].includes(t.status), date: t.approvedAt },
+              ...(t.department === 'KIPIA' || t.department === 'ELECTRIC'
+                ? [{
+                    label: `Согл. ${deptLabel}`,
+                    done: Boolean(t.deptHeadApprovedAt) || ['PENDING_APPROVAL', 'APPROVED_BY_DIRECTOR', 'DOCS_READY', 'APPROVED_FOR_PAYMENT', 'APPROVED', 'PAID', 'DOCS_SUBMITTED', 'COMPLETED'].includes(t.status),
+                    date: t.deptHeadApprovedAt,
+                  }]
+                : []),
+              { label: 'Одобрена', done: ['APPROVED_BY_DIRECTOR', 'DOCS_READY', 'APPROVED_FOR_PAYMENT', 'APPROVED', 'PAID', 'DOCS_SUBMITTED', 'COMPLETED'].includes(t.status), date: t.directorApprovedAt || t.approvedAt },
               { label: 'Принята бухгалтерией', done: ['DOCS_READY', 'APPROVED_FOR_PAYMENT', 'APPROVED', 'PAID', 'DOCS_SUBMITTED', 'COMPLETED'].includes(t.status) },
               { label: 'Оплачена', done: ['PAID', 'DOCS_SUBMITTED', 'COMPLETED'].includes(t.status) },
               { label: 'Документы сданы', done: ['DOCS_SUBMITTED', 'COMPLETED'].includes(t.status) },
@@ -542,6 +573,9 @@ export default function TripsTab({ currentUser, projects, users }: any) {
                     <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
                       <span style={{ fontWeight: 700, fontSize: '0.95rem', color: 'var(--text-primary)' }}>
                         Командировка #{t.id} — {t.employee?.name}
+                      </span>
+                      <span style={{ fontSize: '0.72rem', padding: '2px 8px', borderRadius: '6px', background: t.department === 'KIPIA' ? 'rgba(14, 165, 233, 0.16)' : t.department === 'ELECTRIC' ? 'rgba(245, 158, 11, 0.16)' : 'rgba(100, 116, 139, 0.18)', color: t.department === 'KIPIA' ? '#38bdf8' : t.department === 'ELECTRIC' ? '#fbbf24' : '#cbd5e1', fontWeight: 600 }}>
+                        {t.department === 'KIPIA' ? '🔧 КИПиА' : t.department === 'ELECTRIC' ? '⚡ Электрика' : '🏢 Общие'}
                       </span>
                       {t.project?.name && (
                         <span style={{ fontSize: '0.75rem', padding: '2px 8px', borderRadius: '6px', background: 'rgba(56, 189, 248, 0.14)', color: '#38bdf8', fontWeight: 600 }}>
@@ -636,6 +670,33 @@ export default function TripsTab({ currentUser, projects, users }: any) {
                   </div>
 
                   <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', alignItems: 'center' }}>
+                    {t.status === 'PENDING_DEPARTMENT_HEAD' && (currentUser?.role === 'ADMIN' || (currentUser?.role === 'MANAGER' && currentUser?.department === t.department)) && (
+                      <>
+                        {(() => {
+                          const k = `trip_${t.id}_DEPT_APPROVE`;
+                          const isL = loadingKey === k;
+                          return (
+                            <button
+                              disabled={isL}
+                              onClick={() => updateTripStatus(t.id, 'PENDING_APPROVAL', k)}
+                              className="inline-btn"
+                              style={{ background: 'rgba(16, 185, 129, 0.18)', color: '#10b981', fontWeight: 600 }}
+                            >
+                              {isL ? '⏳ Сохранение...' : `✅ Согласовать (${deptLabel})`}
+                            </button>
+                          );
+                        })()}
+                        <button
+                          disabled={loadingKey === `trip_${t.id}_REJECTED`}
+                          onClick={() => updateTripStatus(t.id, 'REJECTED', `trip_${t.id}_REJECTED`)}
+                          className="inline-btn"
+                          style={{ background: 'rgba(239, 68, 68, 0.14)', color: '#ef4444' }}
+                        >
+                          {loadingKey === `trip_${t.id}_REJECTED` ? '⏳...' : '❌ Отклонить'}
+                        </button>
+                      </>
+                    )}
+
                     {(t.status === 'PENDING_APPROVAL' || t.status === 'PENDING' || t.status === 'PENDING_BUDGET') && currentUser?.role === 'ADMIN' && (
                       <>
                         {(() => {
