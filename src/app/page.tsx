@@ -1135,8 +1135,10 @@ export default function Home() {
             if (['ADMIN', 'CHIEF_ACCOUNTANT', 'ACCOUNTANT', 'MANAGER', 'SUPPLY'].includes(role || '')) {
               navItems.push({ id: 'dashboard', label: '📊 Дашборд' });
             }
-            if (['ADMIN', 'MANAGER', 'CHIEF_ACCOUNTANT'].includes(role || '')) {
+            if (['ADMIN', 'MANAGER', 'CHIEF_ACCOUNTANT', 'SUPPLY'].includes(role || '')) {
               navItems.push({ id: 'forms', label: '➕ Добавить' });
+            }
+            if (['ADMIN', 'MANAGER', 'CHIEF_ACCOUNTANT'].includes(role || '')) {
               navItems.push({ id: 'alerts', label: `⚠️ Алерты (${alerts.filter(a => a.status === 'ACTIVE').length})`, refresh: true });
             }
             if (['ENGINEER', 'ASSEMBLER', 'ACCOUNTANT', 'CHIEF_ACCOUNTANT'].includes(role || '')) {

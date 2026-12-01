@@ -45,7 +45,8 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
-  if (!(await validateManager(request))) {
+  const authUser = await validateAuth(request);
+  if (!authUser || !['ADMIN', 'MANAGER', 'CHIEF_ACCOUNTANT', 'SUPPLY'].includes(authUser.role)) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
   try {
