@@ -42,6 +42,7 @@ interface Task {
   name: string;
   description: string | null;
   status: 'PENDING' | 'IN_PROGRESS' | 'OTK' | 'BLOCKED' | 'DONE';
+  department?: string;
   cost: number | null;
   assignees: User[];
   alerts: { id: number; status: string }[];
@@ -112,6 +113,8 @@ export default function Home() {
   const [taskProjectId, setTaskProjectId] = useState('');
   const [taskAssignedIds, setTaskAssignedIds] = useState<string[]>([]);
   const [taskCost, setTaskCost] = useState('');
+  const [taskDepartment, setTaskDepartment] = useState<'KIPIA' | 'ELECTRIC' | 'GENERAL'>('GENERAL');
+  const [taskDeptFilter, setTaskDeptFilter] = useState<'ALL' | 'KIPIA' | 'ELECTRIC' | 'GENERAL'>('ALL');
 
   // Editing Project State
   const [editingProjectId, setEditingProjectId] = useState<number | null>(null);
@@ -126,6 +129,7 @@ export default function Home() {
   const [editTaskName, setEditTaskName] = useState('');
   const [editTaskDesc, setEditTaskDesc] = useState('');
   const [editTaskStatus, setEditTaskStatus] = useState('');
+  const [editTaskDepartment, setEditTaskDepartment] = useState<'KIPIA' | 'ELECTRIC' | 'GENERAL'>('GENERAL');
   const [editTaskCost, setEditTaskCost] = useState('');
   const [editTaskAssignedIds, setEditTaskAssignedIds] = useState<string[]>([]);
 
@@ -389,6 +393,10 @@ export default function Home() {
           setAdminPassword(savedPassword);
         }
         setShowLoginModal(false);
+        if (u.role === 'MANAGER' && (u.department === 'KIPIA' || u.department === 'ELECTRIC')) {
+          setTaskDeptFilter(u.department);
+          setTaskDepartment(u.department);
+        }
         if (u.role !== 'ADMIN') {
           setActiveTab('my-tasks');
         }
@@ -645,6 +653,7 @@ export default function Home() {
           projectId: taskProjectId,
           name: taskName,
           description: taskDesc,
+          department: taskDepartment,
           assigneeIds: taskAssignedIds.map(Number),
           cost: taskCost ? parseFloat(taskCost) : null
         }),
@@ -654,6 +663,11 @@ export default function Home() {
       setTaskProjectId('');
       setTaskAssignedIds([]);
       setTaskCost('');
+      setTaskDepartment(
+        currentUser?.role === 'MANAGER' && (currentUser.department === 'KIPIA' || currentUser.department === 'ELECTRIC')
+          ? currentUser.department
+          : 'GENERAL'
+      );
       refreshData();
       setActiveTab('dashboard');
     } catch (err) {
@@ -681,6 +695,7 @@ export default function Home() {
     setEditTaskName(task.name);
     setEditTaskDesc(task.description || '');
     setEditTaskStatus(task.status);
+    setEditTaskDepartment((['KIPIA', 'ELECTRIC', 'GENERAL'].includes(task.department || '') ? task.department : 'GENERAL') as 'KIPIA' | 'ELECTRIC' | 'GENERAL');
     setEditTaskCost(task.cost ? task.cost.toString() : '');
     setEditTaskAssignedIds(task.assignees.map(a => a.id.toString()));
   };
@@ -698,6 +713,7 @@ export default function Home() {
           name: editTaskName,
           description: editTaskDesc,
           status: editTaskStatus,
+          department: editTaskDepartment,
           cost: editTaskCost ? parseFloat(editTaskCost) : null,
           assigneeIds: editTaskAssignedIds.map(Number)
         }),
@@ -1090,6 +1106,9 @@ export default function Home() {
   const stats = {
     projectsCount: projects.length,
     activeTasks: projects.reduce((acc, p) => acc + p.tasks.filter(t => t.status !== 'DONE').length, 0),
+    activeKipiaTasks: projects.reduce((acc, p) => acc + p.tasks.filter(t => t.status !== 'DONE' && (t.department || 'GENERAL') === 'KIPIA').length, 0),
+    activeElectricTasks: projects.reduce((acc, p) => acc + p.tasks.filter(t => t.status !== 'DONE' && (t.department || 'GENERAL') === 'ELECTRIC').length, 0),
+    activeGeneralTasks: projects.reduce((acc, p) => acc + p.tasks.filter(t => t.status !== 'DONE' && (t.department || 'GENERAL') === 'GENERAL').length, 0),
     blockedTasks: projects.reduce((acc, p) => acc + p.tasks.filter(t => t.status === 'BLOCKED').length, 0),
     completedTasks: projects.reduce((acc, p) => acc + p.tasks.filter(t => t.status === 'DONE').length, 0),
   };
@@ -1300,6 +1319,37 @@ export default function Home() {
                 </button>
               </div>
 
+              {/* Панель фильтров задач по направлениям */}
+              <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center', marginBottom: '14px', padding: '10px 14px', borderRadius: '10px', background: 'rgba(255,255,255,0.03)', border: '1px solid var(--border-color)' }}>
+                <span style={{ fontSize: '0.8rem', color: 'var(--text-muted)', fontWeight: 600, marginRight: '4px' }}>Раздел задач:</span>
+                {[
+                  { key: 'ALL', label: `Все (${stats.activeTasks})`, color: '#334155' },
+                  { key: 'KIPIA', label: `🔧 КИПиА (${stats.activeKipiaTasks})`, color: '#0ea5e9' },
+                  { key: 'ELECTRIC', label: `⚡ Электрика (${stats.activeElectricTasks})`, color: '#f59e0b' },
+                  { key: 'GENERAL', label: `🏢 Общее (${stats.activeGeneralTasks})`, color: '#8b5cf6' },
+                ].map((tab) => {
+                  const active = taskDeptFilter === tab.key;
+                  return (
+                    <button
+                      key={tab.key}
+                      type="button"
+                      onClick={() => setTaskDeptFilter(tab.key as any)}
+                      className="inline-btn"
+                      style={{
+                        padding: '5px 12px',
+                        fontSize: '0.78rem',
+                        fontWeight: 600,
+                        background: active ? tab.color : 'var(--bg-card)',
+                        color: active ? '#fff' : 'var(--text-primary)',
+                        border: active ? `1px solid ${tab.color}` : '1px solid var(--border-color)',
+                      }}
+                    >
+                      {tab.label}
+                    </button>
+                  );
+                })}
+              </div>
+
               {/* Stats row */}
               <section className="stats-grid">
                 <div className="stat-card">
@@ -1309,6 +1359,9 @@ export default function Home() {
                 <div className="stat-card">
                   <span className="stat-value cyan">{stats.activeTasks}</span>
                   <span className="stat-label">Активных задач</span>
+                  <span style={{ fontSize: '0.72rem', color: 'var(--text-muted)', marginTop: '4px' }}>
+                    🔧 {stats.activeKipiaTasks} • ⚡ {stats.activeElectricTasks} • 🏢 {stats.activeGeneralTasks}
+                  </span>
                 </div>
                 <div className="stat-card">
                   <span className="stat-value red">{stats.blockedTasks}</span>
@@ -1544,180 +1597,244 @@ export default function Home() {
                           </div>
 
                           <div className="tasks-list">
-                            {project.tasks.map((task) => {
-                              const isTaskEditing = editingTaskId === task.id;
-                              return (
-                                <div key={task.id} className="task-item">
-                                  {isTaskEditing ? (
-                                    <form onSubmit={handleSaveTaskEdit} style={{ display: 'flex', flexDirection: 'column', gap: '8px', width: '100%' }}>
-                                      <div className="form-group" style={{ marginBottom: '0px' }}>
-                                        <label className="form-label" style={{ fontSize: '0.75rem' }}>Название задачи</label>
-                                        <input 
-                                          type="text" 
-                                          className="form-input" 
-                                          style={{ padding: '6px 10px', fontSize: '0.82rem' }}
-                                          value={editTaskName}
-                                          onChange={(e) => setEditTaskName(e.target.value)}
-                                          required 
-                                        />
-                                      </div>
-                                      <div className="form-group" style={{ marginBottom: '0px' }}>
-                                        <label className="form-label" style={{ fontSize: '0.75rem' }}>Описание</label>
-                                        <textarea 
-                                          className="form-textarea" 
-                                          style={{ padding: '6px 10px', fontSize: '0.82rem' }}
-                                          rows={2}
-                                          value={editTaskDesc}
-                                          onChange={(e) => setEditTaskDesc(e.target.value)}
-                                        />
-                                      </div>
-                                      <div style={{ display: 'flex', gap: '8px' }}>
-                                        <div className="form-group" style={{ flex: 1, marginBottom: '0px' }}>
-                                          <label className="form-label" style={{ fontSize: '0.75rem' }}>Стоимость (₸)</label>
-                                          <input 
-                                            type="number" 
-                                            className="form-input" 
-                                            style={{ padding: '6px 10px', fontSize: '0.82rem' }}
-                                            value={editTaskCost}
-                                            onChange={(e) => setEditTaskCost(e.target.value)}
-                                          />
-                                        </div>
-                                        <div className="form-group" style={{ flex: 1, marginBottom: '0px' }}>
-                                          <label className="form-label" style={{ fontSize: '0.75rem' }}>Статус</label>
-                                          <select 
-                                            className="form-select" 
-                                            style={{ padding: '6px 10px', fontSize: '0.82rem' }}
-                                            value={editTaskStatus}
-                                            onChange={(e) => setEditTaskStatus(e.target.value)}
-                                          >
-                                            <option value="PENDING">Ожидает</option>
-                                            <option value="IN_PROGRESS">В работе</option>
-                                            <option value="OTK">В ОТК</option>
-                                            <option value="BLOCKED">Блок</option>
-                                            <option value="DONE">Готово</option>
-                                          </select>
-                                        </div>
-                                      </div>
-                                      <div className="form-group" style={{ marginBottom: '0px' }}>
-                                        <label className="form-label" style={{ fontSize: '0.75rem' }}>Исполнители</label>
-                                        <div style={{
-                                          display: 'flex',
-                                          flexDirection: 'column',
-                                          gap: '6px',
-                                          maxHeight: '120px',
-                                          overflowY: 'auto',
-                                          padding: '8px',
-                                          background: 'rgba(255,255,255,0.03)',
-                                          border: '1px solid var(--border-color)',
-                                          borderRadius: '6px'
-                                        }}>
-                                          {users.filter(u => u.isActive && u.role !== 'ADMIN').map(u => {
-                                            const isChecked = editTaskAssignedIds.includes(u.id.toString());
-                                            return (
-                                              <label key={u.id} style={{ display: 'flex', alignItems: 'center', gap: '6px', cursor: 'pointer', fontSize: '0.8rem' }}>
-                                                <input 
-                                                  type="checkbox"
-                                                  checked={isChecked}
-                                                  style={{ width: '14px', height: '14px', cursor: 'pointer' }}
-                                                  onChange={(e) => {
-                                                    if (e.target.checked) {
-                                                      setEditTaskAssignedIds([...editTaskAssignedIds, u.id.toString()]);
-                                                    } else {
-                                                      setEditTaskAssignedIds(editTaskAssignedIds.filter(id => id !== u.id.toString()));
-                                                    }
-                                                  }}
-                                                />
-                                                <span>{u.name} <span style={{ color: 'var(--text-muted)', fontSize: '0.75rem' }}>({u.title || (u.role === 'ENGINEER' ? 'Инженер' : 'Сборщик')})</span></span>
-                                              </label>
-                                            );
-                                          })}
-                                          {users.filter(u => u.isActive && u.role !== 'ADMIN').length === 0 && (
-                                            <div style={{ color: 'var(--text-muted)', fontSize: '0.75rem' }}>Нет сотрудников.</div>
-                                          )}
-                                        </div>
-                                      </div>
-                                      <div style={{ display: 'flex', gap: '6px', marginTop: '4px' }}>
-                                        <button type="submit" className="inline-btn" style={{ flex: 1, background: 'var(--accent-cyan)', color: '#000', borderColor: 'var(--accent-cyan)', padding: '4px' }}>Сохранить</button>
-                                        <button type="button" className="inline-btn" style={{ flex: 1, padding: '4px' }} onClick={() => setEditingTaskId(null)}>Отмена</button>
-                                      </div>
-                                    </form>
-                                  ) : (
-                                    <>
-                                      <div className="task-header">
-                                        <span className="task-title" style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                                          {task.name}
-                                          {currentUser?.role === 'ADMIN' && (
-                                            <>
-                                              <button 
-                                                onClick={() => startEditingTask(task)}
-                                                style={{ background: 'transparent', border: 'none', cursor: 'pointer', fontSize: '0.8rem', opacity: 0.6 }}
-                                                title="Редактировать задачу"
-                                              >
-                                                ✏️
-                                              </button>
-                                              <button 
-                                                onClick={() => handleDeleteTask(task.id)}
-                                                style={{ background: 'transparent', border: 'none', cursor: 'pointer', fontSize: '0.8rem', opacity: 0.6 }}
-                                                title="Удалить задачу"
-                                              >
-                                                🗑️
-                                              </button>
-                                            </>
-                                          )}
-                                        </span>
-                                        <span className={`badge ${task.status.toLowerCase()}`}>
-                                          {task.status === 'PENDING' && 'Ожидает'}
-                                          {task.status === 'IN_PROGRESS' && 'В работе'}
-                                          {task.status === 'OTK' && 'В ОТК'}
-                                          {task.status === 'BLOCKED' && 'Блок'}
-                                          {task.status === 'DONE' && 'Готово'}
-                                        </span>
-                                      </div>
-                                      {task.description && (
-                                        <p style={{ fontSize: '0.8rem', color: 'var(--text-muted)', margin: '4px 0 6px 0' }}>{task.description}</p>
-                                      )}
-                                      <div className="task-meta">
-                                        <span style={{ display: 'flex', flexWrap: 'wrap', gap: '4px', alignItems: 'center' }}>
-                                          Исполнители: 
-                                          {task.assignees && task.assignees.length > 0 ? (
-                                            task.assignees.map(a => (
-                                              <span 
-                                                key={a.id} 
-                                                className="badge done" 
-                                                style={{ fontSize: '0.72rem', background: 'rgba(255,255,255,0.06)', border: '1px solid var(--border-color)', color: 'var(--text-primary)', padding: '2px 6px' }}
-                                                title={a.title || a.role}
-                                              >
-                                                👤 {a.name}
-                                              </span>
-                                            ))
-                                          ) : (
-                                            <span style={{ color: 'var(--text-muted)' }}>Не назначен</span>
-                                          )}
-                                        </span>
-                                      </div>
-                                      {task.cost !== null && (
-                                        <div style={{ fontSize: '0.78rem', color: 'var(--text-secondary)', display: 'flex', justifyContent: 'space-between', marginTop: '2px' }}>
-                                          <span>Затраты на задачу:</span>
-                                          <span style={{ fontWeight: 600, color: 'var(--text-primary)' }}>{task.cost.toLocaleString('ru-RU')} ₸</span>
-                                        </div>
-                                      )}
-                                      
-                                      {/* Alert text inside task card */}
-                                      {task.status === 'BLOCKED' && task.alerts.some(a => a.status === 'ACTIVE') && (
-                                        <div style={{ color: '#ff3344', fontSize: '0.8rem', marginTop: '6px', fontWeight: 600 }}>
-                                          ⚠️ Заблокировано: {alerts.find(a => a.taskId === task.id && a.status === 'ACTIVE')?.text || 'Не указано'}
-                                        </div>
-                                      )}
-                                    </>
+                            {(() => {
+                              const filteredTasks = taskDeptFilter === 'ALL'
+                                ? project.tasks
+                                : project.tasks.filter((t) => (t.department || 'GENERAL') === taskDeptFilter);
+
+                              if (project.tasks.length === 0) {
+                                return (
+                                  <span style={{ fontSize: '0.85rem', color: 'var(--text-muted)', textAlign: 'center' }}>
+                                    Задач пока нет.
+                                  </span>
+                                );
+                              }
+
+                              if (filteredTasks.length === 0) {
+                                return (
+                                  <span style={{ fontSize: '0.82rem', color: 'var(--text-muted)', textAlign: 'center', padding: '6px 0' }}>
+                                    Нет задач в выбранном разделе.
+                                  </span>
+                                );
+                              }
+
+                              const deptGroups: { key: string; title: string; color: string; items: Task[] }[] =
+                                taskDeptFilter === 'ALL'
+                                  ? [
+                                      { key: 'KIPIA', title: '🔧 КИПиА', color: '#38bdf8', items: filteredTasks.filter(t => (t.department || 'GENERAL') === 'KIPIA') },
+                                      { key: 'ELECTRIC', title: '⚡ Электрика', color: '#fbbf24', items: filteredTasks.filter(t => (t.department || 'GENERAL') === 'ELECTRIC') },
+                                      { key: 'GENERAL', title: '🏢 Общее', color: '#a78bfa', items: filteredTasks.filter(t => (t.department || 'GENERAL') === 'GENERAL') },
+                                    ].filter((g) => g.items.length > 0)
+                                  : [
+                                      {
+                                        key: taskDeptFilter,
+                                        title: taskDeptFilter === 'KIPIA' ? '🔧 КИПиА' : taskDeptFilter === 'ELECTRIC' ? '⚡ Электрика' : '🏢 Общее',
+                                        color: taskDeptFilter === 'KIPIA' ? '#38bdf8' : taskDeptFilter === 'ELECTRIC' ? '#fbbf24' : '#a78bfa',
+                                        items: filteredTasks,
+                                      },
+                                    ];
+
+                              return deptGroups.map((group) => (
+                                <div key={group.key} style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                                  {taskDeptFilter === 'ALL' && (
+                                    <div style={{ fontSize: '0.74rem', fontWeight: 700, color: group.color, marginTop: '4px', paddingBottom: '2px', borderBottom: '1px dashed var(--border-color)' }}>
+                                      {group.title} ({group.items.length})
+                                    </div>
                                   )}
+                                  {group.items.map((task) => {
+                                    const isTaskEditing = editingTaskId === task.id;
+                                    const tDept = (task.department || 'GENERAL') as 'KIPIA' | 'ELECTRIC' | 'GENERAL';
+                                    const tDeptBadge = tDept === 'KIPIA'
+                                      ? { label: 'КИПиА', color: '#38bdf8', bg: 'rgba(14, 165, 233, 0.16)' }
+                                      : tDept === 'ELECTRIC'
+                                        ? { label: 'Электрика', color: '#fbbf24', bg: 'rgba(245, 158, 11, 0.16)' }
+                                        : { label: 'Общее', color: '#a78bfa', bg: 'rgba(139, 92, 246, 0.16)' };
+                                    return (
+                                      <div key={task.id} className="task-item">
+                                        {isTaskEditing ? (
+                                          <form onSubmit={handleSaveTaskEdit} style={{ display: 'flex', flexDirection: 'column', gap: '8px', width: '100%' }}>
+                                            <div className="form-group" style={{ marginBottom: '0px' }}>
+                                              <label className="form-label" style={{ fontSize: '0.75rem' }}>Название задачи</label>
+                                              <input 
+                                                type="text" 
+                                                className="form-input" 
+                                                style={{ padding: '6px 10px', fontSize: '0.82rem' }}
+                                                value={editTaskName}
+                                                onChange={(e) => setEditTaskName(e.target.value)}
+                                                required 
+                                              />
+                                            </div>
+                                            <div className="form-group" style={{ marginBottom: '0px' }}>
+                                              <label className="form-label" style={{ fontSize: '0.75rem' }}>Описание</label>
+                                              <textarea 
+                                                className="form-textarea" 
+                                                style={{ padding: '6px 10px', fontSize: '0.82rem' }}
+                                                rows={2}
+                                                value={editTaskDesc}
+                                                onChange={(e) => setEditTaskDesc(e.target.value)}
+                                              />
+                                            </div>
+                                            <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                                              <div className="form-group" style={{ flex: 1, marginBottom: '0px' }}>
+                                                <label className="form-label" style={{ fontSize: '0.75rem' }}>Раздел</label>
+                                                <select
+                                                  className="form-select"
+                                                  style={{ padding: '6px 10px', fontSize: '0.82rem' }}
+                                                  value={editTaskDepartment}
+                                                  onChange={(e) => setEditTaskDepartment(e.target.value as any)}
+                                                >
+                                                  <option value="KIPIA">🔧 КИПиА</option>
+                                                  <option value="ELECTRIC">⚡ Электрика</option>
+                                                  <option value="GENERAL">🏢 Общее</option>
+                                                </select>
+                                              </div>
+                                              <div className="form-group" style={{ flex: 1, marginBottom: '0px' }}>
+                                                <label className="form-label" style={{ fontSize: '0.75rem' }}>Стоимость (₸)</label>
+                                                <input 
+                                                  type="number" 
+                                                  className="form-input" 
+                                                  style={{ padding: '6px 10px', fontSize: '0.82rem' }}
+                                                  value={editTaskCost}
+                                                  onChange={(e) => setEditTaskCost(e.target.value)}
+                                                />
+                                              </div>
+                                              <div className="form-group" style={{ flex: 1, marginBottom: '0px' }}>
+                                                <label className="form-label" style={{ fontSize: '0.75rem' }}>Статус</label>
+                                                <select 
+                                                  className="form-select" 
+                                                  style={{ padding: '6px 10px', fontSize: '0.82rem' }}
+                                                  value={editTaskStatus}
+                                                  onChange={(e) => setEditTaskStatus(e.target.value)}
+                                                >
+                                                  <option value="PENDING">Ожидает</option>
+                                                  <option value="IN_PROGRESS">В работе</option>
+                                                  <option value="OTK">В ОТК</option>
+                                                  <option value="BLOCKED">Блок</option>
+                                                  <option value="DONE">Готово</option>
+                                                </select>
+                                              </div>
+                                            </div>
+                                            <div className="form-group" style={{ marginBottom: '0px' }}>
+                                              <label className="form-label" style={{ fontSize: '0.75rem' }}>Исполнители</label>
+                                              <div style={{
+                                                display: 'flex',
+                                                flexDirection: 'column',
+                                                gap: '6px',
+                                                maxHeight: '120px',
+                                                overflowY: 'auto',
+                                                padding: '8px',
+                                                background: 'rgba(255,255,255,0.03)',
+                                                border: '1px solid var(--border-color)',
+                                                borderRadius: '6px'
+                                              }}>
+                                                {users.filter(u => u.isActive && u.role !== 'ADMIN').map(u => {
+                                                  const isChecked = editTaskAssignedIds.includes(u.id.toString());
+                                                  return (
+                                                    <label key={u.id} style={{ display: 'flex', alignItems: 'center', gap: '6px', cursor: 'pointer', fontSize: '0.8rem' }}>
+                                                      <input 
+                                                        type="checkbox"
+                                                        checked={isChecked}
+                                                        style={{ width: '14px', height: '14px', cursor: 'pointer' }}
+                                                        onChange={(e) => {
+                                                          if (e.target.checked) {
+                                                            setEditTaskAssignedIds([...editTaskAssignedIds, u.id.toString()]);
+                                                          } else {
+                                                            setEditTaskAssignedIds(editTaskAssignedIds.filter(id => id !== u.id.toString()));
+                                                          }
+                                                        }}
+                                                      />
+                                                      <span>{u.name} <span style={{ color: 'var(--text-muted)', fontSize: '0.75rem' }}>({u.title || (u.role === 'ENGINEER' ? 'Инженер' : 'Сборщик')})</span></span>
+                                                    </label>
+                                                  );
+                                                })}
+                                                {users.filter(u => u.isActive && u.role !== 'ADMIN').length === 0 && (
+                                                  <div style={{ color: 'var(--text-muted)', fontSize: '0.75rem' }}>Нет сотрудников.</div>
+                                                )}
+                                              </div>
+                                            </div>
+                                            <div style={{ display: 'flex', gap: '6px', marginTop: '4px' }}>
+                                              <button type="submit" className="inline-btn" style={{ flex: 1, background: 'var(--accent-cyan)', color: '#000', borderColor: 'var(--accent-cyan)', padding: '4px' }}>Сохранить</button>
+                                              <button type="button" className="inline-btn" style={{ flex: 1, padding: '4px' }} onClick={() => setEditingTaskId(null)}>Отмена</button>
+                                            </div>
+                                          </form>
+                                        ) : (
+                                          <>
+                                            <div className="task-header">
+                                              <span className="task-title" style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+                                                {task.name}
+                                                <span style={{ fontSize: '0.68rem', padding: '1px 7px', borderRadius: '5px', background: tDeptBadge.bg, color: tDeptBadge.color, fontWeight: 700 }}>
+                                                  {tDeptBadge.label}
+                                                </span>
+                                                {currentUser?.role === 'ADMIN' && (
+                                                  <>
+                                                    <button 
+                                                      onClick={() => startEditingTask(task)}
+                                                      style={{ background: 'transparent', border: 'none', cursor: 'pointer', fontSize: '0.8rem', opacity: 0.6 }}
+                                                      title="Редактировать задачу"
+                                                    >
+                                                      ✏️
+                                                    </button>
+                                                    <button 
+                                                      onClick={() => handleDeleteTask(task.id)}
+                                                      style={{ background: 'transparent', border: 'none', cursor: 'pointer', fontSize: '0.8rem', opacity: 0.6 }}
+                                                      title="Удалить задачу"
+                                                    >
+                                                      🗑️
+                                                    </button>
+                                                  </>
+                                                )}
+                                              </span>
+                                              <span className={`badge ${task.status.toLowerCase()}`}>
+                                                {task.status === 'PENDING' && 'Ожидает'}
+                                                {task.status === 'IN_PROGRESS' && 'В работе'}
+                                                {task.status === 'OTK' && 'В ОТК'}
+                                                {task.status === 'BLOCKED' && 'Блок'}
+                                                {task.status === 'DONE' && 'Готово'}
+                                              </span>
+                                            </div>
+                                            {task.description && (
+                                              <p style={{ fontSize: '0.8rem', color: 'var(--text-muted)', margin: '4px 0 6px 0' }}>{task.description}</p>
+                                            )}
+                                            <div className="task-meta">
+                                              <span style={{ display: 'flex', flexWrap: 'wrap', gap: '4px', alignItems: 'center' }}>
+                                                Исполнители: 
+                                                {task.assignees && task.assignees.length > 0 ? (
+                                                  task.assignees.map(a => (
+                                                    <span 
+                                                      key={a.id} 
+                                                      className="badge done" 
+                                                      style={{ fontSize: '0.72rem', background: 'rgba(255,255,255,0.06)', border: '1px solid var(--border-color)', color: 'var(--text-primary)', padding: '2px 6px' }}
+                                                      title={a.title || a.role}
+                                                    >
+                                                      👤 {a.name}
+                                                    </span>
+                                                  ))
+                                                ) : (
+                                                  <span style={{ color: 'var(--text-muted)' }}>Не назначен</span>
+                                                )}
+                                              </span>
+                                            </div>
+                                            {task.cost !== null && (
+                                              <div style={{ fontSize: '0.78rem', color: 'var(--text-secondary)', display: 'flex', justifyContent: 'space-between', marginTop: '2px' }}>
+                                                <span>Затраты на задачу:</span>
+                                                <span style={{ fontWeight: 600, color: 'var(--text-primary)' }}>{task.cost.toLocaleString('ru-RU')} ₸</span>
+                                              </div>
+                                            )}
+                                            
+                                            {/* Alert text inside task card */}
+                                            {task.status === 'BLOCKED' && task.alerts.some(a => a.status === 'ACTIVE') && (
+                                              <div style={{ color: '#ff3344', fontSize: '0.8rem', marginTop: '6px', fontWeight: 600 }}>
+                                                ⚠️ Заблокировано: {alerts.find(a => a.taskId === task.id && a.status === 'ACTIVE')?.text || 'Не указано'}
+                                              </div>
+                                            )}
+                                          </>
+                                        )}
+                                      </div>
+                                    );
+                                  })}
                                 </div>
-                              );
-                            })}
-                            {project.tasks.length === 0 && (
-                              <span style={{ fontSize: '0.85rem', color: 'var(--text-muted)', textAlign: 'center' }}>
-                                Задач пока нет.
-                              </span>
-                            )}
+                              ));
+                            })()}
                           </div>
 
                           {activePurchases.length > 0 && (
@@ -1836,6 +1953,34 @@ export default function Home() {
                         <option key={p.id} value={p.id}>{p.name}</option>
                       ))}
                     </select>
+                  </div>
+                  <div className="form-group">
+                    <label className="form-label">Раздел задачи</label>
+                    <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                      {[
+                        { key: 'KIPIA', label: '🔧 КИПиА', color: '#0ea5e9' },
+                        { key: 'ELECTRIC', label: '⚡ Электрика', color: '#f59e0b' },
+                        { key: 'GENERAL', label: '🏢 Общее', color: '#8b5cf6' },
+                      ].map((opt) => (
+                        <button
+                          key={opt.key}
+                          type="button"
+                          onClick={() => setTaskDepartment(opt.key as any)}
+                          className="inline-btn"
+                          style={{
+                            flex: 1,
+                            padding: '8px 10px',
+                            fontSize: '0.82rem',
+                            fontWeight: 600,
+                            background: taskDepartment === opt.key ? opt.color : 'rgba(255,255,255,0.04)',
+                            color: taskDepartment === opt.key ? '#fff' : 'var(--text-primary)',
+                            border: taskDepartment === opt.key ? `1px solid ${opt.color}` : '1px solid var(--border-color)',
+                          }}
+                        >
+                          {opt.label}
+                        </button>
+                      ))}
+                    </div>
                   </div>
                   <div className="form-group">
                     <label className="form-label">Название задачи</label>

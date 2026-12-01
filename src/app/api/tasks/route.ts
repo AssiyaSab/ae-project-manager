@@ -54,16 +54,26 @@ export async function POST(request: Request) {
   }
   try {
     const body = await request.json();
-    const { projectId, name, description, status, assigneeIds, cost } = body;
+    const { projectId, name, description, status, assigneeIds, cost, department } = body;
     if (!projectId || !name) {
       return NextResponse.json({ error: 'projectId and name are required' }, { status: 400 });
     }
+    const authDept = (authUser as any).department;
+    const defaultDept =
+      authUser.role === 'MANAGER' && ['KIPIA', 'ELECTRIC'].includes(authDept || '')
+        ? authDept
+        : 'GENERAL';
+    const taskDepartment = ['KIPIA', 'ELECTRIC', 'GENERAL'].includes(department)
+      ? department
+      : defaultDept;
+
     const task = await prisma.task.create({
       data: {
         projectId: Number(projectId),
         name,
         description,
         status: status || 'PENDING',
+        department: taskDepartment,
         cost: cost ? parseFloat(cost) : null,
         ...(assigneeIds && { assignees: { connect: assigneeIds.map((id: number) => ({ id: Number(id) })) } }),
       },
@@ -108,12 +118,18 @@ export async function POST(request: Request) {
 export async function PATCH(request: Request) {
   try {
     const body = await request.json();
-    const { taskId, name, description, status, assigneeIds, cost } = body;
+    const { taskId, name, description, status, assigneeIds, cost, department } = body;
     if (!taskId) {
       return NextResponse.json({ error: 'taskId is required' }, { status: 400 });
     }
 
-    const isOnlyStatusUpdate = status !== undefined && name === undefined && description === undefined && assigneeIds === undefined && cost === undefined;
+    const isOnlyStatusUpdate =
+      status !== undefined &&
+      name === undefined &&
+      description === undefined &&
+      assigneeIds === undefined &&
+      cost === undefined &&
+      department === undefined;
     if (!isOnlyStatusUpdate && !(await validateManager(request))) {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     }
@@ -132,6 +148,7 @@ export async function PATCH(request: Request) {
         ...(name !== undefined && { name }),
         ...(description !== undefined && { description }),
         ...(status !== undefined && { status }),
+        ...(department !== undefined && ['KIPIA', 'ELECTRIC', 'GENERAL'].includes(department) && { department }),
         ...(cost !== undefined && { cost: cost ? parseFloat(cost) : null }),
         ...(assigneeIds !== undefined && { assignees: { set: assigneeIds.map((id: number) => ({ id: Number(id) })) } }),
       },

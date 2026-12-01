@@ -58,6 +58,7 @@ model Task {
   name             String
   description      String?
   status           String            // "PENDING" | "IN_PROGRESS" | "OTK" | "BLOCKED" | "DONE"
+  department       String            @default("GENERAL") // "KIPIA" | "ELECTRIC" | "GENERAL"
   cost             Float?            // Фактические затраты на эту конкретную задачу
   assignees        User[]
   alerts           Alert[]

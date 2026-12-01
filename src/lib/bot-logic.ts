@@ -1819,6 +1819,7 @@ export async function handleIncomingBotMessage(
                 name: `✈️ Согласовать командировку #${trip.id} (${deptLabel}): ${user.name}`,
                 description: `Направление: ${deptLabel}\nМаршрут: ${trip.destination}\nДаты: с ${formatDate(trip.startDate)} по ${formatDate(trip.endDate)}`,
                 status: 'IN_PROGRESS',
+                department: dept,
                 assignees: { connect: deptHeads.map((u) => ({ id: u.id })) },
               },
             });
