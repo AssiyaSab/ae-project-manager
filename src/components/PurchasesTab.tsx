@@ -109,6 +109,11 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
   const [deliveryNoteUrl, setDeliveryNoteUrl] = useState('');
   const [deliveryWaybillNumber, setDeliveryWaybillNumber] = useState('');
   const [deliveryItemQtys, setDeliveryItemQtys] = useState<Record<number, string>>({});
+  const [actModalPurchase, setActModalPurchase] = useState<any>(null);
+  const [actFileUrl, setActFileUrl] = useState('');
+  const [actNumber, setActNumber] = useState('');
+  const [actIsEdo, setActIsEdo] = useState(false);
+  const [isUploadingAct, setIsUploadingAct] = useState(false);
   const [inTransitModalPurchase, setInTransitModalPurchase] = useState<any>(null);
   const [expectedDeliveryDate, setExpectedDeliveryDate] = useState('');
   const [inlineDeliveryDates, setInlineDeliveryDates] = useState<Record<number, string>>({});
@@ -781,6 +786,49 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
     }
   };
 
+  const openActModal = (p: any) => {
+    setActModalPurchase(p);
+    setActFileUrl(p.actFileUrl || '');
+    setActNumber(p.actNumber || '');
+    setActIsEdo(Boolean(p.actIsEdo));
+  };
+
+  const submitServiceAct = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!actModalPurchase) return;
+    if (!actFileUrl.trim() && !actIsEdo) {
+      showToast('Прикрепите скан/фото АВР или отметьте «АВР подписан по ЭДО»', 'error');
+      return;
+    }
+    const k = `pur_${actModalPurchase.id}_ACCEPT_ACT`;
+    setLoadingKey(k);
+    try {
+      const res = await fetch('/api/purchases', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json', ...getAuthHeaders() },
+        body: JSON.stringify({
+          id: actModalPurchase.id,
+          action: 'ACCEPT_SERVICE_ACT',
+          actFileUrl: actFileUrl.trim() || null,
+          actNumber: actNumber.trim() || null,
+          actIsEdo,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || 'Ошибка приемки услуги');
+      showToast('✅ Услуга принята по АВР!', 'success');
+      setActModalPurchase(null);
+      setActFileUrl('');
+      setActNumber('');
+      setActIsEdo(false);
+      await fetchData();
+    } catch (err: any) {
+      showToast(err.message || 'Не удалось подтвердить приемку услуги', 'error');
+    } finally {
+      setLoadingKey(null);
+    }
+  };
+
   const handleDeletePurchase = async (id: number) => {
     if (!window.confirm('Вы уверены, что хотите удалить заявку?')) return;
     try {
@@ -845,8 +893,13 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
         bg = 'rgba(168, 85, 247, 0.2)';
         color = '#c084fc';
         break;
+      case 'AWAITING_ACT':
+        text = '5. ОПЛАЧЕНО / ОЖИДАЕТ АВР';
+        bg = 'rgba(245, 158, 11, 0.22)';
+        color = '#fbbf24';
+        break;
       case 'COMPLETED':
-        text = '✅ УСЛУГА ОПЛАЧЕНА / ВЫПОЛНЕНА';
+        text = '✅ ПРИНЯТО ПО АВР';
         bg = 'rgba(16, 185, 129, 0.22)';
         color = '#34d399';
         break;
@@ -1092,6 +1145,52 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
                   {opt.label}
                 </button>
               ))}
+            </div>
+          </div>
+
+          <div style={{ flex: '0 1 220px' }}>
+            <label style={{ display: 'block', fontSize: '0.8rem', color: 'var(--text-muted)', marginBottom: '5px' }}>
+              Тип заявки
+            </label>
+            <div style={{ display: 'flex', gap: '4px', background: 'rgba(255,255,255,0.04)', padding: '3px', borderRadius: '8px', border: '1px solid rgba(255,255,255,0.08)', height: '42px', alignItems: 'center' }}>
+              <button
+                type="button"
+                onClick={() => setIsService(false)}
+                style={{
+                  flex: 1,
+                  height: '100%',
+                  border: 'none',
+                  borderRadius: '6px',
+                  cursor: 'pointer',
+                  fontSize: '0.75rem',
+                  fontWeight: 600,
+                  background: !isService ? '#3b82f6' : 'transparent',
+                  color: !isService ? '#fff' : 'var(--text-muted)',
+                  whiteSpace: 'nowrap',
+                  padding: '0 8px'
+                }}
+              >
+                📦 ТМЦ
+              </button>
+              <button
+                type="button"
+                onClick={() => setIsService(true)}
+                style={{
+                  flex: 1,
+                  height: '100%',
+                  border: 'none',
+                  borderRadius: '6px',
+                  cursor: 'pointer',
+                  fontSize: '0.75rem',
+                  fontWeight: 600,
+                  background: isService ? '#f59e0b' : 'transparent',
+                  color: isService ? '#fff' : 'var(--text-muted)',
+                  whiteSpace: 'nowrap',
+                  padding: '0 8px'
+                }}
+              >
+                🛠️ Услуга
+              </button>
             </div>
           </div>
 
@@ -2017,7 +2116,11 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
                       if (p.approvedAt) steps.push(`Утверждена ${fmtShort(p.approvedAt)}`);
                       if (p.paidAt) steps.push(`Оплачена ${fmtShort(p.paidAt)}`);
                       if (p.inTransitAt) steps.push(`В пути ${fmtShort(p.inTransitAt)}`);
-                      if (p.deliveredAt) steps.push(`Принята ${fmtShort(p.deliveredAt)}`);
+                      if (p.actAcceptedAt) {
+                        steps.push(`Принято (АВР) ${fmtShort(p.actAcceptedAt)}`);
+                      } else if (p.deliveredAt) {
+                        steps.push(`Принята ${fmtShort(p.deliveredAt)}`);
+                      }
                       if (steps.length === 0) return null;
                       return (
                         <div style={{ marginTop: '7px', fontSize: '0.71rem', color: '#94a3b8', lineHeight: 1.4 }}>
@@ -2122,6 +2225,20 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
                         >
                           🚚 Накладная
                         </button>
+                      ) : null}
+                      {p.actFileUrl ? (
+                        <button
+                          type="button"
+                          onClick={() => setPreviewFile({ url: formatTelegramOrFileUrl(p.actFileUrl), title: `📄 АВР (Услуга #${p.id})${p.actNumber ? ` №${p.actNumber}` : ''}` })}
+                          className="inline-btn"
+                          style={{ background: 'rgba(16, 185, 129, 0.16)', color: '#34d399', fontSize: '0.73rem', padding: '3px 8px' }}
+                        >
+                          📄 АВР {p.actNumber ? `№${p.actNumber}` : ''}
+                        </button>
+                      ) : p.actIsEdo ? (
+                        <span style={{ fontSize: '0.72rem', color: '#34d399', background: 'rgba(16, 185, 129, 0.12)', padding: '3px 8px', borderRadius: '6px', border: '1px solid rgba(16, 185, 129, 0.3)' }}>
+                          📡 АВР (ЭДО{p.actNumber ? ` №${p.actNumber}` : ''})
+                        </span>
                       ) : null}
                     </div>
                   </td>
@@ -2352,6 +2469,24 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
                         >
                           📥 Принять на склад
                         </button>
+                      )}
+
+                      {/* 7.5. SERVICE AVR ACCEPTANCE (Strictly requester or ADMIN) */}
+                      {p.status === 'AWAITING_ACT' && (
+                        (currentUser?.id === p.requesterId || role === 'ADMIN') ? (
+                          <button
+                            onClick={() => openActModal(p)}
+                            className="inline-btn"
+                            style={{ background: '#10b981', color: '#fff', fontWeight: 600 }}
+                            title="Прикрепить Акт выполненных работ (АВР) или отметить подписание по ЭДО"
+                          >
+                            📄 Принять услугу (Прикрепить АВР)
+                          </button>
+                        ) : (
+                          <span style={{ fontSize: '0.76rem', color: '#fbbf24', padding: '4px 8px', borderRadius: '6px', background: 'rgba(245, 158, 11, 0.1)', border: '1px solid rgba(245, 158, 11, 0.25)' }}>
+                            ⏳ Ожидает подписания АВР заявителем ({p.requester?.name || 'сотрудником'})
+                          </span>
+                        )
                       )}
 
                       {/* 8. ADMIN & MANAGER CONTROLS */}
@@ -3128,6 +3263,77 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
                 <button type="button" className="inline-btn" onClick={() => setDeliveryModalPurchase(null)}>Отмена</button>
                 <button type="submit" disabled={loadingKey === `pur_${deliveryModalPurchase.id}_RECEIVE_DELIVERY`} className="btn-submit" style={{ background: '#14b8a6' }}>
                   {loadingKey === `pur_${deliveryModalPurchase.id}_RECEIVE_DELIVERY` ? '⏳ Сохранение...' : '📥 Подтвердить приёмку'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* SERVICE AVR ACCEPTANCE MODAL */}
+      {actModalPurchase && (
+        <div className="modal-overlay" onClick={() => setActModalPurchase(null)}>
+          <div className="modal-content" onClick={(e) => e.stopPropagation()} style={{ maxWidth: '500px' }}>
+            <h3 style={{ marginTop: 0 }}>📄 Приемка услуги по АВР (Заявка #{actModalPurchase.id})</h3>
+            <p style={{ fontSize: '0.84rem', color: 'var(--text-secondary)', marginBottom: '12px' }}>
+              {actModalPurchase.title} • {actModalPurchase.project?.name || 'Без проекта'}
+            </p>
+            <form onSubmit={submitServiceAct} style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+              <label style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '0.86rem', cursor: 'pointer', padding: '8px 10px', borderRadius: '8px', background: 'rgba(16, 185, 129, 0.1)', border: '1px solid rgba(16, 185, 129, 0.25)' }}>
+                <input
+                  type="checkbox"
+                  checked={actIsEdo}
+                  onChange={(e) => setActIsEdo(e.target.checked)}
+                />
+                📡 АВР подписан по ЭДО
+              </label>
+
+              <input
+                className="form-input"
+                placeholder="Номер и дата АВР (опционально, например: АВР №45 от 01.12.2026)"
+                value={actNumber}
+                onChange={(e) => setActNumber(e.target.value)}
+              />
+
+              <div>
+                <label style={{ display: 'block', fontSize: '0.78rem', color: 'var(--text-muted)', marginBottom: '4px' }}>
+                  Фото или PDF Акта выполненных работ (авто-сжатие изображений)
+                </label>
+                <input
+                  type="file"
+                  accept=".pdf,image/*"
+                  onChange={async (e) => {
+                    const f = e.target.files?.[0];
+                    if (!f) return;
+                    setIsUploadingAct(true);
+                    try {
+                      const url = await uploadFileCompressed(f, 'acts', getAuthHeaders());
+                      setActFileUrl(url);
+                      showToast('📎 АВР сжат и загружен в облако', 'info');
+                    } catch {
+                      showToast('Ошибка загрузки файла АВР', 'error');
+                    } finally {
+                      setIsUploadingAct(false);
+                    }
+                  }}
+                />
+                {isUploadingAct && (
+                  <div style={{ fontSize: '0.76rem', color: '#38bdf8', marginTop: '4px' }}>⏳ Загрузка файла в облако...</div>
+                )}
+                {actFileUrl && (
+                  <div style={{ fontSize: '0.76rem', color: '#34d399', marginTop: '4px' }}>✅ Файл АВР прикреплен</div>
+                )}
+              </div>
+
+              <div style={{ display: 'flex', gap: '10px', marginTop: '8px' }}>
+                <button type="button" className="inline-btn" onClick={() => setActModalPurchase(null)}>Отмена</button>
+                <button
+                  type="submit"
+                  disabled={isUploadingAct || loadingKey === `pur_${actModalPurchase.id}_ACCEPT_ACT`}
+                  className="btn-submit"
+                  style={{ background: '#10b981' }}
+                >
+                  {loadingKey === `pur_${actModalPurchase.id}_ACCEPT_ACT` ? '⏳ Сохранение...' : '✅ Подтвердить приемку услуги'}
                 </button>
               </div>
             </form>

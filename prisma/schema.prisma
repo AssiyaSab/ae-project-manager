@@ -127,6 +127,12 @@ model PurchaseRequest {
   isService            Boolean   @default(false) // Признак услуги/работ (без Д-1 и склада)
   readinessType        String    @default("IN_STOCK") // IN_STOCK | IN_PRODUCTION | ON_ORDER
   
+  // Закрытие услуги по Акту выполненных работ (АВР)
+  actFileUrl           String?   // Ссылка на скан/PDF АВР в Vercel Blob
+  actNumber            String?   // Номер / дата АВР
+  actIsEdo             Boolean   @default(false) // Признак подписания АВР по ЭДО
+  actAcceptedAt        DateTime? // Дата и время приемки услуги по АВР
+  
   // Логистика и приемка
   inTransitAt         DateTime? // Когда снабженец забрал товар / груз в пути
   deliveredAt         DateTime?

@@ -69,6 +69,8 @@ interface ChatMessage {
 export default function Home() {
   const { showToast } = useToast();
   const knownTaskIdsRef = useRef<Set<number> | null>(null);
+  const knownPaymentKeysRef = useRef<Set<string> | null>(null);
+  const [activeNotificationCount, setActiveNotificationCount] = useState<number>(0);
   const [activeTab, setActiveTab] = useState<'dashboard' | 'forms' | 'alerts' | 'admin' | 'purchases' | 'trips' | 'tools' | 'accounting' | 'my-tasks' | 'sales'>('dashboard');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [highlightPurchaseId, setHighlightPurchaseId] = useState<number | null>(null);
@@ -185,44 +187,114 @@ export default function Home() {
       const pass = adminPassword || localStorage.getItem('ae_admin_password') || '';
       const login = loginUserId || localStorage.getItem('ae_auth_login') || currentUser.login || '';
       if (!pass && !login) return;
+      const headers = {
+        'x-auth-login': login,
+        'x-auth-password': pass,
+        'x-admin-password': pass,
+      };
       try {
         const res = await fetch(`/api/tasks?assigneeId=${currentUser.id}`, {
-          headers: {
-            'x-auth-login': login,
-            'x-auth-password': pass,
-            'x-admin-password': pass,
-          },
+          headers,
           cache: 'no-store',
         });
-        if (!res.ok) return;
-        const tasks: any[] = await res.json();
-        if (!Array.isArray(tasks)) return;
-        const activeTasks = tasks.filter((t) => t.status !== 'DONE');
-        const currentIds = new Set(activeTasks.map((t) => t.id));
-
-        if (knownTaskIdsRef.current === null) {
-          knownTaskIdsRef.current = currentIds;
-          return;
-        }
-
-        const newTasks = activeTasks.filter((t) => !knownTaskIdsRef.current!.has(t.id));
-        knownTaskIdsRef.current = currentIds;
-
-        if (newTasks.length > 0) {
-          playNotificationSound();
-          for (const nt of newTasks) {
-            const title = `Новая задача в AE Project Manager: ${nt.name}`;
-            showToast(`🔔 ${title}`, 'info');
-            if (typeof window !== 'undefined' && 'Notification' in window && Notification.permission === 'granted') {
-              try {
-                new Notification('AE Project Manager', {
-                  body: title,
-                });
-              } catch {
-                // Ignore Notification constructor errors
+        let activeTasks: any[] = [];
+        if (res.ok) {
+          const tasks: any[] = await res.json();
+          if (Array.isArray(tasks)) {
+            activeTasks = tasks.filter((t) => t.status !== 'DONE');
+            const currentIds = new Set(activeTasks.map((t) => t.id));
+            if (knownTaskIdsRef.current === null) {
+              knownTaskIdsRef.current = currentIds;
+            } else {
+              const newTasks = activeTasks.filter((t) => !knownTaskIdsRef.current!.has(t.id));
+              knownTaskIdsRef.current = currentIds;
+              if (newTasks.length > 0) {
+                playNotificationSound();
+                for (const nt of newTasks) {
+                  const title = `Новая задача в AE Project Manager: ${nt.name}`;
+                  showToast(`🔔 ${title}`, 'info');
+                  if (typeof window !== 'undefined' && 'Notification' in window && Notification.permission === 'granted') {
+                    try {
+                      new Notification('AE Project Manager', { body: title });
+                    } catch {
+                      // Ignore Notification constructor errors
+                    }
+                  }
+                }
               }
             }
           }
+        }
+
+        if (currentUser.role === 'CHIEF_ACCOUNTANT') {
+          const [purRes, tripRes] = await Promise.all([
+            fetch('/api/purchases', { headers, cache: 'no-store' }),
+            fetch('/api/trips', { headers, cache: 'no-store' }),
+          ]);
+          const paymentItems: { key: string; label: string }[] = [];
+
+          if (purRes.ok) {
+            const purchases: any[] = await purRes.json();
+            if (Array.isArray(purchases)) {
+              for (const p of purchases) {
+                if (p.status === 'APPROVED_FOR_PAYMENT') {
+                  paymentItems.push({
+                    key: `pur_${p.id}`,
+                    label: `Счет на оплату по заявке #${p.id}: ${p.title}`,
+                  });
+                }
+                if (Array.isArray(p.invoices)) {
+                  for (const inv of p.invoices) {
+                    if (inv.status === 'APPROVED_FOR_PAYMENT') {
+                      paymentItems.push({
+                        key: `inv_${inv.id}`,
+                        label: `Счет #${inv.id} по заявке #${p.id}: ${inv.supplierName || p.title}`,
+                      });
+                    }
+                  }
+                }
+              }
+            }
+          }
+
+          if (tripRes.ok) {
+            const trips: any[] = await tripRes.json();
+            if (Array.isArray(trips)) {
+              for (const t of trips) {
+                if (t.status === 'DOCS_READY') {
+                  paymentItems.push({
+                    key: `trip_${t.id}`,
+                    label: `Командировка #${t.id} ожидает оплаты (${t.employee?.name || t.destination})`,
+                  });
+                }
+              }
+            }
+          }
+
+          const currentPayKeys = new Set(paymentItems.map((it) => it.key));
+          if (knownPaymentKeysRef.current === null) {
+            knownPaymentKeysRef.current = currentPayKeys;
+          } else {
+            const newPayItems = paymentItems.filter((it) => !knownPaymentKeysRef.current!.has(it.key));
+            knownPaymentKeysRef.current = currentPayKeys;
+            if (newPayItems.length > 0) {
+              playNotificationSound();
+              for (const np of newPayItems) {
+                showToast(`💳 ${np.label}`, 'info');
+                if (typeof window !== 'undefined' && 'Notification' in window && Notification.permission === 'granted') {
+                  try {
+                    new Notification('AE Project Manager — Оплата', { body: np.label });
+                  } catch {
+                    // Ignore Notification constructor errors
+                  }
+                }
+              }
+            }
+          }
+
+          setActiveNotificationCount(Math.max(activeTasks.length, paymentItems.length));
+        } else {
+          setActiveNotificationCount(activeTasks.length);
         }
       } catch {
         // Ignore polling errors
@@ -230,9 +302,9 @@ export default function Home() {
     };
 
     checkNewTasks();
-    const timer = setInterval(checkNewTasks, 30000);
+    const timer = setInterval(checkNewTasks, 20000);
     return () => clearInterval(timer);
-  }, [currentUser?.id, adminPassword, loginUserId, showToast]);
+  }, [currentUser?.id, currentUser?.role, adminPassword, loginUserId, showToast]);
 
   // Fetch initial data
   const refreshData = async () => {
@@ -1106,6 +1178,35 @@ export default function Home() {
           
           {currentUser && (
             <div style={{ display: 'flex', alignItems: 'center', gap: '10px', color: 'var(--text-secondary)', fontSize: '13px', marginLeft: 'auto', flexShrink: 0, whiteSpace: 'nowrap' }}>
+              {(currentUser.role === 'CHIEF_ACCOUNTANT' || activeNotificationCount > 0) && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActiveTab(currentUser.role === 'CHIEF_ACCOUNTANT' ? 'accounting' : 'my-tasks');
+                    refreshData();
+                  }}
+                  title={
+                    currentUser.role === 'CHIEF_ACCOUNTANT'
+                      ? 'Активные задачи и счета на оплату'
+                      : 'Активные задачи'
+                  }
+                  className={activeNotificationCount > 0 ? 'bg-emerald-500 animate-pulse text-white' : ''}
+                  style={{
+                    background: activeNotificationCount > 0 ? '#10b981' : 'rgba(255,255,255,0.08)',
+                    color: activeNotificationCount > 0 ? '#ffffff' : 'var(--text-secondary)',
+                    border: activeNotificationCount > 0 ? '1px solid #34d399' : '1px solid var(--border-color)',
+                    padding: '5px 11px',
+                    borderRadius: '6px',
+                    fontSize: '12px',
+                    cursor: 'pointer',
+                    fontWeight: 700,
+                    flexShrink: 0,
+                    boxShadow: activeNotificationCount > 0 ? '0 0 12px rgba(16, 185, 129, 0.45)' : 'none',
+                  }}
+                >
+                  🔔 {currentUser.role === 'CHIEF_ACCOUNTANT' ? 'Оплата' : 'Задачи'}: {activeNotificationCount}
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => setHelpModalOpen(true)}

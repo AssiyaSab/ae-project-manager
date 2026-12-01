@@ -153,13 +153,20 @@ export async function createOrUpdatePaymentTask(purchaseId: number) {
       : '';
 
     const taskName = `💳 Оплата счета: ${purchase.title} (${purchase.amount.toLocaleString('ru-RU')} ₸)`;
-    const taskDesc = `Счет на оплату ТМЦ по заявке #${purchase.id} утвержден Директором к оплате.\n` +
-      `Проект: «${purchase.project.name}».\n` +
+    const taskDesc = `Счет на оплату по заявке #${purchase.id} утвержден Директором к оплате.\n` +
+      `Проект: «${purchase.project?.name || 'Общекорпоративные нужды'}».\n` +
       `Поставщик: ${purchase.supplierName || 'Поставщик'}.\n` +
       `Счет: №${purchase.invoiceNumber || 'б/н'}.\n` +
       `Сумма к оплате: ${purchase.amount.toLocaleString('ru-RU')} ₸.\n` +
       (taskInvoiceLink ? `📎 Ссылка на счет: ${taskInvoiceLink}\n` : '') +
       `👉 Задача Главного бухгалтера: провести платеж в клиент-банке и подтвердить оплату.`;
+
+    let targetProjectId: number | null = purchase.projectId;
+    if (!targetProjectId) {
+      const fallbackProject = await prisma.project.findFirst({ select: { id: true } });
+      targetProjectId = fallbackProject?.id || null;
+    }
+    if (!targetProjectId) return null;
 
     if (purchase.paymentTaskId) {
       const existingTask = await prisma.task.findUnique({ where: { id: purchase.paymentTaskId } });
@@ -181,7 +188,7 @@ export async function createOrUpdatePaymentTask(purchaseId: number) {
     // Create new Task in project
     const newTask = await prisma.task.create({
       data: {
-        projectId: purchase.projectId,
+        projectId: targetProjectId,
         name: taskName,
         description: taskDesc,
         status: 'IN_PROGRESS',

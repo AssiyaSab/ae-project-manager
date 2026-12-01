@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/db';
 import { validateAuth, createAuditLog, isChiefAccountantUser } from '@/lib/auth';
 import { sendTelegramMessage } from '@/lib/telegram';
-import { createOrUpdatePaymentTask } from '@/lib/supply-tasks';
+import { createOrUpdatePaymentTask, completePaymentTask } from '@/lib/supply-tasks';
 import { reconcileProjectEstimate } from '@/lib/estimateReconcile';
 
 export const dynamic = 'force-dynamic';
@@ -218,6 +218,16 @@ export async function PATCH(request: Request) {
         where: { invoiceId: invoice.id },
         data: { isPaid: true },
       });
+
+      const pendingInvoicesCount = await prisma.purchaseInvoice.count({
+        where: {
+          purchaseId: invoice.purchaseId,
+          status: { in: ['APPROVED_FOR_PAYMENT', 'PENDING_PAYMENT_APPROVAL'] },
+        },
+      });
+      if (pendingInvoicesCount === 0) {
+        await completePaymentTask(invoice.purchaseId);
+      }
 
       await reconcileProjectEstimate(invoice.purchase.projectId);
 

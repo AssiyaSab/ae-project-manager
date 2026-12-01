@@ -294,11 +294,96 @@ export async function PATCH(request: Request) {
       itemId,
       waybillNumber,
       receivedItems,
-      items
+      items,
+      actFileUrl,
+      actNumber,
+      actIsEdo,
     } = body;
     
     if (!id) {
       return NextResponse.json({ error: 'id is required' }, { status: 400 });
+    }
+
+    if (action === 'ACCEPT_SERVICE_ACT') {
+      const purchaseIdNum = Number(id);
+      const targetPurchase = await prisma.purchaseRequest.findUnique({
+        where: { id: purchaseIdNum },
+        include: { project: true, requester: true },
+      });
+      if (!targetPurchase) {
+        return NextResponse.json({ error: 'Заявка не найдена' }, { status: 404 });
+      }
+      const isRequester = Boolean(targetPurchase.requesterId && user.id === targetPurchase.requesterId);
+      if (!isRequester && user.role !== 'ADMIN') {
+        return NextResponse.json(
+          { error: 'Приемку услуги по АВР может подтвердить только автор заявки или Директор' },
+          { status: 403 }
+        );
+      }
+      const hasFile = Boolean(actFileUrl && String(actFileUrl).trim());
+      const isEdo = Boolean(actIsEdo);
+      if (!hasFile && !isEdo) {
+        return NextResponse.json(
+          { error: 'Прикрепите скан/фото АВР или отметьте «АВР подписан по ЭДО»' },
+          { status: 400 }
+        );
+      }
+
+      const now = new Date();
+      const updated = await prisma.purchaseRequest.update({
+        where: { id: purchaseIdNum },
+        data: {
+          status: 'COMPLETED',
+          actFileUrl: hasFile ? String(actFileUrl).trim() : targetPurchase.actFileUrl,
+          actNumber: actNumber ? String(actNumber).trim() : null,
+          actIsEdo: isEdo,
+          actAcceptedAt: now,
+          deliveredAt: now,
+        },
+        include: {
+          project: true,
+          requester: true,
+          supplyUser: true,
+          items: { include: { invoice: true } },
+          invoices: { include: { items: true } },
+          waybills: true,
+        },
+      });
+
+      await completeSupplyTask(updated.id);
+
+      try {
+        const recipients = await prisma.user.findMany({
+          where: {
+            role: { in: ['ACCOUNTANT', 'CHIEF_ACCOUNTANT', 'SUPPLY', 'ADMIN'] },
+            telegramId: { not: null },
+          },
+        });
+        const actInfo = isEdo
+          ? '📡 Подписан по ЭДО'
+          : (updated.actFileUrl ? `📎 [Открыть АВР](${updated.actFileUrl})` : 'Скан прикреплен');
+        const msg =
+          `✅ *Услуга по заявке #${updated.id} принята по АВР!*\n\n` +
+          `*Проект:* ${updated.project?.name || 'Без проекта'}\n` +
+          `*Услуга:* ${updated.title}\n` +
+          `*Заявитель:* ${updated.requester?.name || 'Сотрудник'}\n` +
+          (updated.actNumber ? `*Номер/дата АВР:* ${updated.actNumber}\n` : '') +
+          `*Документ:* ${actInfo}`;
+        for (const r of recipients) {
+          if (r.telegramId) {
+            await sendTelegramMessage(r.telegramId, msg, { parse_mode: 'Markdown' });
+          }
+        }
+      } catch (tgErr) {
+        console.error('TG notify ACCEPT_SERVICE_ACT error:', tgErr);
+      }
+
+      await createAuditLog(
+        user.id || null,
+        'ACCEPT_SERVICE_ACT',
+        `Услуга #${updated.id} принята по АВР${updated.actNumber ? ` (${updated.actNumber})` : ''}${isEdo ? ' [ЭДО]' : ''}`
+      );
+      return NextResponse.json(updated);
     }
 
     if (action === 'RECEIVE_DELIVERY') {
@@ -517,8 +602,7 @@ export async function PATCH(request: Request) {
       data.paidAt = new Date();
       if (status !== 'PAID_EXPENSE') {
         if (currentPurchase.isService || data.isService) {
-          data.status = 'COMPLETED';
-          data.deliveredAt = new Date();
+          data.status = 'AWAITING_ACT';
         } else {
           const effReadiness = data.readinessType || currentPurchase.readinessType || 'IN_STOCK';
           if (effReadiness === 'IN_STOCK') {
@@ -718,16 +802,36 @@ export async function PATCH(request: Request) {
             }
           }
 
-          const notifyRecipients = [updated.requester?.telegramId, updated.supplyUser?.telegramId].filter(Boolean);
-          const msg = `✅ *Счет оплачен*\n\n` +
-            `*Проект:* ${updated.project?.name}\n` +
-            `*ТМЦ:* ${updated.title}\n` +
-            `*Поставщик:* ${updated.supplierName || 'Поставщик'}\n` +
-            `*Сумма:* ${updated.amount.toLocaleString('ru-RU')} ₸\n\n` +
-            `⏳ Ожидается оформление доверенности формы Д-1 бухгалтерией.`;
-          
-          for (const tgId of notifyRecipients) {
-            if (tgId) await sendTelegramMessage(tgId, msg, { parse_mode: 'Markdown' });
+          if (updated.status === 'AWAITING_ACT') {
+            if (updated.requester?.telegramId) {
+              const svcMsg =
+                `✅ *Ваша заявка на услугу №${updated.id} оплачена.*\n\n` +
+                `*Проект:* ${updated.project?.name || 'Без проекта'}\n` +
+                `*Услуга:* ${updated.title}\n` +
+                `*Сумма:* ${updated.amount.toLocaleString('ru-RU')} ₸\n\n` +
+                `После выполнения работ прикрепите АВР и нажмите «Принять услугу»:`;
+              const svcKeyboard = {
+                inline_keyboard: [
+                  [{ text: '📄 Принять услугу (Прикрепить АВР)', callback_data: `pur_act_${updated.id}` }],
+                ],
+              };
+              await sendTelegramMessage(updated.requester.telegramId, svcMsg, {
+                parse_mode: 'Markdown',
+                reply_markup: svcKeyboard,
+              });
+            }
+          } else {
+            const notifyRecipients = [updated.requester?.telegramId, updated.supplyUser?.telegramId].filter(Boolean);
+            const msg = `✅ *Счет оплачен*\n\n` +
+              `*Проект:* ${updated.project?.name}\n` +
+              `*ТМЦ:* ${updated.title}\n` +
+              `*Поставщик:* ${updated.supplierName || 'Поставщик'}\n` +
+              `*Сумма:* ${updated.amount.toLocaleString('ru-RU')} ₸\n\n` +
+              `⏳ Ожидается оформление доверенности формы Д-1 бухгалтерией.`;
+            
+            for (const tgId of notifyRecipients) {
+              if (tgId) await sendTelegramMessage(tgId, msg, { parse_mode: 'Markdown' });
+            }
           }
         }
 

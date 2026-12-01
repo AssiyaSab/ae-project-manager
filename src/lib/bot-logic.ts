@@ -103,6 +103,7 @@ export const FSM_ACTIONS = [
   'TRIP_WIZ_DATES',
   'TRIP_WIZ_BUDGET',
   'AWAITING_PURCHASE_SPEC',
+  'SERVICE_ACT_FILE',
 ];
 
 function formatPoaBadgeLine(pur: { poaEmployeeName?: string | null; poaIssuedTo?: string | null; poaDeliveryMethod?: string | null; supplierEdoAddress?: string | null }) {
@@ -297,8 +298,66 @@ export async function handleIncomingBotMessage(
       where: { userId: user.id, action: 'ACC_WIZ_POA_FILE', createdAt: { gte: new Date(Date.now() - 30 * 60 * 1000) } },
       orderBy: { createdAt: 'desc' }
     });
-    const blobFolder = pendingWaybillLog ? 'waybills' : pendingSupplyFile ? 'invoices' : pendingPoaFile ? 'poa' : 'purchases';
+    const pendingServiceActFile = await prisma.auditLog.findFirst({
+      where: { userId: user.id, action: 'SERVICE_ACT_FILE', createdAt: { gte: new Date(Date.now() - 30 * 60 * 1000) } },
+      orderBy: { createdAt: 'desc' }
+    });
+    const blobFolder = pendingWaybillLog
+      ? 'waybills'
+      : pendingServiceActFile
+        ? 'acts'
+        : pendingSupplyFile
+          ? 'invoices'
+          : pendingPoaFile
+            ? 'poa'
+            : 'purchases';
     const fileUrl = await uploadTelegramFileToBlob(fileContext.fileId, blobFolder, fileContext.fileName);
+
+    // 1.5.0-act Service AVR Upload (SERVICE_ACT_FILE)
+    if (pendingServiceActFile && pendingServiceActFile.details) {
+      try {
+        const actData = JSON.parse(pendingServiceActFile.details);
+        const targetPurId = Number(actData.purchaseId);
+        const actNumberVal = cleanText && !cleanText.startsWith('/') ? cleanText.substring(0, 80) : null;
+        const now = new Date();
+        const updatedPur = await prisma.purchaseRequest.update({
+          where: { id: targetPurId },
+          data: {
+            status: 'COMPLETED',
+            actFileUrl: fileUrl,
+            actNumber: actNumberVal,
+            actAcceptedAt: now,
+            deliveredAt: now,
+          },
+          include: { project: true, requester: true },
+        });
+        await completeSupplyTask(updatedPur.id);
+        await prisma.auditLog.delete({ where: { id: pendingServiceActFile.id } }).catch(() => {});
+
+        const recipients = await prisma.user.findMany({
+          where: { role: { in: ['ACCOUNTANT', 'CHIEF_ACCOUNTANT', 'SUPPLY', 'ADMIN'] }, telegramId: { not: null } }
+        });
+        const notifyText =
+          `✅ *Услуга по заявке #${updatedPur.id} принята по АВР!*\n\n` +
+          `*Проект:* ${updatedPur.project?.name || 'Без проекта'}\n` +
+          `*Услуга:* ${updatedPur.title}\n` +
+          `*Заявитель:* ${updatedPur.requester?.name || user.name}\n` +
+          (actNumberVal ? `*АВР:* ${actNumberVal}\n` : '') +
+          `📎 [Открыть скан АВР](${fileUrl})`;
+        for (const r of recipients) {
+          if (r.telegramId && r.id !== user.id) {
+            await sendTelegramMessage(r.telegramId, notifyText, { parse_mode: 'Markdown' });
+          }
+        }
+
+        return {
+          replyText: `✅ *Услуга по заявке #${updatedPur.id} принята по АВР!*\n\n📎 [Открыть скан АВР](${fileUrl})`,
+          keyboard: defaultUserKeyboard,
+        };
+      } catch (err) {
+        console.error('Error handling SERVICE_ACT_FILE:', err);
+      }
+    }
 
     // 1.5.0-wh Warehouse Waybill Upload (WH_WAYBILL_FILE)
     if (pendingWaybillLog && pendingWaybillLog.details) {
@@ -1883,6 +1942,8 @@ export async function handleIncomingBotMessage(
   const attachInvoiceMatch = cleanText.match(/^attach_invoice_(\d+)$/);
   const purRenegotiateMatch = cleanText.match(/^pur_renegotiate_(\d+)$/);
   const attachPoaMatch = cleanText.match(/^attach_poa_(\d+)$/);
+  const purActMatch = cleanText.match(/^pur_act_(\d+)$/);
+  const purActEdoMatch = cleanText.match(/^pur_act_edo_(\d+)$/);
 
   if (
     purApproveNeedMatch || 
@@ -1894,7 +1955,9 @@ export async function handleIncomingBotMessage(
     purPartialDeliverMatch ||
     attachInvoiceMatch ||
     purRenegotiateMatch ||
-    attachPoaMatch
+    attachPoaMatch ||
+    purActMatch ||
+    purActEdoMatch
   ) {
     // Защита от дублей: сразу убираем/блокируем inline-кнопки при нажатии
     if (
@@ -2218,7 +2281,7 @@ export async function handleIncomingBotMessage(
       if (!purBefore) return { replyText: '⚠️ Заявка не найдена.' };
 
       const nextStatus = purBefore.isService
-        ? 'COMPLETED'
+        ? 'AWAITING_ACT'
         : purBefore.readinessType === 'IN_PRODUCTION'
           ? 'IN_PRODUCTION'
           : purBefore.readinessType === 'ON_ORDER'
@@ -2230,7 +2293,6 @@ export async function handleIncomingBotMessage(
         data: {
           status: nextStatus,
           paidAt: new Date(),
-          ...(nextStatus === 'COMPLETED' ? { deliveredAt: new Date() } : {}),
           ...(nextStatus === 'IN_TRANSIT' ? { inTransitAt: new Date() } : {}),
         },
         include: { project: true, requester: true, supplyUser: true, items: true }
@@ -2238,12 +2300,9 @@ export async function handleIncomingBotMessage(
 
       // Завершаем персональную задачу на оплату счета (DONE)
       await completePaymentTask(pur.id);
-      if (nextStatus === 'COMPLETED') {
-        await completeSupplyTask(pur.id);
-      }
 
-      const statusBadgeText = nextStatus === 'COMPLETED'
-        ? '✅ Услуга оплачена / Выполнена'
+      const statusBadgeText = nextStatus === 'AWAITING_ACT'
+        ? '⏳ Оплачено / Ожидает АВР'
         : nextStatus === 'IN_PRODUCTION'
           ? '🏭 Изготовление'
           : nextStatus === 'ON_ORDER'
@@ -2261,6 +2320,34 @@ export async function handleIncomingBotMessage(
         );
       }
 
+      if (nextStatus === 'AWAITING_ACT') {
+        if (pur.requester?.telegramId) {
+          const svcMsg =
+            `✅ *Ваша заявка на услугу №${pur.id} оплачена.*\n\n` +
+            `*Проект:* ${pur.project?.name || 'Без проекта'}\n` +
+            `*Услуга:* ${pur.title}\n` +
+            `*Сумма:* ${pur.amount.toLocaleString('ru-RU')} ₸\n\n` +
+            `После выполнения работ прикрепите АВР и нажмите «Принять услугу»:`;
+          await sendTelegramMessage(pur.requester.telegramId, svcMsg, {
+            parse_mode: 'Markdown',
+            reply_markup: {
+              inline_keyboard: [[{ text: '📄 Принять услугу (Прикрепить АВР)', callback_data: `pur_act_${pur.id}` }]],
+            },
+          });
+        }
+        if (pur.supplyUser?.telegramId && pur.supplyUser.telegramId !== pur.requester?.telegramId) {
+          await sendTelegramMessage(
+            pur.supplyUser.telegramId,
+            `✅ *Услуга #${pur.id} оплачена.*\n\nОжидается подписание АВР заявителем (${pur.requester?.name || 'сотрудником'}).`,
+            { parse_mode: 'Markdown' }
+          );
+        }
+        return {
+          replyText: `✅ Услуга по заявке *#${pur.id}* оплачена (статус *«Оплачено / Ожидает АВР»*). Заявителю отправлено уведомление о прикреплении АВР.`,
+          keyboard: defaultUserKeyboard,
+        };
+      }
+
       const notifyRecipients = [pur.requester?.telegramId, pur.supplyUser?.telegramId].filter(Boolean);
       const paidMsg = `✅ *Счет оплачен*\n\n` +
         `*Проект:* ${pur.project?.name || 'Без проекта'}\n` +
@@ -2272,13 +2359,6 @@ export async function handleIncomingBotMessage(
 
       for (const tgId of notifyRecipients) {
         if (tgId) await sendTelegramMessage(tgId, paidMsg, { parse_mode: 'Markdown' });
-      }
-
-      if (nextStatus === 'COMPLETED') {
-        return {
-          replyText: `✅ Услуга по заявке *#${pur.id}* оплачена и закрыта со статусом *«Услуга оплачена / Выполнена»* (без Д-1 и склада).`,
-          keyboard: defaultUserKeyboard,
-        };
       }
 
       if (nextStatus === 'IN_TRANSIT') {
@@ -2393,6 +2473,97 @@ export async function handleIncomingBotMessage(
           `• *Проект:* ${pur.project?.name || 'Без проекта'}\n` +
           `• *ТМЦ:* ${pur.title}\n\n` +
           `👉 Введите *предполагаемую дату доставки на склад* в формате \`ДД.ММ.ГГГГ\` (например: \`02.12.2026\`):`
+      };
+    }
+
+    // 4.6 SERVICE AVR ACCEPTANCE (pur_act_ / pur_act_edo_)
+    if (purActMatch) {
+      const purId = Number(purActMatch[1]);
+      const pur = await prisma.purchaseRequest.findUnique({
+        where: { id: purId },
+        include: { project: true },
+      });
+      if (!pur) return { replyText: '⚠️ Заявка не найдена.' };
+      if (pur.requesterId !== user.id && user.role !== 'ADMIN') {
+        return {
+          replyText: '⛔ Приемку услуги по АВР может подтвердить только автор заявки или Директор.',
+          keyboard: defaultUserKeyboard,
+        };
+      }
+
+      await prisma.auditLog.deleteMany({
+        where: { userId: user.id, action: 'SERVICE_ACT_FILE' },
+      }).catch(() => {});
+
+      await prisma.auditLog.create({
+        data: {
+          userId: user.id,
+          action: 'SERVICE_ACT_FILE',
+          details: JSON.stringify({ purchaseId: pur.id }),
+        },
+      });
+
+      return {
+        replyText:
+          `📄 *Приемка услуги по АВР (Заявка #${pur.id})*\n\n` +
+          `• *Проект:* ${pur.project?.name || 'Без проекта'}\n` +
+          `• *Услуга:* ${pur.title}\n\n` +
+          `👉 Отправьте *фото или PDF Акта выполненных работ (АВР)* (в подписи к фото можно указать номер АВР)\n` +
+          `или нажмите кнопку ниже, если АВР подписан по ЭДО:`,
+        keyboard: {
+          inline_keyboard: [[{ text: '📡 АВР подписан по ЭДО', callback_data: `pur_act_edo_${pur.id}` }]],
+        },
+      };
+    }
+
+    if (purActEdoMatch) {
+      const purId = Number(purActEdoMatch[1]);
+      const pur = await prisma.purchaseRequest.findUnique({
+        where: { id: purId },
+        include: { project: true, requester: true },
+      });
+      if (!pur) return { replyText: '⚠️ Заявка не найдена.' };
+      if (pur.requesterId !== user.id && user.role !== 'ADMIN') {
+        return {
+          replyText: '⛔ Приемку услуги по АВР может подтвердить только автор заявки или Директор.',
+          keyboard: defaultUserKeyboard,
+        };
+      }
+
+      const now = new Date();
+      const updated = await prisma.purchaseRequest.update({
+        where: { id: purId },
+        data: {
+          status: 'COMPLETED',
+          actIsEdo: true,
+          actAcceptedAt: now,
+          deliveredAt: now,
+        },
+        include: { project: true, requester: true },
+      });
+      await completeSupplyTask(updated.id);
+      await prisma.auditLog.deleteMany({
+        where: { userId: user.id, action: 'SERVICE_ACT_FILE' },
+      }).catch(() => {});
+
+      const recipients = await prisma.user.findMany({
+        where: { role: { in: ['ACCOUNTANT', 'CHIEF_ACCOUNTANT', 'SUPPLY', 'ADMIN'] }, telegramId: { not: null } },
+      });
+      const msg =
+        `✅ *Услуга по заявке #${updated.id} принята по АВР (ЭДО)!*\n\n` +
+        `*Проект:* ${updated.project?.name || 'Без проекта'}\n` +
+        `*Услуга:* ${updated.title}\n` +
+        `*Заявитель:* ${updated.requester?.name || user.name}\n` +
+        `*Документ:* 📡 Подписан по ЭДО`;
+      for (const r of recipients) {
+        if (r.telegramId && r.id !== user.id) {
+          await sendTelegramMessage(r.telegramId, msg, { parse_mode: 'Markdown' });
+        }
+      }
+
+      return {
+        replyText: `✅ Услуга по заявке *#${updated.id}* принята по АВР (ЭДО) и переведена в статус *«Принято по АВР»*!`,
+        keyboard: defaultUserKeyboard,
       };
     }
 
