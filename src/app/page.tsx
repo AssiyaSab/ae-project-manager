@@ -2470,6 +2470,7 @@ export default function Home() {
           isOpen={helpModalOpen}
           onClose={() => setHelpModalOpen(false)}
           role={currentUser?.role}
+          department={currentUser?.department}
           userName={currentUser?.name}
         />
       </div>

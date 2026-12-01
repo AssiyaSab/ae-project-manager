@@ -6,6 +6,7 @@ interface HelpGuideModalProps {
   isOpen: boolean;
   onClose: () => void;
   role?: string;
+  department?: string | null;
   userName?: string;
 }
 
@@ -20,15 +21,28 @@ const ROLE_LABELS: Record<string, string> = {
   ASSEMBLER: 'Сборщик',
 };
 
-export function HelpGuideModal({ isOpen, onClose, role, userName }: HelpGuideModalProps) {
+export function HelpGuideModal({ isOpen, onClose, role, department, userName }: HelpGuideModalProps) {
   if (!isOpen) return null;
 
   const r = role || 'ENGINEER';
-  const roleLabel = ROLE_LABELS[r] || 'Сотрудник';
+  const deptSuffix =
+    r === 'MANAGER'
+      ? department === 'KIPIA'
+        ? ' • КИПиА'
+        : department === 'ELECTRIC'
+          ? ' • Электрика'
+          : department === 'GENERAL'
+            ? ' • Общие'
+            : ''
+      : '';
+  const roleLabel = `${ROLE_LABELS[r] || 'Сотрудник'}${deptSuffix}`;
   const isTech = r === 'ENGINEER' || r === 'ASSEMBLER';
-  const isSupplyOrWarehouse = r === 'SUPPLY' || r === 'WAREHOUSE';
+  const isManager = r === 'MANAGER';
+  const isSupply = r === 'SUPPLY';
+  const isWarehouse = r === 'WAREHOUSE';
   const isAccounting = r === 'ACCOUNTANT' || r === 'CHIEF_ACCOUNTANT';
-  const isDirectorOrManager = r === 'ADMIN' || r === 'MANAGER';
+  const isChiefAccountant = r === 'CHIEF_ACCOUNTANT';
+  const isAdmin = r === 'ADMIN';
   const canCreateTripInWeb = ['ADMIN', 'MANAGER', 'ACCOUNTANT', 'CHIEF_ACCOUNTANT'].includes(r);
   const hasDashboard = ['ADMIN', 'CHIEF_ACCOUNTANT', 'ACCOUNTANT', 'MANAGER', 'SUPPLY'].includes(r);
 
@@ -117,7 +131,7 @@ export function HelpGuideModal({ isOpen, onClose, role, userName }: HelpGuideMod
             lineHeight: 1.55,
           }}
         >
-          {/* Block 1: Quick Start & Telegram */}
+          {/* Block 1: Quick Start, Security & PWA */}
           <section
             style={{
               padding: '14px 16px',
@@ -127,21 +141,21 @@ export function HelpGuideModal({ isOpen, onClose, role, userName }: HelpGuideMod
             }}
           >
             <h3 style={{ margin: '0 0 8px', fontSize: '0.98rem', color: '#38bdf8' }}>
-              1. Быстрый старт и привязка Telegram
+              1. Быстрый старт, безопасность и установка на телефон
             </h3>
             <ul style={{ margin: 0, paddingLeft: '18px', display: 'flex', flexDirection: 'column', gap: '6px' }}>
               <li>
-                <strong>Веб-приложение:</strong> открывайте по ссылке{' '}
-                <code>https://ae-project-manager-nu.vercel.app</code>. На компьютере система{' '}
-                <strong>обновляется сама</strong> после выхода обновлений (если открыта форма — перезагрузка подождет, пока вы закончите).
+                <strong>Безопасность:</strong> это защищённый корпоративный веб-сайт (PWA) в вашем браузере — он{' '}
+                <strong>не имеет доступа</strong> к личным файлам телефона, контактам, фотогалерее или банковским приложениям. На компьютере система обновляется сама после выхода новых версий.
               </li>
               <li>
-                <strong>Привязка Telegram-бота:</strong> откройте корпоративного бота и нажмите{' '}
-                <strong>/start</strong> (или кнопку <strong>🔄 Главное меню (/start)</strong>). Это включит уведомления об одобрении заявок, доверенностях Д-1 и оплатах.
+                <strong>Установка на телефон:</strong> на <strong>Android (Chrome)</strong> — <code>⋮</code> →{' '}
+                <em>«Добавить на гл. экран» / «Установить приложение»</em>; на <strong>iPhone (Safari)</strong> —{' '}
+                <em>«Поделиться»</em> → <em>«На экран „Домой“»</em> → <em>«Добавить»</em>.
               </li>
               <li>
-                <strong>Шпаргалка всегда под рукой в боте:</strong> нажмите кнопку{' '}
-                <strong>📖 Инструкция</strong> или отправьте команду <strong>/help</strong>.
+                <strong>Telegram-бот:</strong> нажмите <strong>/start</strong> для привязки уведомлений, а кнопку{' '}
+                <strong>📖 Инструкция и установка</strong> (или <strong>/help</strong>) — для получения памятки по вашей роли.
               </li>
             </ul>
           </section>
@@ -159,36 +173,44 @@ export function HelpGuideModal({ isOpen, onClose, role, userName }: HelpGuideMod
               2. Закупки ТМЦ и Услуг (вкладка «🛒 Закупки ТМЦ» и Telegram)
             </h3>
             <ul style={{ margin: 0, paddingLeft: '18px', display: 'flex', flexDirection: 'column', gap: '6px' }}>
-              {(isTech || isDirectorOrManager || isSupplyOrWarehouse) && (
+              {(isTech || isManager || isSupply || isAdmin) && (
                 <li>
-                  <strong>Подача заявки:</strong> выберите проект, укажите характер заявки —{' '}
-                  <strong>📦 ТМЦ (Товар)</strong> или <strong>🛠️ Услуга</strong>, и добавьте позиции кнопкой{' '}
-                  <strong>➕ Добавить позицию</strong> (либо загрузите Excel/PDF/фото и нажмите{' '}
-                  <strong>✨ Заполнить список из файла</strong>). В Telegram нажмите{' '}
+                  <strong>Подача заявки:</strong> для всех ролей доступен выбор типа{' '}
+                  <strong>📦 ТМЦ</strong> или <strong>🛠️ Услуга</strong>. Позиции можно добавить вручную или через{' '}
+                  <strong>✨ Заполнить список из файлов</strong> (Excel/Word/PDF/фото). В Telegram — кнопка{' '}
                   <strong>📝 Подать заявку на закупку</strong>.
                 </li>
               )}
+              {isManager && (
+                <li>
+                  <strong>Для руководителей КИПиА и Электрики:</strong> заявки без счета автоматически уходят сразу в работу отделу снабжения (<code>2. В РАБОТЕ (СНАБЖЕНИЕ)</code>). Заявки с готовым счетом (<strong>⚡ Прикрепить счет сразу</strong>) идут напрямую Директору, а после оплаты вы сами переводите их в статус <strong>🚚 В пути</strong> с указанием даты доставки.
+                </li>
+              )}
+              {isSupply && (
+                <li>
+                  <strong>Для снабжения:</strong> берите заявки кнопкой <strong>⚙️ Взять в работу</strong> (заявки руководителей КИПиА и Электрики без счета поступают сразу в работу), проверяйте остатки, прикрепляйте счета с готовностью (<em>В наличии / На изготовлении / Под заказ</em>) и переводите оплаченные поставки в <strong>🚚 В пути</strong>.
+                </li>
+              )}
+              {isWarehouse && (
+                <li>
+                  <strong>Складской режим:</strong> заявки сгруппированы по проектам без финансового шума во вкладках{' '}
+                  <strong>🚚 Ожидаются к приемке</strong> и <strong>📦 Принято на склад</strong>. При частичной поставке в 2+ партий вводите фактическое количество и загружайте фото/PDF накладной.
+                </li>
+              )}
               <li>
-                <strong>Доверенность Д-1 и ЭДО:</strong> для <strong>📦 ТМЦ (Товар)</strong> указывается ФИО сотрудника, который забирает груз, и способ передачи (<strong>Общепринятый вариант</strong> или <strong>По ЭДО</strong>). Для{' '}
-                <strong>🛠️ Услуги</strong> доверенность Д-1 <strong>не оформляется</strong> — после оплаты заявка закрывается статусом <strong>✅ УСЛУГА ОПЛАЧЕНА / ВЫПОЛНЕНА</strong>.
+                <strong>Услуги (приемка по АВР):</strong> после оплаты (<code>5. ОПЛАЧЕНО / ОЖИДАЕТ АВР</code>){' '}
+                <strong>строго сам заявитель</strong> (или <code>ADMIN</code>) нажимает{' '}
+                <strong>📄 Принять услугу (Прикрепить АВР)</strong>, загружает скан АВР или отмечает{' '}
+                <strong>📡 АВР подписан по ЭДО</strong> → статус <code>✅ ПРИНЯТО ПО АВР</code>.
               </li>
               <li>
-                <strong>Цепочка статусов:</strong>{' '}
-                <code>1. НОВАЯ ЗАЯВКА</code> → <code>2. В РАБОТЕ (СНАБЖЕНИЕ)</code> →{' '}
-                <code>3. СЧЕТ ГОТОВ (ЖДЕТ ДИРЕКТОРА)</code> → <code>4. НА ОПЛАТЕ</code> →{' '}
-                <code>5. ОПЛАЧЕНО</code> / <code>5. ДОВЕРЕННОСТЬ Д-1 ВЫДАНА</code> →{' '}
-                <code>6. В ПУТИ</code> → <code>6. ЧАСТИЧНО НА СКЛАДЕ</code> →{' '}
-                <code>7. ПРИНЯТО НА СКЛАД</code>.
-              </li>
-              <li>
-                <strong>Приемка товара по доверенности Д-1:</strong> если в заявке вы указаны получателем по доверенности Д-1 (или вы кладовщик / снабженец), после получения груза нажмите{' '}
-                <strong>📥 Принять на склад</strong> в приложении или{' '}
-                <strong>📥 Принять на склад (+ фото накладной)</strong> в Telegram. Можно принять{' '}
-                <strong>полностью</strong> или <strong>частично</strong> (если привезли в несколько партий) с фото накладной.
+                <strong>ТМЦ (Доверенность Д-1 и приемка):</strong> сотрудник, на которого выписана доверенность Д-1 (а также кладовщик и снабженец), при получении груза нажимает{' '}
+                <strong>📥 Принять на склад</strong> (полностью или частично) и загружает фото накладной.
               </li>
               {isAccounting && (
                 <li>
-                  <strong>Для бухгалтерии:</strong> во вкладке <strong>📊 Бухгалтерия</strong> отображаются заявки на оплате и таблица доверенностей формы Д-1 (включая статус <code>4. НА ОПЛАТЕ</code>).
+                  <strong>Для бухгалтерии:</strong> во вкладке <strong>📊 Бухгалтерия</strong> и на счетах отображаются фиолетовые бейджи/штампы Д-1 (включая <code>4. НА ОПЛАТЕ</code>).
+                  {isChiefAccountant && ' При наличии счетов/командировок на оплату в верхней панели загорается зеленый индикатор 🔔 Оплата: N.'}
                 </li>
               )}
             </ul>
@@ -209,24 +231,19 @@ export function HelpGuideModal({ isOpen, onClose, role, userName }: HelpGuideMod
             <ul style={{ margin: 0, paddingLeft: '18px', display: 'flex', flexDirection: 'column', gap: '6px' }}>
               {!canCreateTripInWeb ? (
                 <li>
-                  <strong>Подача заявки — только через Telegram-бот:</strong> у инженеров и сборщиков кнопка создания в веб-приложении скрыта. Откройте бота → нажмите{' '}
-                  <strong>✈️ Заявка на командировку</strong> → ответьте на 5 вопросов (проект, город, даты выезда и возвращения, цель, транспорт).
+                  <strong>Строго через Telegram-бот:</strong> кнопка создания командировки в вебе скрыта. Нажмите{' '}
+                  <strong>✈️ Заявка на командировку</strong> в боте, выберите проект, <strong>направление (🔧 КИПиА / ⚡ Электрика / 🏢 Общие)</strong>, город, даты и транспорт.
                 </li>
               ) : (
                 <li>
-                  <strong>Подача и оформление:</strong> вы можете создавать командировки как в веб-приложении, так и через бота (<strong>✈️ Заявка на командировку</strong>), а также редактировать данные/документы при ошибке и управлять нормами суточных.
+                  <strong>Маршрут согласования:</strong> выезды по <strong>🔧 КИПиА</strong> визирует <em>Канабеков Ерлик</em>, по <strong>⚡ Электрике</strong> — <em>Ан Александр</em>, затем они идут Директору. Направление <strong>🏢 Общие</strong> (и заявки самих руководителей по своему направлению) идут напрямую Директору.
                 </li>
               )}
               <li>
-                <strong>Этапы и документы:</strong> <code>1. ОЖИДАЕТ ДИРЕКТОРА</code> →{' '}
-                <code>2. ОДОБРЕНО (ЖДЕТ БУХГАЛТЕРИЮ)</code> →{' '}
-                <code>3. ДОКУМЕНТЫ ГОТОВЫ (К ОПЛАТЕ)</code> (здесь можно скачать{' '}
-                <strong>Приказ о командировании (PDF)</strong> и{' '}
-                <strong>Командировочное удостоверение (PDF)</strong>) → <code>4. ОПЛАЧЕНО</code>.
+                <strong>Оформление и печать:</strong> после одобрения Директором (зеленый штамп <code>✅ ОДОБРЕНО ДИРЕКТОРОМ</code>) бухгалтерия через <strong>⚙️ Принять в работу</strong> вводит номера Приказа/Удостоверения, отмечает чек-лист закрывающих документов и формирует PDF-бланки (<code>3. ДОКУМЕНТЫ ГОТОВЫ</code>). При ошибке доступна кнопка <strong>✏️ Редактировать документы / данные</strong>.
               </li>
               <li>
-                <strong>Закрытие после возвращения:</strong> обязательно поставьте печати о прибытии и выбытии на объекте в Командировочном удостоверении и сдайте его в бухгалтерию (вместе с билетами и документами на проживание, если они были отмечены бухгалтером при оформлении). Итоговый статус:{' '}
-                <code>5. ДОКУМЕНТЫ СДАНЫ</code>.
+                <strong>Оплата и закрытие:</strong> Главный бухгалтер подтверждает оплату (<code>4. ОПЛАЧЕНО</code>). После поездки сотрудник сдает <strong>Командировочное удостоверение с печатями</strong> (и билеты/проживание, если отмечены), а бухгалтер закрывает <strong>📄 Авансовый отчет</strong> (<code>5. ДОКУМЕНТЫ СДАНЫ</code>).
               </li>
             </ul>
           </section>
@@ -245,15 +262,14 @@ export function HelpGuideModal({ isOpen, onClose, role, userName }: HelpGuideMod
             </h3>
             <ul style={{ margin: 0, paddingLeft: '18px', display: 'flex', flexDirection: 'column', gap: '6px' }}>
               <li>
-                <strong>📋 Мои задачи:</strong> список всех назначенных вам разделов и задач (доступен как в верхнем меню сайта, так и по кнопке <strong>📋 Мои задачи</strong> в Telegram-боте).
+                <strong>📋 Мои задачи:</strong> назначенные вам разделы и задачи (на сайте и по кнопке <strong>📋 Мои задачи</strong> в Telegram-боте).
               </li>
               <li>
-                <strong>📦 Инструменты:</strong> учет выданного оборудования и приборов (в боте — кнопка{' '}
-                <strong>🛠 Мой инструмент</strong>).
+                <strong>📦 Инструменты:</strong> учет выданного оборудования (в боте — <strong>🛠 Мой инструмент</strong>).
               </li>
               {hasDashboard && (
                 <li>
-                  <strong>📊 Дашборд проектов:</strong> карточки проектов можно сворачивать и разворачивать кнопкой{' '}
+                  <strong>📊 Дашборд проектов:</strong> карточки проектов сворачиваются и разворачиваются кнопками{' '}
                   <strong>+ Развернуть все</strong> / <strong>− Свернуть все</strong> или кликом по карточке.
                 </li>
               )}
@@ -274,13 +290,13 @@ export function HelpGuideModal({ isOpen, onClose, role, userName }: HelpGuideMod
             </h3>
             <ul style={{ margin: 0, paddingLeft: '18px', display: 'flex', flexDirection: 'column', gap: '6px' }}>
               <li>
-                <strong>Не нажимайте кнопки дважды:</strong> после клика подождите 1–2 секунды, пока система сохранит данные и отправит уведомления (на кнопке появится индикатор <code>⏳...</code>).
+                <strong>Не нажимайте кнопки дважды:</strong> после клика дождитесь индикатора <code>⏳...</code> и ответа системы (1–2 сек).
               </li>
               <li>
-                <strong>Ошиблись в заявке?</strong> Пока заявка в статусе <code>1. НОВАЯ ЗАЯВКА</code>, сообщите руководителю или снабженцу для правки. В командировке после одобрения ошибки исправляет бухгалтер.
+                <strong>Если диалог в боте застрял:</strong> нажмите <strong>🔄 Главное меню (/start)</strong> или отправьте <code>/cancel</code>.
               </li>
               <li>
-                <strong>Не приходят уведомления в Telegram?</strong> Нажмите <strong>🔄 Главное меню (/start)</strong> в боте. Если не помогло — обратитесь к администратору для проверки привязки Telegram ID.
+                <strong>Суточные конфиденциальны:</strong> суммы суточных видны только Директору и Бухгалтерии.
               </li>
             </ul>
           </section>
