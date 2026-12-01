@@ -397,7 +397,13 @@ export default function Home() {
           setTaskDeptFilter(u.department);
           setTaskDepartment(u.department);
         }
-        if (u.role !== 'ADMIN') {
+        if (u.role === 'ADMIN' || u.role === 'MANAGER' || u.role === 'SUPPLY') {
+          setActiveTab('dashboard');
+        } else if (u.role === 'ACCOUNTANT' || u.role === 'CHIEF_ACCOUNTANT') {
+          setActiveTab('accounting');
+        } else if (u.role === 'WAREHOUSE') {
+          setActiveTab('tools');
+        } else {
           setActiveTab('my-tasks');
         }
       } catch (e) {
@@ -454,14 +460,12 @@ export default function Home() {
       localStorage.setItem('ae_current_user', JSON.stringify(data));
       localStorage.setItem('ae_admin_password', loginPassword);
       
-      if (data.role === 'ADMIN' || data.role === 'MANAGER') {
+      if (data.role === 'ADMIN' || data.role === 'MANAGER' || data.role === 'SUPPLY') {
         setActiveTab('dashboard');
       } else if (data.role === 'ACCOUNTANT' || data.role === 'CHIEF_ACCOUNTANT') {
         setActiveTab('accounting');
       } else if (data.role === 'WAREHOUSE') {
         setActiveTab('tools');
-      } else if (data.role === 'SUPPLY') {
-        setActiveTab('purchases');
       } else {
         setActiveTab('my-tasks');
       }
