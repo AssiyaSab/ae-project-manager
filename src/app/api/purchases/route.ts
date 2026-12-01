@@ -581,7 +581,27 @@ export async function PATCH(request: Request) {
     if (poaEmployeeId !== undefined) data.poaEmployeeId = poaEmployeeId ? Number(poaEmployeeId) : null;
     if (poaEmployeeName !== undefined) data.poaEmployeeName = poaEmployeeName ? String(poaEmployeeName).trim() : null;
     if (poaDeliveryMethod !== undefined) data.poaDeliveryMethod = poaDeliveryMethod === 'EDO' ? 'EDO' : 'STANDARD';
-    if (isService !== undefined) data.isService = Boolean(isService);
+    if (isService !== undefined) {
+      data.isService = Boolean(isService);
+      if (Boolean(isService)) {
+        data.poaEmployeeId = null;
+        data.poaEmployeeName = null;
+        data.poaNumber = null;
+        data.poaDate = null;
+        data.poaFileUrl = null;
+        data.poaIssuedTo = null;
+        data.poaIsEdo = false;
+        data.supplierEdoAddress = null;
+        data.inTransitAt = null;
+        data.deliveredAt = null;
+        const isAlreadyPaid =
+          currentPurchase.paidAt !== null ||
+          ['PAID', 'PAID_AND_ORDERED', 'IN_PRODUCTION', 'ON_ORDER', 'POA_ISSUED', 'IN_TRANSIT', 'PARTIALLY_DELIVERED', 'DELIVERED'].includes(currentPurchase.status);
+        if (isAlreadyPaid && currentPurchase.status !== 'COMPLETED' && currentPurchase.status !== 'AWAITING_ACT') {
+          data.status = 'AWAITING_ACT';
+        }
+      }
+    }
     if (readinessType !== undefined && ['IN_STOCK', 'IN_PRODUCTION', 'ON_ORDER'].includes(readinessType)) {
       data.readinessType = readinessType;
     }

@@ -532,6 +532,7 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
           id: editingPurchase.id, 
           title: editingPurchase.title,
           discipline: editingPurchase.discipline || 'GENERAL',
+          isService: Boolean(editingPurchase.isService),
           amount: editingPurchase.amount,
           projectId: editingPurchase.projectId || null,
           fileUrl: editingPurchase.fileUrl,
@@ -2497,8 +2498,8 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
                         )
                       )}
 
-                      {/* 8. ADMIN & MANAGER CONTROLS */}
-                      {role === 'ADMIN' && (
+                      {/* 8. ADMIN, SUPPLY & REQUESTER CONTROLS */}
+                      {(role === 'ADMIN' || isSupply || (currentUser?.id && currentUser.id === p.requesterId && ['NEW', 'PENDING_APPROVAL', 'PENDING', 'IN_SUPPLY', 'IN_PROCUREMENT'].includes(p.status))) && (
                         <button onClick={() => setEditingPurchase(p)} className="inline-btn" style={{ background: 'rgba(255,255,255,0.1)', color: '#fff' }} title="Редактировать заявку">
                           ✏️
                         </button>
@@ -2917,6 +2918,44 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
                 <option value="ELECTRO">⚡ Направление: Электрика</option>
                 <option value="GENERAL">📦 Направление: Общее</option>
               </select>
+              <div>
+                <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)', marginBottom: '5px' }}>Тип заявки:</div>
+                <div style={{ display: 'flex', gap: '6px' }}>
+                  <button
+                    type="button"
+                    onClick={() => setEditingPurchase({ ...editingPurchase, isService: false })}
+                    className="inline-btn"
+                    style={{
+                      flex: 1,
+                      padding: '7px 10px',
+                      background: !editingPurchase.isService ? '#3b82f6' : 'rgba(255,255,255,0.06)',
+                      color: '#fff',
+                      fontWeight: 600,
+                    }}
+                  >
+                    📦 ТМЦ
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setEditingPurchase({ ...editingPurchase, isService: true })}
+                    className="inline-btn"
+                    style={{
+                      flex: 1,
+                      padding: '7px 10px',
+                      background: editingPurchase.isService ? '#f59e0b' : 'rgba(255,255,255,0.06)',
+                      color: '#fff',
+                      fontWeight: 600,
+                    }}
+                  >
+                    🛠️ Услуга
+                  </button>
+                </div>
+                {editingPurchase.isService && editingPurchase.paidAt && (
+                  <div style={{ fontSize: '0.74rem', color: '#fbbf24', marginTop: '5px' }}>
+                    ℹ️ Заявка уже оплачена: при сохранении как «Услуга» поля Д-1 очистятся, а статус сменится на «Оплачено / Ожидает АВР».
+                  </div>
+                )}
+              </div>
               <input className="form-input" type="number" value={editingPurchase.amount} onChange={e => setEditingPurchase({...editingPurchase, amount: e.target.value})} required />
               <select className="form-select" value={editingPurchase.projectId || ''} onChange={e => setEditingPurchase({...editingPurchase, projectId: e.target.value})}>
                 <option value="">-- Без проекта --</option>
