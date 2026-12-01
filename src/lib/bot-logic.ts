@@ -30,15 +30,20 @@ export const defaultUserKeyboard = {
 
 async function notifyAfterPurchaseCreated(
   purchase: { id: number; status: string; title: string; amount: number; project?: { name: string } | null },
-  user: { name: string; role: string },
+  user: { name: string; role: string; department?: string | null },
   fileUrl?: string | null
 ): Promise<string> {
-  if (purchase.status === 'IN_PROCUREMENT') {
+  if (purchase.status === 'IN_SUPPLY' || purchase.status === 'IN_PROCUREMENT') {
     await createOrUpdateSupplyTask(purchase.id);
+    const isDeptHead = user.role === 'MANAGER' && ['KIPIA', 'ELECTRIC'].includes(user.department || '');
     const supplyUsers = await prisma.user.findMany({
-      where: { role: { in: ['SUPPLY', 'ADMIN'] }, telegramId: { not: null } }
+      where: { role: isDeptHead ? 'SUPPLY' : { in: ['SUPPLY', 'ADMIN'] }, telegramId: { not: null } }
     });
-    const supplyMsg = `📦 *Заявка #${purchase.id} сразу передана в снабжение*\n\n` +
+    const deptLabel = user.department === 'KIPIA' ? 'КИПиА' : user.department === 'ELECTRIC' ? 'Электрика' : 'Руководитель';
+    const supplyMsg =
+      (isDeptHead
+        ? `📥 *Поступила заявка №${purchase.id} от руководителя (${deptLabel}: ${user.name}) — сразу в работу на подбор счетов*\n\n`
+        : `📦 *Заявка #${purchase.id} сразу передана в снабжение*\n\n`) +
       `• *Проект:* ${purchase.project?.name || 'Не указан'}\n` +
       `• *Потребность:* ${purchase.title}\n` +
       `• *Инициатор:* ${user.name} (${user.role})\n` +
@@ -403,11 +408,14 @@ export async function handleIncomingBotMessage(
         if (project) {
           const isManagerDirectInvoice = user.role === 'MANAGER' && cleanText.toLowerCase().includes('счет');
           const reqType = (wizardData.amount > 0 && cleanText.toLowerCase().includes('чек')) ? 'EXPENSE' : 'INVOICE';
+          const isDeptHead = user.role === 'MANAGER' && ['KIPIA', 'ELECTRIC'].includes(user.department || '');
           const initialStatus = reqType === 'EXPENSE'
             ? 'PENDING_EXPENSE'
             : isManagerDirectInvoice
               ? 'PENDING_PAYMENT_APPROVAL'
-              : (user.role === 'MANAGER' ? 'IN_PROCUREMENT' : 'PENDING_APPROVAL');
+              : isDeptHead
+                ? 'IN_SUPPLY'
+                : (user.role === 'MANAGER' ? 'IN_PROCUREMENT' : 'PENDING_APPROVAL');
           const purchase = await prisma.purchaseRequest.create({
             data: {
               type: reqType,
@@ -419,7 +427,7 @@ export async function handleIncomingBotMessage(
               invoiceFileUrl: isManagerDirectInvoice ? (fileUrl || null) : null,
               isDirectByManager: isManagerDirectInvoice,
               isService: Boolean(wizardData.isService),
-              inWorkAt: initialStatus === 'IN_PROCUREMENT' ? new Date() : null,
+              inWorkAt: (initialStatus === 'IN_SUPPLY' || initialStatus === 'IN_PROCUREMENT') ? new Date() : null,
               status: initialStatus,
             },
             include: { project: true, requester: true }
@@ -1056,6 +1064,12 @@ export async function handleIncomingBotMessage(
       const project = await prisma.project.findUnique({ where: { id: Number(data.projectId) } });
 
       if (project) {
+        const isDeptHead = user.role === 'MANAGER' && ['KIPIA', 'ELECTRIC'].includes(user.department || '');
+        const initialStatus = isDeptHead
+          ? 'IN_SUPPLY'
+          : user.role === 'MANAGER'
+            ? 'IN_PROCUREMENT'
+            : 'PENDING_APPROVAL';
         const purchase = await prisma.purchaseRequest.create({
           data: {
             type: 'INVOICE',
@@ -1064,7 +1078,8 @@ export async function handleIncomingBotMessage(
             projectId: project.id,
             requesterId: user.id,
             isService: Boolean(data.isService),
-            status: user.role === 'MANAGER' ? 'IN_PROCUREMENT' : 'PENDING_APPROVAL',
+            ...(initialStatus === 'IN_SUPPLY' || initialStatus === 'IN_PROCUREMENT' ? { inWorkAt: new Date() } : {}),
+            status: initialStatus,
           },
           include: { project: true, requester: true }
         });

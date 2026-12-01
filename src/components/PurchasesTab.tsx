@@ -2111,8 +2111,16 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
                         if (isNaN(dt.getTime())) return '';
                         return `${String(dt.getDate()).padStart(2, '0')}.${String(dt.getMonth() + 1).padStart(2, '0')} ${String(dt.getHours()).padStart(2, '0')}:${String(dt.getMinutes()).padStart(2, '0')}`;
                       };
-                      if (p.createdAt) steps.push(`Создана ${fmtShort(p.createdAt)}`);
-                      if (p.inWorkAt) steps.push(`В работе ${fmtShort(p.inWorkAt)}`);
+                      const isImmediateInWork =
+                        p.createdAt &&
+                        p.inWorkAt &&
+                        Math.abs(new Date(p.inWorkAt).getTime() - new Date(p.createdAt).getTime()) < 10_000;
+                      if (isImmediateInWork) {
+                        steps.push(`Создана и передана в работу: ${fmtShort(p.inWorkAt)}`);
+                      } else {
+                        if (p.createdAt) steps.push(`Создана ${fmtShort(p.createdAt)}`);
+                        if (p.inWorkAt) steps.push(`В работе ${fmtShort(p.inWorkAt)}`);
+                      }
                       if (p.approvedAt) steps.push(`Утверждена ${fmtShort(p.approvedAt)}`);
                       if (p.paidAt) steps.push(`Оплачена ${fmtShort(p.paidAt)}`);
                       if (p.inTransitAt) steps.push(`В пути ${fmtShort(p.inTransitAt)}`);

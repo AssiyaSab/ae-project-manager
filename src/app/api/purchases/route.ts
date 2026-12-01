@@ -94,13 +94,21 @@ export async function POST(request: Request) {
       requestType === 'INVOICE' &&
       user.role === 'MANAGER' &&
       Boolean(directToDirector || invoiceFileUrl);
-    const isDirectToSupply = false;
+    const isDeptHead =
+      user.role === 'MANAGER' &&
+      ['KIPIA', 'ELECTRIC'].includes((user as any).department || '');
+    const isDirectToSupply =
+      requestType === 'INVOICE' &&
+      !isDirectInvoiceToDirector &&
+      isDeptHead;
     const initialStatus =
       requestType === 'EXPENSE'
         ? 'PENDING_EXPENSE'
         : isDirectInvoiceToDirector
           ? 'PENDING_PAYMENT_APPROVAL'
-          : 'NEW';
+          : isDirectToSupply
+            ? 'IN_SUPPLY'
+            : 'NEW';
 
     // Привязка автора заявки к текущему верифицированному пользователю из сессии
     let finalRequesterId: number | null =
@@ -135,6 +143,7 @@ export async function POST(request: Request) {
         isDirectByManager: isDirectInvoiceToDirector,
         invoiceNumber: invoiceNumber || null,
         status: initialStatus,
+        ...(isDirectToSupply ? { inWorkAt: new Date() } : {}),
         requesterId: finalRequesterId,
         items: Array.isArray(items) && items.length > 0 ? {
           create: items.map((it: any) => ({
@@ -181,12 +190,13 @@ export async function POST(request: Request) {
         await createOrUpdateSupplyTask(purchase.id);
 
         const supplyUsers = await prisma.user.findMany({
-          where: { role: { in: ['SUPPLY', 'ADMIN'] }, telegramId: { not: null } }
+          where: { role: 'SUPPLY', telegramId: { not: null } }
         });
-        const msg = `📦 *Заявка #${purchase.id} сразу передана в снабжение*\n\n` +
+        const deptLabel = (user as any).department === 'KIPIA' ? 'КИПиА' : 'Электрика';
+        const authorName = purchase.requester?.name || (user as any).name || 'Руководитель';
+        const msg = `📥 *Поступила заявка №${purchase.id} от руководителя (${deptLabel}: ${authorName}) — сразу в работу на подбор счетов*\n\n` +
           `*Проект:* ${purchase.project?.name || 'Не указан'}\n` +
-          `*Потребность:* ${purchase.title}\n` +
-          `*Инициатор:* ${purchase.requester?.name || (user as any).name || 'Руководитель'}\n\n` +
+          `*Потребность:* ${purchase.title}\n\n` +
           `👉 Запросите счет у поставщика и прикрепите его:`;
 
         const keyboard = {
