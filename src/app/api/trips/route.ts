@@ -228,8 +228,8 @@ export async function POST(request: Request) {
       : (user.role === 'MANAGER' && (userDept === 'KIPIA' || userDept === 'ELECTRIC') ? userDept : 'GENERAL');
     const isDeptHeadDirect =
       user.role === 'MANAGER' &&
-      (userDept === 'KIPIA' || userDept === 'ELECTRIC') &&
-      (dept === userDept || canApproveTripDepartment(user as any, dept));
+      (dept === 'KIPIA' || dept === 'ELECTRIC') &&
+      canApproveTripDepartment(user as any, dept);
     const needsDeptHead = (dept === 'KIPIA' || dept === 'ELECTRIC') && user.role !== 'ADMIN' && !isDeptHeadDirect;
     const initialStatus = isDeptHeadDirect
       ? 'APPROVED_BY_DIRECTOR'

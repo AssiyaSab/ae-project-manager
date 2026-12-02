@@ -50,10 +50,17 @@ export default function TripsTab({ currentUser, projects, users }: any) {
   const [tripTicketFileUrls, setTripTicketFileUrls] = useState<string[]>([]);
   const [tripTransitAmount, setTripTransitAmount] = useState('');
   const [isUploadingTickets, setIsUploadingTickets] = useState(false);
-  const [tripDepartment, setTripDepartment] = useState<'KIPIA' | 'ELECTRIC' | 'GENERAL'>(
-    currentUser?.role === 'MANAGER' && ['KIPIA', 'ELECTRIC'].includes(currentUser?.department || '')
-      ? (currentUser.department as 'KIPIA' | 'ELECTRIC')
-      : 'GENERAL'
+  const getDefaultDepartment = (u: any): 'KIPIA' | 'ELECTRIC' | 'GENERAL' => {
+    if (!u || u.role !== 'MANAGER') return 'GENERAL';
+    if (u.department === 'KIPIA' || u.department === 'ELECTRIC') return u.department;
+    const nameLower = String(u.name || '').toLowerCase();
+    if (nameLower.includes('канабеков')) return 'KIPIA';
+    if (nameLower.includes('ан александр')) return 'ELECTRIC';
+    return 'GENERAL';
+  };
+
+  const [tripDepartment, setTripDepartment] = useState<'KIPIA' | 'ELECTRIC' | 'GENERAL'>(() =>
+    getDefaultDepartment(currentUser)
   );
   const [tripNeedsHousing, setTripNeedsHousing] = useState(false);
   const [tripProject, setTripProject] = useState('');
@@ -161,9 +168,7 @@ export default function TripsTab({ currentUser, projects, users }: any) {
   const isAccountingOrAdmin = ['ADMIN', 'CHIEF_ACCOUNTANT', 'ACCOUNTANT'].includes(currentUser?.role);
   const canCreateTripInWeb = ['ADMIN', 'MANAGER', 'ACCOUNTANT', 'CHIEF_ACCOUNTANT', 'ENGINEER'].includes(currentUser?.role);
   const canManageTrips = ['ADMIN', 'MANAGER', 'CHIEF_ACCOUNTANT', 'ACCOUNTANT'].includes(currentUser?.role);
-  const canGroupSelect =
-    currentUser?.role === 'ADMIN' ||
-    (currentUser?.role === 'MANAGER' && ['KIPIA', 'ELECTRIC'].includes(currentUser?.department || ''));
+  const canGroupSelect = ['ADMIN', 'MANAGER'].includes(currentUser?.role || '');
 
   const [page, setPage] = useState<number>(1);
   const [limit, setLimit] = useState<number>(() => {
@@ -237,6 +242,7 @@ export default function TripsTab({ currentUser, projects, users }: any) {
     if (currentUser?.id && currentUser.id > 0 && currentUser.id !== 999 && !tripEmployee) {
       setTripEmployee(String(currentUser.id));
     }
+    setTripDepartment(getDefaultDepartment(currentUser));
   }, [currentUser]);
 
   const handleTripSubmit = async (e: React.FormEvent) => {
