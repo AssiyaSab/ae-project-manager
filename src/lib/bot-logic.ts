@@ -21,6 +21,7 @@ export interface BotResponse {
 export const defaultUserKeyboard = {
   keyboard: [
     [{ text: '📝 Подать заявку на закупку' }, { text: '✈️ Заявка на командировку' }],
+    [{ text: '📋 Мои заявки' }, { text: '✈️ Мои командировки' }],
     [{ text: '📋 Мои задачи' }, { text: '🛠 Мой инструмент' }],
     [{ text: '📖 Инструкция и установка' }, { text: '🔄 Главное меню (/start)' }]
   ],
@@ -32,6 +33,7 @@ export const warehouseUserKeyboard = {
   keyboard: [
     [{ text: '📦 К приемке на склад' }],
     [{ text: '📝 Подать заявку на закупку' }, { text: '✈️ Заявка на командировку' }],
+    [{ text: '📋 Мои заявки' }, { text: '✈️ Мои командировки' }],
     [{ text: '📋 Мои задачи' }, { text: '🛠 Мой инструмент' }],
     [{ text: '📖 Инструкция и установка' }, { text: '🔄 Главное меню (/start)' }]
   ],
@@ -247,7 +249,7 @@ async function checkCallbackPermissionAndStatus(
   messageId: string | null
 ): Promise<string | null> {
   const m = actionText.match(
-    /^(pur_take|pur_dept_approve|pur_dept_reject|pur_approve_need|pur_approve_inv|pur_reject|pur_pay_inv|pur_delivered|pur_partial|pur_act|pur_act_edo|attach_invoice|pur_intransit|attach_poa|trip_dept_approve|trip_dept_reject|trip_approve|trip_reject|trip_accom_approve|trip_accom_reject|trip_accom_pay)_(\d+)$/
+    /^(pur_del|trip_del|pur_take|pur_dept_approve|pur_dept_reject|pur_approve_need|pur_approve_inv|pur_reject|pur_pay_inv|pur_delivered|pur_partial|pur_act|pur_act_edo|attach_invoice|pur_intransit|attach_poa|trip_dept_approve|trip_dept_reject|trip_approve|trip_reject|trip_accom_approve|trip_accom_reject|trip_accom_pay)_(\d+)$/
   );
   if (!m) return null;
   const [, action, idStr] = m;
@@ -263,7 +265,30 @@ async function checkCallbackPermissionAndStatus(
     const pur = await prisma.purchaseRequest.findUnique({ where: { id: itemId } });
     if (!pur) return '⚠️ Заявка не найдена.';
 
-    if (action === 'pur_take') {
+    if (action === 'pur_del') {
+      const purFull = await prisma.purchaseRequest.findUnique({
+        where: { id: itemId },
+        include: { invoices: { select: { status: true, paidAt: true } } },
+      });
+      if (!purFull) return '⚠️ Заявка не найдена.';
+      const hasPaidInv = (purFull.invoices || []).some((inv) => inv.status === 'PAID' || inv.paidAt !== null);
+      const allowedDelStatuses = [
+        'NEW',
+        'PENDING_DEPARTMENT_HEAD',
+        'PENDING_APPROVAL',
+        'PENDING',
+        'IN_SUPPLY',
+        'IN_PROCUREMENT',
+        'PENDING_PAYMENT_APPROVAL',
+        'REJECTED',
+      ];
+      const canDel =
+        user.role === 'ADMIN' ||
+        (purFull.requesterId === user.id && allowedDelStatuses.includes(purFull.status) && !hasPaidInv && !purFull.paidAt);
+      if (!canDel) {
+        return '⛔ Доступ запрещен: удалить заявку может только её автор до оплаты или Директор.';
+      }
+    } else if (action === 'pur_take') {
       if (user.role !== 'SUPPLY') return '⛔ Доступ запрещен: это действие выполняет только Снабжение.';
       if (pur.status !== 'NEW') {
         await clearButtons();
@@ -354,7 +379,22 @@ async function checkCallbackPermissionAndStatus(
   } else if (action.startsWith('trip_')) {
     const trip = await prisma.businessTrip.findUnique({ where: { id: itemId } });
     if (!trip) return '⚠️ Командировка не найдена.';
-    if (action === 'trip_dept_approve' || action === 'trip_dept_reject') {
+    if (action === 'trip_del') {
+      const allowedTripDel = [
+        'PENDING_DEPARTMENT_HEAD',
+        'PENDING_APPROVAL',
+        'PENDING',
+        'PENDING_BUDGET',
+        'APPROVED_BY_DIRECTOR',
+        'REJECTED',
+      ];
+      const canDel =
+        user.role === 'ADMIN' ||
+        (trip.employeeId === user.id && allowedTripDel.includes(trip.status) && !trip.orderNumber);
+      if (!canDel) {
+        return '⛔ Доступ запрещен: удалить командировку может только её автор до выпуска приказа или Директор.';
+      }
+    } else if (action === 'trip_dept_approve' || action === 'trip_dept_reject') {
       const deptLabel = trip.department === 'KIPIA' ? 'КИПиА' : trip.department === 'ELECTRIC' ? 'Электрика' : 'Отдел';
       if (user.role !== 'MANAGER' || !canApproveTripDepartment(user as any, trip.department)) {
         return `⛔ Доступ запрещен: это действие выполняет только Руководитель направления (${deptLabel}).`;
@@ -401,8 +441,11 @@ export function isFsmCommandOrMenuButton(text: string): boolean {
   const clean = text.trim();
   if (clean.startsWith('/')) return true;
   const menuButtons = [
+    '📦 К приемке на склад',
     '📝 Подать заявку на закупку',
     '✈️ Заявка на командировку',
+    '📋 Мои заявки',
+    '✈️ Мои командировки',
     '📋 Мои задачи',
     '🛠 Мой инструмент',
     '📖 Инструкция',
@@ -586,6 +629,10 @@ export async function handleIncomingBotMessage(
       ];
     } else if (orig.startsWith('pur_act_edo_')) {
       restoreKeyboard = [[{ text: '📡 АВР подписан по ЭДО', callback_data: `pur_act_edo_${itemId}` }]];
+    } else if (orig.startsWith('pur_del_')) {
+      restoreKeyboard = [[{ text: `🗑️ Отменить и удалить №${itemId}`, callback_data: `pur_del_${itemId}` }]];
+    } else if (orig.startsWith('trip_del_')) {
+      restoreKeyboard = [[{ text: `🗑️ Отменить и удалить №${itemId}`, callback_data: `trip_del_${itemId}` }]];
     }
     if (restoreKeyboard.length > 0) {
       await editTelegramMessageReplyMarkup(chatId, messageId, { inline_keyboard: restoreKeyboard }).catch(() => {});
@@ -594,22 +641,26 @@ export async function handleIncomingBotMessage(
   }
 
   const criticalConfirmMatch = cleanText.match(
-    /^(pur_take|trip_dept_approve|trip_dept_reject|trip_approve|trip_reject|trip_accom_approve|trip_accom_reject|trip_accom_pay|pur_dept_approve|pur_dept_reject|pur_approve_need|pur_approve_inv|pur_reject|pur_pay_inv|pur_delivered|pur_partial|pur_act_edo)_(\d+)$/
+    /^(pur_del|trip_del|pur_take|trip_dept_approve|trip_dept_reject|trip_approve|trip_reject|trip_accom_approve|trip_accom_reject|trip_accom_pay|pur_dept_approve|pur_dept_reject|pur_approve_need|pur_approve_inv|pur_reject|pur_pay_inv|pur_delivered|pur_partial|pur_act_edo)_(\d+)$/
   );
   if (criticalConfirmMatch && chatId && messageId) {
     const denyReason = await checkCallbackPermissionAndStatus(cleanText, user, chatId, messageId);
     if (denyReason) {
       return { replyText: '', alertText: denyReason };
     }
+    const isDeleteAction = criticalConfirmMatch[1] === 'pur_del' || criticalConfirmMatch[1] === 'trip_del';
     await editTelegramMessageReplyMarkup(chatId, messageId, {
       inline_keyboard: [
         [
-          { text: '✅ Да, подтвердить действие', callback_data: `confirm_${cleanText}` },
+          { text: isDeleteAction ? '✅ Да, удалить' : '✅ Да, подтвердить действие', callback_data: `confirm_${cleanText}` },
           { text: '↩️ Отмена', callback_data: `cancel_confirm_${cleanText}` },
         ],
       ],
     }).catch(() => {});
-    return { replyText: '', alertText: 'Подтвердите действие: нажмите «✅ Да, подтвердить действие»' };
+    return {
+      replyText: '',
+      alertText: isDeleteAction ? 'Нажмите «✅ Да, удалить» для подтверждения' : 'Подтвердите действие: нажмите «✅ Да, подтвердить действие»',
+    };
   }
 
   if (cleanText.startsWith('confirm_')) {
@@ -626,6 +677,61 @@ export async function handleIncomingBotMessage(
     if (denyReason) {
       return { replyText: '', alertText: denyReason };
     }
+  }
+
+  const purDelMatch = cleanText.match(/^pur_del_(\d+)$/);
+  if (purDelMatch) {
+    const purId = Number(purDelMatch[1]);
+    await cancelSupplyTask(purId);
+    await prisma.task.deleteMany({
+      where: {
+        OR: [
+          { description: { contains: `[PUR_DEPT_${purId}]` } },
+          { description: { contains: `[WH_PURCHASE_${purId}]` } },
+        ],
+      },
+    }).catch(() => {});
+    await prisma.purchaseRequest.delete({ where: { id: purId } });
+    if (chatId && messageId) {
+      await editTelegramMessageText(
+        chatId,
+        messageId,
+        `🗑️ *Заявка на закупку №${purId} отменена и удалена.*${formatCompletedStamp(user)}`
+      ).catch(() => {});
+    }
+    return {
+      replyText: `🗑️ Заявка на закупку №${purId} отменена и удалена.`,
+      keyboard: getMenuKeyboard(user.role),
+    };
+  }
+
+  const tripDelMatch = cleanText.match(/^trip_del_(\d+)$/);
+  if (tripDelMatch) {
+    const tripId = Number(tripDelMatch[1]);
+    const tr = await prisma.businessTrip.findUnique({ where: { id: tripId } });
+    if (tr?.paymentTaskId) {
+      await prisma.task.delete({ where: { id: tr.paymentTaskId } }).catch(() => {});
+    }
+    await prisma.task.deleteMany({
+      where: {
+        OR: [
+          { description: { contains: `[TRIP_DEPT_${tripId}]` } },
+          { name: { contains: `командировку #${tripId}` } },
+        ],
+      },
+    }).catch(() => {});
+    await prisma.businessTrip.delete({ where: { id: tripId } });
+    if (chatId && messageId) {
+      await editTelegramMessageText(
+        chatId,
+        messageId,
+        `🗑️ *Командировка №${tripId} отменена и удалена.*${formatCompletedStamp(user)}`
+      ).catch(() => {});
+    }
+    return {
+      replyText: `🗑️ Командировка №${tripId} отменена и удалена.`,
+      keyboard: getMenuKeyboard(user.role),
+    };
   }
 
   // =========================================================================
@@ -4054,6 +4160,80 @@ export async function handleIncomingBotMessage(
     return {
       replyText: textOut,
       keyboard: { inline_keyboard: inlineRows },
+    };
+  }
+
+  // =========================================================================
+  // 3.95 My Purchases & My Trips (с кнопкой отмены и удаления)
+  // =========================================================================
+  if (cleanText === '📋 Мои заявки' || cleanText === '/my_purchases') {
+    const myPurchases = await prisma.purchaseRequest.findMany({
+      where: { requesterId: user.id },
+      include: { project: true, invoices: { select: { status: true, paidAt: true } } },
+      orderBy: { createdAt: 'desc' },
+      take: 10,
+    });
+    if (myPurchases.length === 0) {
+      return { replyText: 'У вас пока нет созданных заявок на закупки.', keyboard: getMenuKeyboard(user.role) };
+    }
+    const deletableStatuses = [
+      'NEW',
+      'PENDING_DEPARTMENT_HEAD',
+      'PENDING_APPROVAL',
+      'PENDING',
+      'IN_SUPPLY',
+      'IN_PROCUREMENT',
+      'PENDING_PAYMENT_APPROVAL',
+      'REJECTED',
+    ];
+    let textOut = `📋 *Ваши последние заявки на закупки (${myPurchases.length}):*\n\n`;
+    const inlineRows: any[] = [];
+    for (const p of myPurchases) {
+      textOut += `• *№${p.id}* — ${p.title} (${p.project?.name || 'Без проекта'}) • Статус: \`${p.status}\`\n`;
+      const hasPaidInv = (p.invoices || []).some((inv) => inv.status === 'PAID' || inv.paidAt !== null);
+      if (deletableStatuses.includes(p.status) && !hasPaidInv && !p.paidAt) {
+        inlineRows.push([{ text: `🗑️ Отменить и удалить №${p.id}`, callback_data: `pur_del_${p.id}` }]);
+      }
+    }
+    return {
+      replyText: textOut,
+      keyboard: inlineRows.length > 0 ? { inline_keyboard: inlineRows } : getMenuKeyboard(user.role),
+    };
+  }
+
+  if (cleanText === '✈️ Мои командировки') {
+    const myTrips = await prisma.businessTrip.findMany({
+      where: { OR: [{ employeeId: user.id }, { participants: { some: { employeeId: user.id } } }] },
+      orderBy: { createdAt: 'desc' },
+      take: 10,
+    });
+    if (myTrips.length === 0) {
+      return { replyText: 'У вас пока нет командировок.', keyboard: getMenuKeyboard(user.role) };
+    }
+    const deletableTripStatuses = [
+      'PENDING_DEPARTMENT_HEAD',
+      'PENDING_APPROVAL',
+      'PENDING',
+      'PENDING_BUDGET',
+      'APPROVED_BY_DIRECTOR',
+      'REJECTED',
+    ];
+    let textOut = `✈️ *Ваши последние командировки (${myTrips.length}):*\n\n`;
+    const inlineRows: any[] = [];
+    for (const tr of myTrips) {
+      textOut += `• *№${tr.id}* — ${tr.destination} (${formatDate(tr.startDate)}–${formatDate(tr.endDate)}) • Статус: \`${tr.status}\`\n`;
+      const row: any[] = [];
+      if (!['REJECTED', 'DOCS_SUBMITTED'].includes(tr.status)) {
+        row.push({ text: `🏠 Проживание №${tr.id}`, callback_data: `trip_accom_start_${tr.id}` });
+      }
+      if (tr.employeeId === user.id && deletableTripStatuses.includes(tr.status) && !tr.orderNumber) {
+        row.push({ text: `🗑️ Отменить и удалить №${tr.id}`, callback_data: `trip_del_${tr.id}` });
+      }
+      if (row.length > 0) inlineRows.push(row);
+    }
+    return {
+      replyText: textOut,
+      keyboard: inlineRows.length > 0 ? { inline_keyboard: inlineRows } : getMenuKeyboard(user.role),
     };
   }
 

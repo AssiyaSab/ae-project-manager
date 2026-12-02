@@ -498,15 +498,22 @@ export default function TripsTab({ currentUser, projects, users }: any) {
   };
 
   const handleDeleteTrip = async (id: number) => {
-    if (!window.confirm('Вы уверены, что хотите удалить командировку?')) return;
+    if (!window.confirm(`Вы действительно хотите отменить и удалить свою заявку №${id}? Это действие нельзя отменить.`)) return;
     try {
-      await fetch('/api/trips?id=' + id, {
+      const res = await fetch('/api/trips?id=' + id, {
         method: 'DELETE',
         headers: getAuthHeaders(),
       });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        showToast(err.error || 'Не удалось удалить командировку', 'error');
+        return;
+      }
+      showToast(`🗑️ Командировка №${id} удалена`, 'success');
       fetchData();
     } catch (e) {
       console.error(e);
+      showToast('Ошибка сети при удалении командировки', 'error');
     }
   };
 
@@ -1192,9 +1199,18 @@ export default function TripsTab({ currentUser, projects, users }: any) {
                         ✏️ {['APPROVED_BY_DIRECTOR', 'DOCS_READY', 'PAID'].includes(t.status) ? 'Редактировать документы / данные' : 'Ред.'}
                       </button>
                     )}
-                    {currentUser?.role === 'ADMIN' && (
-                      <button onClick={() => handleDeleteTrip(t.id)} className="inline-btn" style={{ background: 'rgba(239, 68, 68, 0.1)', color: '#ef4444' }}>
-                        🗑️
+                    {(currentUser?.role === 'ADMIN' ||
+                      (currentUser?.id &&
+                        currentUser.id === t.employeeId &&
+                        ['PENDING_DEPARTMENT_HEAD', 'PENDING_APPROVAL', 'PENDING', 'PENDING_BUDGET', 'APPROVED_BY_DIRECTOR', 'REJECTED'].includes(t.status) &&
+                        !t.orderNumber)) && (
+                      <button
+                        onClick={() => handleDeleteTrip(t.id)}
+                        className="inline-btn"
+                        style={{ background: 'rgba(239, 68, 68, 0.2)', color: '#ef4444', fontSize: '0.76rem' }}
+                        title="Отменить и удалить заявку"
+                      >
+                        🗑️ Удалить
                       </button>
                     )}
                   </div>

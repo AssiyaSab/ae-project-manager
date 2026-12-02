@@ -1000,9 +1000,9 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
   };
 
   const handleDeletePurchase = async (id: number) => {
-    if (!window.confirm('Вы уверены, что хотите удалить заявку?')) return;
+    if (!window.confirm(`Вы действительно хотите отменить и удалить свою заявку №${id}? Это действие нельзя отменить.`)) return;
     try {
-      await fetch(`/api/purchases?id=${id}`, {
+      const res = await fetch(`/api/purchases?id=${id}`, {
         method: 'DELETE',
         headers: { 
           'x-admin-password': pass || '', 
@@ -1010,9 +1010,16 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
           'x-auth-login': localStorage.getItem('ae_auth_login') || '' 
         }
       });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        showToast(err.error || 'Не удалось удалить заявку', 'error');
+        return;
+      }
+      showToast(`🗑️ Заявка №${id} удалена`, 'success');
       fetchData();
     } catch (e) {
       console.error(e);
+      showToast('Ошибка сети при удалении заявки', 'error');
     }
   };
 
@@ -2930,8 +2937,13 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
                           ✏️
                         </button>
                       )}
-                      {(role === 'ADMIN' || (role === 'MANAGER' && ['NEW', 'PENDING_APPROVAL', 'PENDING'].includes(p.status) && (p.invoices?.length || 0) === 0)) && (
-                        <button onClick={() => handleDeletePurchase(p.id)} className="inline-btn" style={{ background: 'rgba(239, 68, 68, 0.2)', color: '#ef4444' }} title="Удалить заявку">
+                      {(role === 'ADMIN' ||
+                        (currentUser?.id &&
+                          currentUser.id === p.requesterId &&
+                          ['NEW', 'PENDING_DEPARTMENT_HEAD', 'PENDING_APPROVAL', 'PENDING', 'IN_SUPPLY', 'IN_PROCUREMENT', 'PENDING_PAYMENT_APPROVAL', 'REJECTED'].includes(p.status) &&
+                          !(p.invoices || []).some((inv: any) => inv.status === 'PAID' || inv.paidAt) &&
+                          !p.paidAt)) && (
+                        <button onClick={() => handleDeletePurchase(p.id)} className="inline-btn" style={{ background: 'rgba(239, 68, 68, 0.2)', color: '#ef4444' }} title="Отменить и удалить заявку">
                           🗑️ Удалить
                         </button>
                       )}

@@ -1379,8 +1379,8 @@ export async function PATCH(request: Request) {
 
 export async function DELETE(request: Request) {
   const user = await validateAuth(request);
-  if (!user || !['ADMIN', 'MANAGER'].includes(user.role)) {
-    return NextResponse.json({ error: 'Unauthorized: Admin or Manager only' }, { status: 401 });
+  if (!user) {
+    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
   try {
     const { searchParams } = new URL(request.url);
@@ -1391,27 +1391,52 @@ export async function DELETE(request: Request) {
 
     const existing = await prisma.purchaseRequest.findUnique({
       where: { id: Number(id) },
-      include: { invoices: { select: { id: true } } },
+      include: { invoices: { select: { id: true, status: true, paidAt: true } } },
     });
     if (!existing) {
       return NextResponse.json({ error: 'Purchase not found' }, { status: 404 });
     }
 
-    const canManagerDelete =
-      ['NEW', 'PENDING_APPROVAL', 'PENDING'].includes(existing.status) &&
-      (existing.invoices?.length || 0) === 0;
-    if (user.role === 'MANAGER' && !canManagerDelete) {
+    const isAuthor = Boolean(existing.requesterId && existing.requesterId === user.id);
+    const hasPaidInvoice = (existing.invoices || []).some((inv) => inv.status === 'PAID' || inv.paidAt !== null);
+    const authorDeletableStatuses = [
+      'NEW',
+      'PENDING_DEPARTMENT_HEAD',
+      'PENDING_APPROVAL',
+      'PENDING',
+      'IN_SUPPLY',
+      'IN_PROCUREMENT',
+      'PENDING_PAYMENT_APPROVAL',
+      'REJECTED',
+    ];
+    const canAuthorDelete =
+      isAuthor &&
+      authorDeletableStatuses.includes(existing.status) &&
+      !hasPaidInvoice &&
+      existing.paidAt === null;
+
+    if (user.role !== 'ADMIN' && !canAuthorDelete) {
       return NextResponse.json(
-        { error: 'Руководитель может удалять только заявки в начальном статусе (до взятия в работу и прикрепления счетов)' },
+        { error: 'Удалить заявку может только Директор или её автор до утверждения к оплате и оплаты' },
         { status: 403 }
       );
     }
+
+    await cancelSupplyTask(existing.id);
+    await prisma.task.deleteMany({
+      where: {
+        OR: [
+          { description: { contains: `[PUR_DEPT_${existing.id}]` } },
+          { description: { contains: `[WH_PURCHASE_${existing.id}]` } },
+        ],
+      },
+    }).catch(() => {});
 
     await prisma.purchaseRequest.delete({
       where: { id: Number(id) },
     });
 
-    await createAuditLog(user.id || null, 'DELETE_PURCHASE', `Удалена заявка #${id}`);
+    await createAuditLog(user.id || null, 'DELETE_PURCHASE', `Удалена заявка #${id} (${(user as any).name || user.role})`);
 
     return NextResponse.json({ success: true });
   } catch (error) {

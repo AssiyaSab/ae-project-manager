@@ -765,7 +765,8 @@ export async function PATCH(request: Request) {
 }
 
 export async function DELETE(request: Request) {
-  if (!(await validateAuth(request))) {
+  const user = await validateAuth(request);
+  if (!user) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
   try {
@@ -775,9 +776,48 @@ export async function DELETE(request: Request) {
       return NextResponse.json({ error: 'id is required' }, { status: 400 });
     }
 
+    const existing = await prisma.businessTrip.findUnique({
+      where: { id: Number(id) },
+    });
+    if (!existing) {
+      return NextResponse.json({ error: 'Trip not found' }, { status: 404 });
+    }
+
+    const isAuthor = Boolean(existing.employeeId && existing.employeeId === user.id);
+    const authorDeletableStatuses = [
+      'PENDING_DEPARTMENT_HEAD',
+      'PENDING_APPROVAL',
+      'PENDING',
+      'PENDING_BUDGET',
+      'APPROVED_BY_DIRECTOR',
+      'REJECTED',
+    ];
+    const canAuthorDelete = isAuthor && authorDeletableStatuses.includes(existing.status) && !existing.orderNumber;
+
+    if (user.role !== 'ADMIN' && !canAuthorDelete) {
+      return NextResponse.json(
+        { error: 'Удалить командировку может только Директор или её автор до выпуска приказа и оплаты' },
+        { status: 403 }
+      );
+    }
+
+    if (existing.paymentTaskId) {
+      await prisma.task.delete({ where: { id: existing.paymentTaskId } }).catch(() => {});
+    }
+    await prisma.task.deleteMany({
+      where: {
+        OR: [
+          { description: { contains: `[TRIP_DEPT_${existing.id}]` } },
+          { name: { contains: `командировку #${existing.id}` } },
+        ],
+      },
+    }).catch(() => {});
+
     await prisma.businessTrip.delete({
       where: { id: Number(id) },
     });
+
+    await createAuditLog(user.id || null, 'DELETE_TRIP', `Удалена командировка #${id} (${(user as any).name || user.role})`);
 
     return NextResponse.json({ success: true });
   } catch (error) {
