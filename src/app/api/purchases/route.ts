@@ -5,7 +5,7 @@ export const dynamic = 'force-dynamic';
 
 import { validateAuth, createAuditLog, isChiefAccountantUser } from '@/lib/auth';
 import { sendTelegramMessage } from '@/lib/telegram';
-import { createOrUpdateSupplyTask, completeSupplyTask, cancelSupplyTask, createOrUpdatePaymentTask, completePaymentTask } from '@/lib/supply-tasks';
+import { createOrUpdateSupplyTask, completeSupplyTask, cancelSupplyTask, createOrUpdatePaymentTask, completePaymentTask, createOrUpdateWarehouseTask, completeWarehouseTask } from '@/lib/supply-tasks';
 import { reconcileProjectEstimate } from '@/lib/estimateReconcile';
 import { canApproveTripDepartment } from '@/lib/tripRules';
 
@@ -529,6 +529,14 @@ export async function PATCH(request: Request) {
         return NextResponse.json({ error: 'Недостаточно прав для приемки поставки на склад' }, { status: 403 });
       }
 
+      const isEdoPoa = Boolean(targetPurchase.poaIsEdo || targetPurchase.poaDeliveryMethod === 'EDO');
+      if (!isEdoPoa && (!fileUrl || !String(fileUrl).trim())) {
+        return NextResponse.json(
+          { error: 'При бумажной (общепринятой) доверенности Д-1 обязательно прикрепите фото или скан накладной' },
+          { status: 400 }
+        );
+      }
+
       if (fileUrl) {
         await prisma.purchaseWaybill.create({
           data: {
@@ -585,6 +593,7 @@ export async function PATCH(request: Request) {
 
       if (!hasRemaining) {
         await completeSupplyTask(updated.id);
+        await completeWarehouseTask(updated.id);
         await reconcileProjectEstimate(updated.projectId);
         if (updated.requester?.telegramId) {
           await sendTelegramMessage(
@@ -1133,8 +1142,11 @@ export async function PATCH(request: Request) {
           }
         }
 
-        // 4.6 Груз в пути (IN_TRANSIT) -> Уведомляем Склад и сотрудника из доверенности (poaEmployeeId)
+        // 4.6 Груз в пути (IN_TRANSIT) -> Создаем задачу Кладовщику, уведомляем Склад и сотрудника из доверенности (poaEmployeeId)
         if (updated.status === 'IN_TRANSIT') {
+          if (!updated.isService) {
+            await createOrUpdateWarehouseTask(updated.id);
+          }
           const warehouseUsers = await prisma.user.findMany({
             where: { role: { in: ['WAREHOUSE', 'ADMIN'] }, telegramId: { not: null } }
           });
@@ -1149,19 +1161,25 @@ export async function PATCH(request: Request) {
             recipientMap.set(poaAssignee.telegramId, poaAssignee.telegramId);
           }
 
-          const msg = `🚚 *Груз в пути на склад!*\n\n` +
-            `*Заявка:* #${updated.id}\n` +
-            `*Проект:* ${updated.project?.name || 'Складской запас'}\n` +
-            `*ТМЦ:* ${updated.title}\n` +
-            `*Поставщик:* ${updated.supplierName || 'Поставщик'}\n` +
-            (updated.expectedDeliveryDate ? `*Ожидаемая дата доставки:* ${new Date(updated.expectedDeliveryDate).toLocaleDateString('ru-RU')}\n` : '') +
-            (updated.poaNumber ? `*По доверенности:* №${updated.poaNumber} (${updated.poaIssuedTo || ''})\n` : '') +
-            `\n👉 Ответственному за получение: после приемки нажмите:`;
+          const itemsCount = updated.items?.length || 0;
+          const deliveryDateStr = updated.expectedDeliveryDate
+            ? new Date(updated.expectedDeliveryDate).toLocaleDateString('ru-RU')
+            : updated.plannedDeliveryDate
+              ? new Date(updated.plannedDeliveryDate).toLocaleDateString('ru-RU')
+              : 'уточняется';
+          const msg = `🚚 *Груз в пути по заявке №${updated.id} (Проект: ${updated.project?.name || 'Складской запас'})*\n\n` +
+            `• *ТМЦ:* ${updated.title}\n` +
+            `• *Позиций:* ${itemsCount}\n` +
+            `• *Поставщик:* ${updated.supplierName || 'Поставщик'}\n` +
+            `• *Ожидаемая дата:* ${deliveryDateStr}\n` +
+            (updated.poaNumber ? `• *По доверенности:* №${updated.poaNumber} (${updated.poaIssuedTo || ''})\n` : '') +
+            `\n👉 Кладовщику: сверьте счет и примите товар на склад:`;
 
           const keyboard = {
             inline_keyboard: [
               [
-                { text: '📥 Принять на склад (+ фото накладной)', callback_data: `pur_delivered_${updated.id}` }
+                ...(updated.invoiceFileUrl ? [{ text: '📄 Счет', callback_data: `pur_view_inv_${updated.id}` }] : []),
+                { text: '📥 Принять на склад', callback_data: `pur_delivered_${updated.id}` }
               ],
               [
                 { text: '📦 Принято частично', callback_data: `pur_partial_${updated.id}` }
@@ -1174,9 +1192,10 @@ export async function PATCH(request: Request) {
           }
         }
 
-        // 5. Доставлено / Услуга выполнена -> Уведомляем заявителя, завершаем задачу снабжения и сверяем смету
+        // 5. Доставлено / Услуга выполнена -> Уведомляем заявителя, завершаем задачи снабжения/склада и сверяем смету
         if (updated.status === 'DELIVERED' || updated.status === 'COMPLETED') {
           await completeSupplyTask(updated.id);
+          await completeWarehouseTask(updated.id);
           await reconcileProjectEstimate(updated.projectId);
 
           if (updated.requester?.telegramId) {

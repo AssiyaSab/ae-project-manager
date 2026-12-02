@@ -120,6 +120,87 @@ export async function cancelSupplyTask(purchaseId: number) {
 }
 
 /**
+ * Creates or updates a Warehouse reception task when ТМЦ enters IN_TRANSIT
+ */
+export async function createOrUpdateWarehouseTask(purchaseId: number) {
+  try {
+    const purchase = await prisma.purchaseRequest.findUnique({
+      where: { id: purchaseId },
+      include: { project: true, items: true },
+    });
+    if (!purchase || purchase.isService || !purchase.projectId) return null;
+
+    let warehouseUsers = await prisma.user.findMany({ where: { role: 'WAREHOUSE' } });
+    if (warehouseUsers.length === 0) {
+      warehouseUsers = await prisma.user.findMany({ where: { role: 'ADMIN' } });
+    }
+    if (warehouseUsers.length === 0) return null;
+
+    const tag = `[WH_PURCHASE_${purchase.id}]`;
+    const itemsCount = purchase.items?.length || 0;
+    const expectedDateStr = purchase.expectedDeliveryDate
+      ? new Date(purchase.expectedDeliveryDate).toLocaleDateString('ru-RU')
+      : purchase.plannedDeliveryDate
+        ? new Date(purchase.plannedDeliveryDate).toLocaleDateString('ru-RU')
+        : 'уточняется';
+    const taskName = `📥 Приемка на склад №${purchase.id}: ${purchase.title}`;
+    const taskDesc =
+      `Груз в пути по заявке №${purchase.id} (Проект: ${purchase.project?.name || 'Склад'}).\n` +
+      `Позиций: ${itemsCount}. Ожидаемая дата: ${expectedDateStr}.\n` +
+      `Поставщик: ${purchase.supplierName || 'Не указан'}.\n` +
+      `${tag}`;
+
+    const targetAssignees = warehouseUsers.map((u) => ({ id: u.id }));
+    const existing = await prisma.task.findFirst({
+      where: {
+        projectId: purchase.projectId,
+        description: { contains: tag },
+      },
+    });
+
+    if (existing) {
+      return await prisma.task.update({
+        where: { id: existing.id },
+        data: {
+          name: taskName,
+          description: taskDesc,
+          status: 'IN_PROGRESS',
+          assignees: { set: targetAssignees },
+        },
+      });
+    }
+
+    return await prisma.task.create({
+      data: {
+        projectId: purchase.projectId,
+        name: taskName,
+        description: taskDesc,
+        status: 'IN_PROGRESS',
+        assignees: { connect: targetAssignees },
+      },
+    });
+  } catch (error) {
+    console.error('Error creating/updating warehouse task for purchase #' + purchaseId, error);
+    return null;
+  }
+}
+
+/**
+ * Marks the warehouse reception task as DONE when ТМЦ is fully delivered
+ */
+export async function completeWarehouseTask(purchaseId: number) {
+  try {
+    const tag = `[WH_PURCHASE_${purchaseId}]`;
+    await prisma.task.updateMany({
+      where: { description: { contains: tag } },
+      data: { status: 'DONE' },
+    });
+  } catch (error) {
+    console.error('Error completing warehouse task for purchase #' + purchaseId, error);
+  }
+}
+
+/**
  * Creates or updates a Project Task for CHIEF_ACCOUNTANT when an invoice is APPROVED_FOR_PAYMENT
  */
 export async function createOrUpdatePaymentTask(purchaseId: number) {

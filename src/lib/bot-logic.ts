@@ -2,7 +2,7 @@ import { prisma } from './db';
 import { analyzeReport } from './gemini';
 import { sendTelegramMessage, forwardTelegramMessage, editTelegramMessageText, editTelegramMessageReplyMarkup, uploadTelegramFileToBlob } from './telegram';
 import { formatDate } from './formatters';
-import { createOrUpdateSupplyTask, completeSupplyTask, cancelSupplyTask, createOrUpdatePaymentTask, completePaymentTask } from './supply-tasks';
+import { createOrUpdateSupplyTask, completeSupplyTask, cancelSupplyTask, createOrUpdatePaymentTask, completePaymentTask, createOrUpdateWarehouseTask, completeWarehouseTask } from './supply-tasks';
 import { isChiefAccountantUser } from './auth';
 import { calculateTripBudget, canApproveTripDepartment } from './tripRules';
 import { getTripRatesFromDb } from './tripRulesServer';
@@ -27,6 +27,30 @@ export const defaultUserKeyboard = {
   resize_keyboard: true,
   is_persistent: true,
 };
+
+export const warehouseUserKeyboard = {
+  keyboard: [
+    [{ text: '📦 К приемке на склад' }],
+    [{ text: '📝 Подать заявку на закупку' }, { text: '✈️ Заявка на командировку' }],
+    [{ text: '📋 Мои задачи' }, { text: '🛠 Мой инструмент' }],
+    [{ text: '📖 Инструкция и установка' }, { text: '🔄 Главное меню (/start)' }]
+  ],
+  resize_keyboard: true,
+  is_persistent: true,
+};
+
+function getMenuKeyboard(role?: string) {
+  return role === 'WAREHOUSE' ? warehouseUserKeyboard : defaultUserKeyboard;
+}
+
+function getInvoicePublicUrl(pur: { id: number; invoiceFileUrl?: string | null }): string {
+  if (!pur.invoiceFileUrl) return '';
+  const base = process.env.NEXT_PUBLIC_APP_URL || 'https://ae-project-manager-nu.vercel.app';
+  if (pur.invoiceFileUrl.startsWith('data:')) {
+    return `${base}/api/purchases/invoice-file?id=${pur.id}`;
+  }
+  return pur.invoiceFileUrl;
+}
 
 async function notifyAfterPurchaseCreated(
   purchase: { id: number; status: string; title: string; amount: number; department?: string | null; isReimbursement?: boolean; receiptFileUrl?: string | null; project?: { name: string } | null },
@@ -486,18 +510,70 @@ export async function handleIncomingBotMessage(
     if (pendingWaybillLog && pendingWaybillLog.details) {
       try {
         const wbData = JSON.parse(pendingWaybillLog.details);
+        const targetPurId = Number(wbData.purchaseId);
         await prisma.purchaseWaybill.create({
           data: {
-            purchaseId: Number(wbData.purchaseId),
+            purchaseId: targetPurId,
             waybillNumber: cleanText && !cleanText.startsWith('/') ? cleanText.substring(0, 60) : null,
             fileUrl,
             receivedBy: user.name,
           }
         });
         await prisma.auditLog.delete({ where: { id: pendingWaybillLog.id } }).catch(() => {});
+
+        if (wbData.completeOnUpload) {
+          const purExisting = await prisma.purchaseRequest.findUnique({
+            where: { id: targetPurId },
+            include: { items: true },
+          });
+          if (purExisting?.items && purExisting.items.length > 0) {
+            for (const it of purExisting.items) {
+              if ((Number(it.deliveredQty) || 0) < (Number(it.quantity) || 0)) {
+                await prisma.purchaseItem.update({
+                  where: { id: it.id },
+                  data: { deliveredQty: Number(it.quantity) || 0 },
+                });
+              }
+            }
+          }
+          const pur = await prisma.purchaseRequest.update({
+            where: { id: targetPurId },
+            data: {
+              status: 'DELIVERED',
+              deliveredAt: new Date(),
+              receivedByUserId: user.id,
+              deliveryNoteUrl: fileUrl,
+            },
+            include: { project: true, requester: true, supplyUser: true },
+          });
+          await completeSupplyTask(pur.id);
+          await completeWarehouseTask(pur.id);
+          if (pur.requester?.telegramId) {
+            await sendTelegramMessage(
+              pur.requester.telegramId,
+              `🎉 *Материалы поступили!*\n\nПо вашей заявке *#${pur.id}* (${pur.title}) для проекта *${pur.project?.name || 'Склад'}* заказ доставлен и принят на склад.`
+            );
+          }
+          if (pur.supplyUser?.telegramId && pur.supplyUser.telegramId !== user.telegramId) {
+            await sendTelegramMessage(
+              pur.supplyUser.telegramId,
+              `📦 ТМЦ по заявке *#${pur.id}* (${pur.title}) успешно приняты на склад.`
+            );
+          }
+          return {
+            replyText: `✅ *Приемка на склад по заявке #${pur.id} завершена!*\n\n📎 [Открыть скан накладной](${fileUrl})`,
+            keyboard: getMenuKeyboard(user.role),
+          };
+        }
+
+        await prisma.purchaseRequest.update({
+          where: { id: targetPurId },
+          data: { deliveryNoteUrl: fileUrl },
+        }).catch(() => {});
+
         return {
-          replyText: `✅ *Накладная по заявке #${wbData.purchaseId} сохранена в архив!*\n\n📎 [Открыть скан накладной](${fileUrl})`,
-          keyboard: defaultUserKeyboard,
+          replyText: `✅ *Накладная по заявке #${targetPurId} сохранена в архив!*\n\n📎 [Открыть скан накладной](${fileUrl})`,
+          keyboard: getMenuKeyboard(user.role),
         };
       } catch (err) {
         console.error('Error handling WH_WAYBILL_FILE:', err);
@@ -1532,6 +1608,10 @@ export async function handleIncomingBotMessage(
       include: { project: true, requester: true, supplyUser: true, items: true }
     });
 
+    if (!pur.isService) {
+      await createOrUpdateWarehouseTask(pur.id);
+    }
+
     const warehouseUsers = await prisma.user.findMany({
       where: { role: { in: ['WAREHOUSE', 'ADMIN'] }, telegramId: { not: null } }
     });
@@ -1547,19 +1627,20 @@ export async function handleIncomingBotMessage(
     const itemsList = (pur.items && pur.items.length > 0)
       ? `\n*Позиции:*\n` + pur.items.map((it: any) => `• ${it.name} — ${it.quantity} ${it.unit} (принято: ${it.deliveredQty || 0})`).join('\n')
       : '';
+    const itemsCount = pur.items?.length || 0;
     // Без отображения цен и сумм для Складовщика и получателя!
-    const whMsg = `🚚 *Груз в пути на склад!*\n\n` +
-      `*Заявка:* #${pur.id}\n` +
-      `*Проект:* ${pur.project?.name || 'Складской запас'}\n` +
-      `*ТМЦ:* ${pur.title}\n` +
-      `*Поставщик:* ${pur.supplierName || 'Поставщик'}\n` +
-      `*Ожидаемая дата доставки:* ${formatDate(parsedDate)}` +
+    const whMsg = `🚚 *Груз в пути по заявке №${pur.id} (Проект: ${pur.project?.name || 'Складской запас'})*\n\n` +
+      `• *ТМЦ:* ${pur.title}\n` +
+      `• *Позиций:* ${itemsCount}\n` +
+      `• *Поставщик:* ${pur.supplierName || 'Поставщик'}\n` +
+      `• *Ожидаемая дата:* ${formatDate(parsedDate)}` +
       itemsList +
-      `\n\n👉 Ответственному за получение: выберите результат приемки:`;
+      `\n\n👉 Кладовщику: сверьте счет и примите товар на склад:`;
     const whKeyboard = {
       inline_keyboard: [
         [
-          { text: '📥 Принять на склад (+ фото накладной)', callback_data: `pur_delivered_${pur.id}` }
+          ...(pur.invoiceFileUrl ? [{ text: '📄 Счет', callback_data: `pur_view_inv_${pur.id}` }] : []),
+          { text: '📥 Принять на склад', callback_data: `pur_delivered_${pur.id}` }
         ],
         [
           { text: '📦 Принято частично', callback_data: `pur_partial_${pur.id}` }
@@ -1610,20 +1691,34 @@ export async function handleIncomingBotMessage(
       const allDone = updatedPur?.items && updatedPur.items.length > 0
         ? updatedPur.items.every((it: any) => (Number(it.deliveredQty) || 0) >= (Number(it.quantity) || 0))
         : false;
+      const isEdoPoa = Boolean(pur.poaIsEdo || pur.poaDeliveryMethod === 'EDO');
+      const canFinishWithoutWaybill = allDone && isEdoPoa;
       await prisma.purchaseRequest.update({
         where: { id: pur.id },
         data: {
-          status: allDone ? 'DELIVERED' : 'PARTIALLY_DELIVERED',
-          ...(allDone ? { deliveredAt: new Date(), receivedByUserId: user.id } : {}),
+          status: canFinishWithoutWaybill ? 'DELIVERED' : 'PARTIALLY_DELIVERED',
+          ...(canFinishWithoutWaybill ? { deliveredAt: new Date(), receivedByUserId: user.id } : {}),
         }
       });
-      if (allDone) await completeSupplyTask(pur.id);
+      if (canFinishWithoutWaybill) {
+        await completeSupplyTask(pur.id);
+        await completeWarehouseTask(pur.id);
+      }
       await prisma.auditLog.delete({ where: { id: whPartialLog.id } }).catch(() => {});
       await prisma.auditLog.create({
-        data: { userId: user.id, action: 'WH_WAYBILL_FILE', details: JSON.stringify({ purchaseId: pur.id }) }
+        data: {
+          userId: user.id,
+          action: 'WH_WAYBILL_FILE',
+          details: JSON.stringify({ purchaseId: pur.id, completeOnUpload: !canFinishWithoutWaybill && allDone }),
+        }
       });
+      const invLink = getInvoicePublicUrl(pur);
       return {
-        replyText: `${allDone ? '✅ Все позиции закрыты полностью!' : '📦 Частичная приёмка зафиксирована (остаток ожидается).'}\n\n📎 Теперь отправьте *фото или PDF-скан накладной* в этот чат (в подписи можно указать номер накладной):`
+        replyText:
+          `${canFinishWithoutWaybill ? '✅ Все позиции закрыты полностью!' : allDone ? '📋 Все позиции отмечены. Для завершения приемки по бумажной Д-1 требуется фото накладной!' : '📦 Частичная приёмка зафиксирована (остаток ожидается).'}\n\n` +
+          (invLink ? `📄 [Открыть счет поставщика](${invLink})\n\n` : '') +
+          `📎 ${isEdoPoa ? 'При желании отправьте' : 'Обязательно отправьте'} *фото или PDF-скан накладной* в этот чат (в подписи можно указать номер накладной):`,
+        keyboard: getMenuKeyboard(user.role),
       };
     }
   }
@@ -2359,6 +2454,7 @@ export async function handleIncomingBotMessage(
   const purInTransitMatch = cleanText.match(/^pur_intransit_(\d+)$/);
   const purDeliveredMatch = cleanText.match(/^pur_delivered_(\d+)$/);
   const purPartialDeliverMatch = cleanText.match(/^pur_partial_(\d+)$/);
+  const purViewInvMatch = cleanText.match(/^pur_view_inv_(\d+)$/);
   const attachInvoiceMatch = cleanText.match(/^attach_invoice_(\d+)$/);
   const purRenegotiateMatch = cleanText.match(/^pur_renegotiate_(\d+)$/);
   const attachPoaMatch = cleanText.match(/^attach_poa_(\d+)$/);
@@ -2375,6 +2471,7 @@ export async function handleIncomingBotMessage(
     purInTransitMatch || 
     purDeliveredMatch ||
     purPartialDeliverMatch ||
+    purViewInvMatch ||
     attachInvoiceMatch ||
     purRenegotiateMatch ||
     attachPoaMatch ||
@@ -2890,6 +2987,9 @@ export async function handleIncomingBotMessage(
       }
 
       if (nextStatus === 'IN_TRANSIT') {
+        if (!pur.isService) {
+          await createOrUpdateWarehouseTask(pur.id);
+        }
         const warehouseUsers = await prisma.user.findMany({
           where: { role: { in: ['WAREHOUSE', 'ADMIN'] }, telegramId: { not: null } }
         });
@@ -2902,14 +3002,24 @@ export async function handleIncomingBotMessage(
         }
         if (poaAssignee?.telegramId) recipientIds.add(poaAssignee.telegramId);
 
-        const whMsg = `🚚 *Оплачено (В наличии) — заявка #${pur.id} сразу в пути!*\n\n` +
-          `*Проект:* ${pur.project?.name || 'Складской запас'}\n` +
-          `*ТМЦ:* ${pur.title}\n` +
-          `*Поставщик:* ${pur.supplierName || 'Поставщик'}\n\n` +
-          `👉 Ответственному за получение: после приемки нажмите:`;
+        const itemsCount = (pur as any).items?.length || 0;
+        const deliveryDateStr = pur.expectedDeliveryDate
+          ? formatDate(pur.expectedDeliveryDate)
+          : pur.plannedDeliveryDate
+            ? formatDate(pur.plannedDeliveryDate)
+            : 'уточняется';
+        const whMsg = `🚚 *Груз в пути по заявке №${pur.id} (Проект: ${pur.project?.name || 'Складской запас'})*\n\n` +
+          `• *ТМЦ:* ${pur.title}\n` +
+          `• *Позиций:* ${itemsCount}\n` +
+          `• *Поставщик:* ${pur.supplierName || 'Поставщик'}\n` +
+          `• *Ожидаемая дата:* ${deliveryDateStr}\n\n` +
+          `👉 Кладовщику: сверьте счет и примите товар на склад:`;
         const whKb = {
           inline_keyboard: [
-            [{ text: '📥 Принять на склад (+ фото накладной)', callback_data: `pur_delivered_${pur.id}` }],
+            [
+              ...(pur.invoiceFileUrl ? [{ text: '📄 Счет', callback_data: `pur_view_inv_${pur.id}` }] : []),
+              { text: '📥 Принять на склад', callback_data: `pur_delivered_${pur.id}` }
+            ],
             [{ text: '📦 Принято частично', callback_data: `pur_partial_${pur.id}` }]
           ]
         };
@@ -3095,18 +3205,78 @@ export async function handleIncomingBotMessage(
       };
     }
 
-    // 5. DELIVERED (Кладовщик или сотрудник из доверенности принял полностью -> обновляем позиции и просим накладную)
+    // 4.9 VIEW SUPPLIER INVOICE (pur_view_inv_)
+    if (purViewInvMatch) {
+      const purId = Number(purViewInvMatch[1]);
+      const pur = await prisma.purchaseRequest.findUnique({
+        where: { id: purId },
+        include: { project: true, items: true },
+      });
+      if (!pur) return { replyText: '⚠️ Заявка не найдена.' };
+      const invUrl = getInvoicePublicUrl(pur);
+      if (!invUrl) {
+        return { replyText: `⚠️ К заявке *#${pur.id}* не прикреплён файл счета поставщика.`, keyboard: getMenuKeyboard(user.role) };
+      }
+      const itemsText = (pur.items && pur.items.length > 0)
+        ? `\n\n*Позиции:*\n` + pur.items.map((it: any, idx: number) => `${idx + 1}. ${it.name} — ${it.quantity} ${it.unit}`).join('\n')
+        : '';
+      return {
+        replyText:
+          `📄 *Счет поставщика по заявке #${pur.id}*\n\n` +
+          `• *Проект:* ${pur.project?.name || 'Складской запас'}\n` +
+          `• *Поставщик:* ${pur.supplierName || 'Не указан'}\n` +
+          `• *ТМЦ:* ${pur.title}` +
+          itemsText +
+          `\n\n📎 [Открыть счет поставщика](${invUrl})`,
+        keyboard: getMenuKeyboard(user.role),
+      };
+    }
+
+    // 5. DELIVERED (Кладовщик или сотрудник из доверенности принял полностью -> проверка ЭДО/бумажной Д-1)
     if (purDeliveredMatch) {
       const purId = Number(purDeliveredMatch[1]);
       const purExisting = await prisma.purchaseRequest.findUnique({
         where: { id: purId },
-        include: { items: true }
+        include: { items: true, project: true }
       });
-      const isPoaAssignee = Boolean(purExisting?.poaEmployeeId && user.id === purExisting.poaEmployeeId);
+      if (!purExisting) return { replyText: '⚠️ Заявка не найдена.' };
+      const isPoaAssignee = Boolean(purExisting.poaEmployeeId && user.id === purExisting.poaEmployeeId);
       if (!['WAREHOUSE', 'SUPPLY', 'ADMIN'].includes(user.role) && !isPoaAssignee) {
         return { replyText: '⚠️ У вас нет прав для приёмки товара на склад.' };
       }
-      if (purExisting?.items && purExisting.items.length > 0) {
+
+      const invUrl = getInvoicePublicUrl(purExisting);
+      const invLine = invUrl ? `📄 *Счет поставщика:* [Открыть файл счета](${invUrl})\n` : '';
+      const itemsListText = (purExisting.items && purExisting.items.length > 0)
+        ? `*Позиции к приемке:*\n` + purExisting.items.map((it: any, idx: number) => `${idx + 1}. ${it.name} — ${it.quantity} ${it.unit}`).join('\n') + `\n\n`
+        : '';
+
+      const isEdoPoa = Boolean(purExisting.poaIsEdo || purExisting.poaDeliveryMethod === 'EDO');
+      if (!isEdoPoa) {
+        await prisma.auditLog.deleteMany({
+          where: { userId: user.id, action: 'WH_WAYBILL_FILE' }
+        }).catch(() => {});
+        await prisma.auditLog.create({
+          data: {
+            userId: user.id,
+            action: 'WH_WAYBILL_FILE',
+            details: JSON.stringify({ purchaseId: purExisting.id, completeOnUpload: true })
+          }
+        });
+
+        return {
+          replyText:
+            `📋 *Приемка по заявке #${purExisting.id}* (${purExisting.project?.name || 'Склад'})\n` +
+            invLine +
+            `\n` +
+            itemsListText +
+            `⚠️ *Выбрана бумажная доверенность Д-1 — фото накладной обязательно!*\n` +
+            `📎 Отправьте *фото или PDF-скан накладной* в этот чат (в подписи можно указать номер накладной), чтобы завершить приемку на склад.`,
+          keyboard: getMenuKeyboard(user.role),
+        };
+      }
+
+      if (purExisting.items && purExisting.items.length > 0) {
         for (const it of purExisting.items) {
           if ((Number(it.deliveredQty) || 0) < (Number(it.quantity) || 0)) {
             await prisma.purchaseItem.update({
@@ -3124,6 +3294,7 @@ export async function handleIncomingBotMessage(
       });
 
       await completeSupplyTask(pur.id);
+      await completeWarehouseTask(pur.id);
 
       if (messageId && chatId) {
         await editTelegramMessageText(
@@ -3151,8 +3322,11 @@ export async function handleIncomingBotMessage(
       });
 
       return {
-        replyText: `📦 Приёмка зафиксирована! Заявка *#${pur.id}* закрыта.\n\n📎 Отправьте *фото или PDF-скан накладной* в этот чат (в подписи можно указать номер накладной):`,
-        keyboard: defaultUserKeyboard,
+        replyText:
+          `📦 Приёмка зафиксирована! Заявка *#${pur.id}* закрыта (ЭДО).\n` +
+          invLine +
+          `\n📎 При желании можете отправить *фото или PDF-скан накладной* в этот чат:`,
+        keyboard: getMenuKeyboard(user.role),
       };
     }
 
@@ -3176,12 +3350,14 @@ export async function handleIncomingBotMessage(
         data: { userId: user.id, action: 'WH_PARTIAL_QTY', details: JSON.stringify({ purchaseId: pur.id }) }
       });
 
+      const invUrl = getInvoicePublicUrl(pur);
+      const invLine = invUrl ? `📄 *Счет поставщика:* [Открыть файл счета](${invUrl})\n\n` : '';
       const itemsHint = (pur.items && pur.items.length > 0)
         ? pur.items.map((it: any, idx: number) => `${idx + 1}. ${it.name} — заказано ${it.quantity} ${it.unit}, принято ${it.deliveredQty || 0}`).join('\n')
         : 'Укажите принятое количество числом.';
 
       return {
-        replyText: `📦 *Частичная приёмка по заявке #${pur.id}*\n\n${itemsHint}\n\n👉 Введите принятое количество в этой партии через запятую в порядке позиций (например: \`5, 10\`):`
+        replyText: `📦 *Частичная приёмка по заявке #${pur.id}*\n\n${invLine}${itemsHint}\n\n👉 Введите принятое количество в этой партии через запятую в порядке позиций (например: \`5, 10\`):`
       };
     }
   }
@@ -3316,6 +3492,67 @@ export async function handleIncomingBotMessage(
   }
 
   // =========================================================================
+  // 3.9 Warehouse Reception Queue: "📦 К приемке на склад" or /warehouse
+  // =========================================================================
+  if (cleanText === '📦 К приемке на склад' || cleanText === '/warehouse') {
+    if (!['WAREHOUSE', 'SUPPLY', 'ADMIN'].includes(user.role)) {
+      return {
+        replyText: '⛔ Раздел «К приемке на склад» доступен только для Кладовщика, Снабжения и Директора.',
+        keyboard: getMenuKeyboard(user.role),
+      };
+    }
+
+    const pendingDeliveries = await prisma.purchaseRequest.findMany({
+      where: {
+        isService: false,
+        status: { in: ['IN_TRANSIT', 'PARTIALLY_DELIVERED'] },
+      },
+      include: { project: true, items: true },
+      orderBy: { updatedAt: 'desc' },
+    });
+
+    if (pendingDeliveries.length === 0) {
+      return {
+        replyText: '✅ На данный момент нет заявок в статусе «В пути» или ожидающих приемки на склад.',
+        keyboard: getMenuKeyboard(user.role),
+      };
+    }
+
+    const grouped = new Map<string, typeof pendingDeliveries>();
+    for (const p of pendingDeliveries) {
+      const projName = p.project?.name || 'Складской запас';
+      if (!grouped.has(projName)) grouped.set(projName, []);
+      grouped.get(projName)!.push(p);
+    }
+
+    let textOut = `📦 *Ожидают приемки на склад (${pendingDeliveries.length}):*\n`;
+    const inlineRows: any[] = [];
+    for (const [projName, list] of grouped.entries()) {
+      textOut += `\n🏗 *${projName}*\n`;
+      for (const p of list) {
+        const dtStr = p.expectedDeliveryDate
+          ? formatDate(p.expectedDeliveryDate)
+          : p.plannedDeliveryDate
+            ? formatDate(p.plannedDeliveryDate)
+            : 'уточняется';
+        const statusTag = p.status === 'PARTIALLY_DELIVERED' ? ' (частично)' : '';
+        textOut += `• *№${p.id}* — ${p.title}${statusTag} | Позиций: ${p.items?.length || 0} | Дата: ${dtStr}\n`;
+        const row: any[] = [];
+        if (p.invoiceFileUrl) {
+          row.push({ text: `📄 Счет №${p.id}`, callback_data: `pur_view_inv_${p.id}` });
+        }
+        row.push({ text: `📥 Принять №${p.id}`, callback_data: `pur_delivered_${p.id}` });
+        inlineRows.push(row);
+      }
+    }
+
+    return {
+      replyText: textOut,
+      keyboard: { inline_keyboard: inlineRows },
+    };
+  }
+
+  // =========================================================================
   // 4. Command "/start", "Привет" & "/help" / "📖 Инструкция и установка"
   // =========================================================================
   if (
@@ -3331,7 +3568,7 @@ export async function handleIncomingBotMessage(
       extraMessages: [
         {
           text: getRoleGuideText(user.role, user.department),
-          keyboard: defaultUserKeyboard,
+          keyboard: getMenuKeyboard(user.role),
         },
       ],
     };
@@ -3350,12 +3587,13 @@ export async function handleIncomingBotMessage(
         `👋 Здравствуйте, *${user.name}*!\n\n` +
         `Вы авторизованы в системе как *${user.role}* (${user.title || 'Сотрудник'}).\n\n` +
         `📌 *Доступные действия:*\n` +
+        (user.role === 'WAREHOUSE' ? `• *«📦 К приемке на склад»* — актуальные машины в пути и быстрая приемка ТМЦ;\n` : '') +
         `• *«📝 Подать заявку на закупку»* — пошаговый мастер заказа ТМЦ или услуги;\n` +
         `• *«✈️ Заявка на командировку»* — оформление служебной поездки на объект;\n` +
         `• *«📋 Мои задачи»* — просмотр и отметка статусов назначенных работ;\n` +
         `• *«🛠 Мой инструмент»* — список выданного оборудования со склада;\n` +
         `• *«📖 Инструкция и установка»* — персональная инструкция для вашей роли и установка на телефон.`,
-      keyboard: defaultUserKeyboard,
+      keyboard: getMenuKeyboard(user.role),
       extraMessages: [
         {
           text: START_PWA_BLOCK,

@@ -816,6 +816,11 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
   const handleDeliveryConfirm = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!deliveryModalPurchase) return;
+    const isEdoPoa = Boolean(deliveryModalPurchase.poaIsEdo || deliveryModalPurchase.poaDeliveryMethod === 'EDO');
+    if (!isEdoPoa && !deliveryNoteUrl.trim()) {
+      showToast('При бумажной (общепринятой) доверенности Д-1 обязательно прикрепите фото или скан накладной', 'error');
+      return;
+    }
     if (!window.confirm(`Подтвердите действие: принять поставку на склад по заявке #${deliveryModalPurchase.id}?`)) return;
     const key = `pur_${deliveryModalPurchase.id}_RECEIVE_DELIVERY`;
     if (loadingKey === key) return;
@@ -3549,13 +3554,45 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
       )}
 
       {/* WAREHOUSE DELIVERY NOTE MODAL (Частичная или полная приемка на склад) */}
-      {deliveryModalPurchase && (
+      {deliveryModalPurchase && (() => {
+        const isEdoPoa = Boolean(deliveryModalPurchase.poaIsEdo || deliveryModalPurchase.poaDeliveryMethod === 'EDO');
+        const waybillMissing = !isEdoPoa && !deliveryNoteUrl.trim();
+        const isDirectorApproved = ['APPROVED_FOR_PAYMENT', 'PAID_AND_ORDERED', 'PAID', 'POA_ISSUED', 'IN_TRANSIT', 'PARTIALLY_DELIVERED', 'DELIVERED'].includes(deliveryModalPurchase.status);
+        return (
         <div style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, background: 'rgba(0,0,0,0.8)', display: 'flex', justifyContent: 'center', alignItems: 'center', zIndex: 1000 }}>
           <div className="form-card" style={{ width: '540px', maxHeight: '90vh', overflowY: 'auto', background: '#151b26' }}>
             <h3 style={{ marginTop: 0, marginBottom: '6px' }}>📥 Приёмка поставки на склад (Заявка #{deliveryModalPurchase.id})</h3>
-            <p style={{ fontSize: '0.82rem', color: 'var(--text-muted)', marginTop: 0, marginBottom: '14px' }}>
+            <p style={{ fontSize: '0.82rem', color: 'var(--text-muted)', marginTop: 0, marginBottom: '10px' }}>
               Укажите фактически принятое количество по позициям и прикрепите фото/PDF накладной.
             </p>
+            {deliveryModalPurchase.invoiceFileUrl && (
+              <div style={{ marginBottom: '12px' }}>
+                <button
+                  type="button"
+                  onClick={() => setPreviewFile({
+                    url: isDirectorApproved
+                      ? `/api/purchases/invoice-stamped/${deliveryModalPurchase.id}`
+                      : (deliveryModalPurchase.invoiceFileUrl.startsWith('data:') ? `/api/purchases/invoice-file?id=${deliveryModalPurchase.id}` : formatTelegramOrFileUrl(deliveryModalPurchase.invoiceFileUrl)),
+                    downloadUrl: isDirectorApproved ? `/api/purchases/invoice-stamped/${deliveryModalPurchase.id}` : undefined,
+                    title: `📄 Счет поставщика (Заявка #${deliveryModalPurchase.id})`,
+                    approvalStamp: isDirectorApproved
+                      ? {
+                          approvedBy: 'Быкаев К.Ж.',
+                          date: formatDate(deliveryModalPurchase.approvedAt || deliveryModalPurchase.paidAt || deliveryModalPurchase.updatedAt || deliveryModalPurchase.createdAt),
+                          projectName: deliveryModalPurchase.project?.name || undefined,
+                          poaEmployeeName: deliveryModalPurchase.poaEmployeeName || null,
+                          poaDeliveryMethod: deliveryModalPurchase.poaDeliveryMethod || null,
+                          supplierEdoAddress: deliveryModalPurchase.supplierEdoAddress || null,
+                        }
+                      : null,
+                  })}
+                  className="inline-btn"
+                  style={{ background: 'rgba(139, 92, 246, 0.2)', color: '#c4b5fd', border: '1px solid rgba(139, 92, 246, 0.45)', fontWeight: 600, padding: '6px 12px' }}
+                >
+                  📄 Открыть счет поставщика
+                </button>
+              </div>
+            )}
             <form onSubmit={handleDeliveryConfirm} style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
               {deliveryModalPurchase.items && deliveryModalPurchase.items.length > 0 && (
                 <div style={{ border: '1px solid var(--border-color)', borderRadius: '8px', padding: '8px', display: 'flex', flexDirection: 'column', gap: '8px', maxHeight: '200px', overflowY: 'auto' }}>
@@ -3590,7 +3627,9 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
                 onChange={(e) => setDeliveryWaybillNumber(e.target.value)}
               />
               <div>
-                <label style={{ display: 'block', fontSize: '0.78rem', color: 'var(--text-muted)', marginBottom: '4px' }}>Фото / PDF накладной (авто-сжатие изображений)</label>
+                <label style={{ display: 'block', fontSize: '0.78rem', color: isEdoPoa ? 'var(--text-muted)' : '#fca5a5', marginBottom: '4px', fontWeight: isEdoPoa ? 400 : 600 }}>
+                  Фото / PDF накладной {isEdoPoa ? '(необязательно при ЭДО)' : '* Обязательно при бумажной доверенности'}
+                </label>
                 <input
                   type="file"
                   accept=".pdf,image/*"
@@ -3605,20 +3644,30 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
               </div>
               <input
                 className="form-input"
-                placeholder="Или вставьте ссылку на накладную (опционально)"
+                placeholder={isEdoPoa ? 'Или вставьте ссылку на накладную (опционально)' : 'Или вставьте ссылку на накладную *'}
                 value={deliveryNoteUrl}
                 onChange={(e) => setDeliveryNoteUrl(e.target.value)}
               />
               <div style={{ display: 'flex', gap: '10px', marginTop: '8px' }}>
                 <button type="button" className="inline-btn" onClick={() => setDeliveryModalPurchase(null)}>Отмена</button>
-                <button type="submit" disabled={loadingKey === `pur_${deliveryModalPurchase.id}_RECEIVE_DELIVERY`} className="btn-submit" style={{ background: '#14b8a6' }}>
-                  {loadingKey === `pur_${deliveryModalPurchase.id}_RECEIVE_DELIVERY` ? '⏳ Сохранение...' : '📥 Подтвердить приёмку'}
+                <button
+                  type="submit"
+                  disabled={loadingKey === `pur_${deliveryModalPurchase.id}_RECEIVE_DELIVERY` || waybillMissing}
+                  className="btn-submit"
+                  style={{
+                    background: waybillMissing ? 'rgba(20, 184, 166, 0.35)' : '#14b8a6',
+                    cursor: waybillMissing ? 'not-allowed' : 'pointer',
+                  }}
+                  title={waybillMissing ? 'Сначала прикрепите фото или скан накладной' : 'Подтвердить приёмку на склад'}
+                >
+                  {loadingKey === `pur_${deliveryModalPurchase.id}_RECEIVE_DELIVERY` ? '⏳ Сохранение...' : '✅ Подтвердить приемку на склад'}
                 </button>
               </div>
             </form>
           </div>
         </div>
-      )}
+        );
+      })()}
 
       {/* SERVICE AVR ACCEPTANCE MODAL */}
       {actModalPurchase && (

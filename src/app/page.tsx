@@ -300,6 +300,49 @@ export default function Home() {
           }
 
           setActiveNotificationCount(Math.max(activeTasks.length, paymentItems.length));
+        } else if (currentUser.role === 'WAREHOUSE') {
+          const purRes = await fetch('/api/purchases', { headers, cache: 'no-store' });
+          const warehouseItems: { key: string; label: string }[] = [];
+          if (purRes.ok) {
+            const purchases: any[] = await purRes.json();
+            if (Array.isArray(purchases)) {
+              for (const p of purchases) {
+                if (p.isService) continue;
+                const hasRemainingItems =
+                  Array.isArray(p.items) &&
+                  p.items.some((it: any) => (Number(it.deliveredQty) || 0) < (Number(it.quantity) || 0));
+                if (p.status === 'IN_TRANSIT' || (p.status === 'PARTIALLY_DELIVERED' && (hasRemainingItems || !p.items?.length))) {
+                  warehouseItems.push({
+                    key: `wh_pur_${p.id}`,
+                    label: `Груз в пути по заявке #${p.id}: ${p.title}`,
+                  });
+                }
+              }
+            }
+          }
+
+          const currentWhKeys = new Set(warehouseItems.map((it) => it.key));
+          if (knownPaymentKeysRef.current === null) {
+            knownPaymentKeysRef.current = currentWhKeys;
+          } else {
+            const newWhItems = warehouseItems.filter((it) => !knownPaymentKeysRef.current!.has(it.key));
+            knownPaymentKeysRef.current = currentWhKeys;
+            if (newWhItems.length > 0) {
+              playNotificationSound();
+              for (const nw of newWhItems) {
+                showToast(`🚚 ${nw.label}`, 'info');
+                if (typeof window !== 'undefined' && 'Notification' in window && Notification.permission === 'granted') {
+                  try {
+                    new Notification('AE Project Manager — Приемка на склад', { body: nw.label });
+                  } catch {
+                    // Ignore Notification constructor errors
+                  }
+                }
+              }
+            }
+          }
+
+          setActiveNotificationCount(Math.max(activeTasks.length, warehouseItems.length));
         } else {
           setActiveNotificationCount(activeTasks.length);
         }
@@ -1210,17 +1253,25 @@ export default function Home() {
           
           {currentUser && (
             <div style={{ display: 'flex', alignItems: 'center', gap: '10px', color: 'var(--text-secondary)', fontSize: '13px', marginLeft: 'auto', flexShrink: 0, whiteSpace: 'nowrap' }}>
-              {(currentUser.role === 'CHIEF_ACCOUNTANT' || activeNotificationCount > 0) && (
+              {(currentUser.role === 'CHIEF_ACCOUNTANT' || currentUser.role === 'WAREHOUSE' || activeNotificationCount > 0) && (
                 <button
                   type="button"
                   onClick={() => {
-                    setActiveTab(currentUser.role === 'CHIEF_ACCOUNTANT' ? 'accounting' : 'my-tasks');
+                    setActiveTab(
+                      currentUser.role === 'CHIEF_ACCOUNTANT'
+                        ? 'accounting'
+                        : currentUser.role === 'WAREHOUSE'
+                          ? 'purchases'
+                          : 'my-tasks'
+                    );
                     refreshData();
                   }}
                   title={
                     currentUser.role === 'CHIEF_ACCOUNTANT'
                       ? 'Активные задачи и счета на оплату'
-                      : 'Активные задачи'
+                      : currentUser.role === 'WAREHOUSE'
+                        ? 'Ожидающие приемки машины и задачи склада'
+                        : 'Активные задачи'
                   }
                   className={activeNotificationCount > 0 ? 'bg-emerald-500 animate-pulse text-white' : ''}
                   style={{
@@ -1236,7 +1287,7 @@ export default function Home() {
                     boxShadow: activeNotificationCount > 0 ? '0 0 12px rgba(16, 185, 129, 0.45)' : 'none',
                   }}
                 >
-                  🔔 {currentUser.role === 'CHIEF_ACCOUNTANT' ? 'Оплата' : 'Задачи'}: {activeNotificationCount}
+                  🔔 {currentUser.role === 'CHIEF_ACCOUNTANT' ? 'Оплата' : currentUser.role === 'WAREHOUSE' ? 'К приемке' : 'Задачи'}: {activeNotificationCount}
                 </button>
               )}
               <button
