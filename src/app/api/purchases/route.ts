@@ -162,6 +162,7 @@ export async function POST(request: Request) {
       department,
       isReimbursement,
       receiptFileUrl,
+      receiptFileUrls,
     } = body;
     
     const isManagement = ['ADMIN', 'MANAGER', 'CHIEF_ACCOUNTANT', 'ACCOUNTANT', 'SUPPLY'].includes(user.role);
@@ -178,10 +179,21 @@ export async function POST(request: Request) {
     const purDept = ['KIPIA', 'ELECTRIC', 'GENERAL'].includes(department) ? department : 'GENERAL';
     const isReimb = Boolean(isReimbursement);
     const numAmount = amount ? Number(amount) : 0;
+    const normalizedReceiptUrls: string[] = Array.isArray(receiptFileUrls)
+      ? receiptFileUrls.map((u: any) => String(u || '').trim()).filter(Boolean)
+      : receiptFileUrl && String(receiptFileUrl).trim()
+        ? [String(receiptFileUrl).trim()]
+        : [];
+    const serializedReceiptUrl =
+      normalizedReceiptUrls.length === 0
+        ? null
+        : normalizedReceiptUrls.length === 1
+          ? normalizedReceiptUrls[0]
+          : JSON.stringify(normalizedReceiptUrls);
 
-    if (isReimb && (!receiptFileUrl || numAmount <= 0)) {
+    if (isReimb && (normalizedReceiptUrls.length === 0 || numAmount <= 0)) {
       return NextResponse.json(
-        { error: 'Для возмещения необходимо указать сумму и прикрепить фото/PDF чека' },
+        { error: 'Для возмещения необходимо прикрепить хотя бы один проверенный файл чека и указать сумму' },
         { status: 400 }
       );
     }
@@ -248,7 +260,7 @@ export async function POST(request: Request) {
         readinessType: ['IN_STOCK', 'IN_PRODUCTION', 'ON_ORDER'].includes(readinessType) ? readinessType : 'IN_STOCK',
         department: purDept,
         isReimbursement: isReimb,
-        receiptFileUrl: isReimb ? String(receiptFileUrl) : null,
+        receiptFileUrl: isReimb ? serializedReceiptUrl : null,
         expectedDeliveryDate: expectedDeliveryDate ? new Date(expectedDeliveryDate) : null,
         isDirectByManager: user.role === 'MANAGER' && isDirectInvoiceToDirector,
         supplyUserId: user.role === 'SUPPLY' && user.id > 0 && user.id !== 999 ? user.id : null,

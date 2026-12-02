@@ -48,3 +48,28 @@ export function formatMoney(value: number | string | null | undefined, withCurre
 
 export const formatCurrency = formatMoney;
 
+export function parseReceiptFileUrls(raw?: string | null): string[] {
+  if (!raw) return [];
+  const trimmed = String(raw).trim();
+  if (!trimmed) return [];
+  if (trimmed.startsWith('[')) {
+    try {
+      const parsed = JSON.parse(trimmed);
+      if (Array.isArray(parsed)) {
+        return parsed.map((u) => String(u || '').trim()).filter(Boolean);
+      }
+    } catch {
+      // fallback to single string
+    }
+  }
+  return [trimmed];
+}
+
+export function serializeReceiptFileUrls(urls: string[]): string | null {
+  const clean = urls.map((u) => String(u || '').trim()).filter(Boolean);
+  if (clean.length === 0) return null;
+  if (clean.length === 1) return clean[0];
+  return JSON.stringify(clean);
+}
+
+

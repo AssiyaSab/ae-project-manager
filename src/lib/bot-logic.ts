@@ -1,7 +1,8 @@
 import { prisma } from './db';
 import { analyzeReport } from './gemini';
-import { sendTelegramMessage, forwardTelegramMessage, editTelegramMessageText, editTelegramMessageReplyMarkup, uploadTelegramFileToBlob } from './telegram';
-import { formatDate, formatMoney, parseMoney } from './formatters';
+import { sendTelegramMessage, forwardTelegramMessage, editTelegramMessageText, editTelegramMessageReplyMarkup, uploadTelegramFileToBlob, getTelegramFileUrl } from './telegram';
+import { formatDate, formatMoney, parseMoney, parseReceiptFileUrls, serializeReceiptFileUrls } from './formatters';
+import { verifyReceiptBuffer } from './receipt-verify';
 import { createOrUpdateSupplyTask, completeSupplyTask, cancelSupplyTask, createOrUpdatePaymentTask, completePaymentTask, createOrUpdateWarehouseTask, completeWarehouseTask } from './supply-tasks';
 import { isChiefAccountantUser } from './auth';
 import { calculateTripBudget, canApproveTripDepartment } from './tripRules';
@@ -73,7 +74,7 @@ async function notifyAfterPurchaseCreated(
         ],
       },
     });
-    const docLink = purchase.isReimbursement ? (purchase.receiptFileUrl || fileUrl) : fileUrl;
+    const docLink = purchase.isReimbursement ? (parseReceiptFileUrls(purchase.receiptFileUrl)[0] || fileUrl) : fileUrl;
     const msg =
       `${purchase.isReimbursement ? '💳 *Возмещение по чеку (командировка)' : '🛒 *Новая заявка на закупку'} #${purchase.id} (${deptLabel})*\n\n` +
       `• *Проект:* ${purchase.project?.name || 'Не указан'}\n` +
@@ -188,6 +189,10 @@ export const FSM_ACTIONS = [
   'PUR_WIZ_NAME',
   'PUR_WIZ_AMOUNT',
   'PUR_WIZ_PHOTO',
+  'PUR_WIZ_REIMB_RECEIPT',
+  'PUR_WIZ_REIMB_AMT',
+  'PUR_WIZ_REIMB_DEPT',
+  'PUR_WIZ_REIMB_TITLE',
   'SUPPLY_WIZ_AMOUNT',
   'SUPPLY_WIZ_FIRST_TIME',
   'SUPPLY_WIZ_EDO_ADDR',
@@ -738,6 +743,102 @@ export async function handleIncomingBotMessage(
   // 1.5 Handle File Upload (Document / Photo)
   // =========================================================================
   if (fileContext && messageId && chatId) {
+    // 1.5.0-reimb Check if user is in Reimbursement Receipt Upload step (PUR_WIZ_REIMB_RECEIPT)
+    const pendingReimbReceipt = await prisma.auditLog.findFirst({
+      where: { userId: user.id, action: 'PUR_WIZ_REIMB_RECEIPT', createdAt: { gte: new Date(Date.now() - 30 * 60 * 1000) } },
+      orderBy: { createdAt: 'desc' }
+    });
+
+    if (pendingReimbReceipt && pendingReimbReceipt.details) {
+      try {
+        const reimbData = JSON.parse(pendingReimbReceipt.details);
+        const existingReceipts: { url: string; amount: number; merchant?: string | null; documentType?: string | null }[] = Array.isArray(reimbData.receipts) ? reimbData.receipts : [];
+        const tgUrl = await getTelegramFileUrl(fileContext.fileId);
+        if (!tgUrl) {
+          return {
+            replyText: '⚠️ Не удалось получить файл из Telegram. Пожалуйста, попробуйте отправить фото или PDF чека ещё раз.',
+          };
+        }
+        const fileRes = await fetch(tgUrl);
+        if (!fileRes.ok) {
+          return {
+            replyText: '⚠️ Не удалось скачать файл из Telegram. Пожалуйста, попробуйте ещё раз.',
+          };
+        }
+        const buffer = Buffer.from(await fileRes.arrayBuffer());
+        const mimeType = fileRes.headers.get('content-type') || (fileContext.type === 'photo' ? 'image/jpeg' : '');
+        const filename = fileContext.fileName || (fileContext.type === 'photo' ? 'receipt.jpg' : 'receipt.pdf');
+
+        const verify = await verifyReceiptBuffer(buffer, mimeType, filename);
+        if (!verify.isValidReceipt) {
+          const totalExisting = Math.round(existingReceipts.reduce((s, r) => s + (Number(r.amount) || 0), 0) * 100) / 100;
+          const retryKb: any[] = [];
+          if (existingReceipts.length > 0) {
+            retryKb.push([{ text: '➕ Добавить еще чек', callback_data: 'pur_wiz_reimb_more' }]);
+            retryKb.push([{
+              text: totalExisting > 0
+                ? `✅ Сформировать заявку на ${totalExisting.toLocaleString('ru-RU')} ₸`
+                : '✅ Сформировать заявку (указать сумму)',
+              callback_data: 'pur_wiz_reimb_confirm'
+            }]);
+          }
+          retryKb.push([{ text: '❌ Отмена', callback_data: 'pur_cancel' }]);
+          return {
+            replyText:
+              `❌ Файл отклонен: ${verify.rejectionReason || 'не обнаружен читаемый чек об оплате'}.\n\n` +
+              `Пожалуйста, отправьте четкое фото фискального чека или квитанции об оплате.`,
+            keyboard: { inline_keyboard: retryKb },
+          };
+        }
+
+        const savedUrl = await uploadTelegramFileToBlob(fileContext.fileId, 'receipts', fileContext.fileName);
+        const newReceipts = [
+          ...existingReceipts,
+          {
+            url: savedUrl,
+            amount: verify.amount || 0,
+            merchant: verify.merchant || null,
+            documentType: verify.documentType || null,
+          },
+        ];
+        const totalAmount = Math.round(newReceipts.reduce((s, r) => s + (Number(r.amount) || 0), 0) * 100) / 100;
+
+        await prisma.auditLog.update({
+          where: { id: pendingReimbReceipt.id },
+          data: { details: JSON.stringify({ ...reimbData, receipts: newReceipts }) },
+        });
+
+        const confirmBtnText =
+          totalAmount > 0
+            ? `✅ Сформировать заявку на ${totalAmount.toLocaleString('ru-RU')} ₸`
+            : '✅ Сформировать заявку (указать сумму)';
+
+        return {
+          replyText:
+            `✅ *Чек #${newReceipts.length} проверен и принят!*\n` +
+            `• *Тип:* ${verify.documentType || 'чек'}\n` +
+            (verify.merchant ? `• *Продавец:* ${verify.merchant}\n` : '') +
+            (verify.amount ? `• *Сумма по чеку:* ${formatMoney(verify.amount)}\n` : `• *Сумма:* не распознана (можно указать вручную)\n`) +
+            `\n💰 *Итого по загруженным чекам (${newReceipts.length} шт.):* ${formatMoney(totalAmount)}\n\n` +
+            `Выберите дальнейшее действие:`,
+          keyboard: {
+            inline_keyboard: [
+              [{ text: '➕ Добавить еще чек', callback_data: 'pur_wiz_reimb_more' }],
+              [{ text: confirmBtnText, callback_data: 'pur_wiz_reimb_confirm' }],
+              [{ text: '✏️ Изменить сумму вручную', callback_data: 'pur_wiz_reimb_edit_amt' }],
+              [{ text: '❌ Отмена', callback_data: 'pur_cancel' }],
+            ],
+          },
+        };
+      } catch (err) {
+        console.error('Error verifying receipt in PUR_WIZ_REIMB_RECEIPT:', err);
+        return {
+          replyText: '⚠️ Не удалось проверить чек. Пожалуйста, отправьте четкое фото или PDF чека ещё раз.',
+          keyboard: { inline_keyboard: [[{ text: '❌ Отмена', callback_data: 'pur_cancel' }]] },
+        };
+      }
+    }
+
     const pendingWaybillLog = await prisma.auditLog.findFirst({
       where: { userId: user.id, action: 'WH_WAYBILL_FILE', createdAt: { gte: new Date(Date.now() - 30 * 60 * 1000) } },
       orderBy: { createdAt: 'desc' }
@@ -1326,6 +1427,10 @@ export async function handleIncomingBotMessage(
             'PUR_WIZ_NAME', 
             'PUR_WIZ_AMOUNT', 
             'PUR_WIZ_PHOTO',
+            'PUR_WIZ_REIMB_RECEIPT',
+            'PUR_WIZ_REIMB_AMT',
+            'PUR_WIZ_REIMB_DEPT',
+            'PUR_WIZ_REIMB_TITLE',
             'SUPPLY_WIZ_AMOUNT',
             'SUPPLY_WIZ_FILE',
             'ACC_WIZ_POA_INFO',
@@ -1473,7 +1578,7 @@ export async function handleIncomingBotMessage(
     if (!project) return { replyText: '⚠️ Проект не найден.' };
 
     await prisma.auditLog.deleteMany({
-      where: { userId: user.id, action: { in: ['PUR_WIZ_TYPE', 'PUR_WIZ_DEPT', 'PUR_WIZ_NAME', 'PUR_WIZ_AMOUNT', 'PUR_WIZ_PHOTO'] } }
+      where: { userId: user.id, action: { in: ['PUR_WIZ_TYPE', 'PUR_WIZ_DEPT', 'PUR_WIZ_NAME', 'PUR_WIZ_AMOUNT', 'PUR_WIZ_PHOTO', 'PUR_WIZ_REIMB_RECEIPT', 'PUR_WIZ_REIMB_AMT', 'PUR_WIZ_REIMB_DEPT', 'PUR_WIZ_REIMB_TITLE'] } }
     }).catch(() => {});
 
     await prisma.auditLog.create({
@@ -1510,18 +1615,37 @@ export async function handleIncomingBotMessage(
       const isService = cleanText === 'pur_wiz_type_service';
       const isReimbursement = cleanText === 'pur_wiz_type_reimb';
       await prisma.auditLog.delete({ where: { id: typeLog.id } }).catch(() => {});
+
+      if (isReimbursement) {
+        await prisma.auditLog.create({
+          data: {
+            userId: user.id,
+            action: 'PUR_WIZ_REIMB_RECEIPT',
+            details: JSON.stringify({ ...data, isService: false, isReimbursement: true, receipts: [] })
+          }
+        });
+        return {
+          replyText:
+            `💳 Выбрано: *Куплено за свой счет (Возмещение по чеку)*\n` +
+            `📁 Проект: *${data.projectName}*\n\n` +
+            `📸 Отправьте фото или PDF-файл чека об оплате (можно отправить несколько чеков по очереди).\n\n` +
+            `_(Для отмены отправьте /cancel)_`,
+          keyboard: {
+            inline_keyboard: [[{ text: '❌ Отмена', callback_data: 'pur_cancel' }]]
+          }
+        };
+      }
+
       await prisma.auditLog.create({
         data: {
           userId: user.id,
           action: 'PUR_WIZ_DEPT',
-          details: JSON.stringify({ ...data, isService, isReimbursement })
+          details: JSON.stringify({ ...data, isService, isReimbursement: false })
         }
       });
-      const typeLabel = isReimbursement
-        ? '💳 Выбрано: *Куплено за свой счет (Возмещение по чеку)*'
-        : isService
-          ? '🛠️ Выбрано: *Услуга* (без Д-1 и склада)'
-          : '📦 Выбрано: *ТМЦ (Товар)*';
+      const typeLabel = isService
+        ? '🛠️ Выбрано: *Услуга* (без Д-1 и склада)'
+        : '📦 Выбрано: *ТМЦ (Товар)*';
       return {
         replyText: `${typeLabel}\n\nВыберите *раздел согласования*:`,
         keyboard: {
@@ -1533,6 +1657,229 @@ export async function handleIncomingBotMessage(
         }
       };
     }
+  }
+
+  // Reimbursement Wizard: Add another receipt
+  if (cleanText === 'pur_wiz_reimb_more') {
+    const reimbLog = await prisma.auditLog.findFirst({
+      where: { userId: user.id, action: 'PUR_WIZ_REIMB_RECEIPT', createdAt: { gte: new Date(Date.now() - 30 * 60 * 1000) } },
+      orderBy: { createdAt: 'desc' }
+    });
+    if (reimbLog) {
+      return {
+        replyText: `📸 Отправьте следующий фото или PDF-файл чека об оплате:\n\n_(Для отмены отправьте /cancel)_`,
+        keyboard: { inline_keyboard: [[{ text: '❌ Отмена', callback_data: 'pur_cancel' }]] }
+      };
+    }
+  }
+
+  // Reimbursement Wizard: Edit total amount manually
+  if (cleanText === 'pur_wiz_reimb_edit_amt') {
+    const reimbLog = await prisma.auditLog.findFirst({
+      where: { userId: user.id, action: 'PUR_WIZ_REIMB_RECEIPT', createdAt: { gte: new Date(Date.now() - 30 * 60 * 1000) } },
+      orderBy: { createdAt: 'desc' }
+    });
+    if (reimbLog && reimbLog.details) {
+      const data = JSON.parse(reimbLog.details);
+      if (!Array.isArray(data.receipts) || data.receipts.length === 0) {
+        return {
+          replyText: '❌ Сначала загрузите хотя бы один проверенный файл чека.',
+          keyboard: { inline_keyboard: [[{ text: '❌ Отмена', callback_data: 'pur_cancel' }]] }
+        };
+      }
+      await prisma.auditLog.delete({ where: { id: reimbLog.id } }).catch(() => {});
+      await prisma.auditLog.create({
+        data: { userId: user.id, action: 'PUR_WIZ_REIMB_AMT', details: JSON.stringify(data) }
+      });
+      return {
+        replyText: `✏️ Введите итоговую сумму к возмещению в тенге числом (например: \`15450.50\`):\n\n_(Для отмены отправьте /cancel)_`,
+        keyboard: { inline_keyboard: [[{ text: '❌ Отмена', callback_data: 'pur_cancel' }]] }
+      };
+    }
+  }
+
+  // Reimbursement Wizard: Confirm receipts & proceed to amount/department
+  if (cleanText === 'pur_wiz_reimb_confirm') {
+    const reimbLog = await prisma.auditLog.findFirst({
+      where: { userId: user.id, action: 'PUR_WIZ_REIMB_RECEIPT', createdAt: { gte: new Date(Date.now() - 30 * 60 * 1000) } },
+      orderBy: { createdAt: 'desc' }
+    });
+    if (reimbLog && reimbLog.details) {
+      const data = JSON.parse(reimbLog.details);
+      const receipts = Array.isArray(data.receipts) ? data.receipts : [];
+      if (receipts.length === 0) {
+        return {
+          replyText: '❌ Нельзя сформировать заявку без проверенного чека. Отправьте фото или PDF-файл чека об оплате.',
+          keyboard: { inline_keyboard: [[{ text: '❌ Отмена', callback_data: 'pur_cancel' }]] }
+        };
+      }
+      const totalAmount = Math.round(receipts.reduce((s: number, r: any) => s + (Number(r.amount) || 0), 0) * 100) / 100;
+      await prisma.auditLog.delete({ where: { id: reimbLog.id } }).catch(() => {});
+
+      if (totalAmount <= 0) {
+        await prisma.auditLog.create({
+          data: { userId: user.id, action: 'PUR_WIZ_REIMB_AMT', details: JSON.stringify(data) }
+        });
+        return {
+          replyText: `💰 Сумма на чеке не распознана автоматически. Введите итоговую сумму к возмещению в тенге числом (например: \`15450\`):\n\n_(Для отмены отправьте /cancel)_`,
+          keyboard: { inline_keyboard: [[{ text: '❌ Отмена', callback_data: 'pur_cancel' }]] }
+        };
+      }
+
+      await prisma.auditLog.create({
+        data: { userId: user.id, action: 'PUR_WIZ_REIMB_DEPT', details: JSON.stringify({ ...data, amount: totalAmount }) }
+      });
+      return {
+        replyText: `💰 Итого по чекам: *${formatMoney(totalAmount)}*\n\nВыберите *раздел согласования*:`,
+        keyboard: {
+          inline_keyboard: [
+            [{ text: '🔧 КИПиА', callback_data: 'pur_wiz_reimb_dept_KIPIA' }, { text: '⚡ Электрика', callback_data: 'pur_wiz_reimb_dept_ELECTRIC' }],
+            [{ text: '🏢 Общие', callback_data: 'pur_wiz_reimb_dept_GENERAL' }],
+            [{ text: '❌ Отмена', callback_data: 'pur_cancel' }]
+          ]
+        }
+      };
+    }
+  }
+
+  // Reimbursement Wizard: Handle manual amount text (PUR_WIZ_REIMB_AMT)
+  const reimbAmtLog = await prisma.auditLog.findFirst({
+    where: { userId: user.id, action: 'PUR_WIZ_REIMB_AMT', createdAt: { gte: new Date(Date.now() - 30 * 60 * 1000) } },
+    orderBy: { createdAt: 'desc' }
+  });
+  if (reimbAmtLog && reimbAmtLog.details && !cleanText.startsWith('/') && !cleanText.startsWith('pur_') && !cleanText.startsWith('trip_')) {
+    const data = JSON.parse(reimbAmtLog.details);
+    const parsedAmt = parseMoney(cleanText.replace(/[^\d.,\s]/g, ''));
+    if (parsedAmt <= 0) {
+      return {
+        replyText: '⚠️ Пожалуйста, введите корректную положительную сумму в тенге числом (например: `12500.50`).'
+      };
+    }
+    await prisma.auditLog.delete({ where: { id: reimbAmtLog.id } }).catch(() => {});
+    await prisma.auditLog.create({
+      data: { userId: user.id, action: 'PUR_WIZ_REIMB_DEPT', details: JSON.stringify({ ...data, amount: parsedAmt }) }
+    });
+    return {
+      replyText: `💰 Сумма к возмещению: *${formatMoney(parsedAmt)}*\n\nВыберите *раздел согласования*:`,
+      keyboard: {
+        inline_keyboard: [
+          [{ text: '🔧 КИПиА', callback_data: 'pur_wiz_reimb_dept_KIPIA' }, { text: '⚡ Электрика', callback_data: 'pur_wiz_reimb_dept_ELECTRIC' }],
+          [{ text: '🏢 Общие', callback_data: 'pur_wiz_reimb_dept_GENERAL' }],
+          [{ text: '❌ Отмена', callback_data: 'pur_cancel' }]
+        ]
+      }
+    };
+  }
+
+  // Reimbursement Wizard: Handle department selection (pur_wiz_reimb_dept_*)
+  const reimbDeptMatch = cleanText.match(/^pur_wiz_reimb_dept_(KIPIA|ELECTRIC|GENERAL)$/);
+  if (reimbDeptMatch) {
+    const department = reimbDeptMatch[1];
+    const reimbDeptLog = await prisma.auditLog.findFirst({
+      where: { userId: user.id, action: 'PUR_WIZ_REIMB_DEPT', createdAt: { gte: new Date(Date.now() - 30 * 60 * 1000) } },
+      orderBy: { createdAt: 'desc' }
+    });
+    if (reimbDeptLog && reimbDeptLog.details) {
+      const data = JSON.parse(reimbDeptLog.details);
+      await prisma.auditLog.delete({ where: { id: reimbDeptLog.id } }).catch(() => {});
+      await prisma.auditLog.create({
+        data: { userId: user.id, action: 'PUR_WIZ_REIMB_TITLE', details: JSON.stringify({ ...data, department }) }
+      });
+      const deptLabel = department === 'KIPIA' ? '🔧 КИПиА' : department === 'ELECTRIC' ? '⚡ Электрика' : '🏢 Общие';
+      return {
+        replyText: `🧭 Раздел: *${deptLabel}*\n\n📝 Напишите, *что именно купили за свой счет* (например: \`Автоматы и кабель на объект\`):\n\n_(Для отмены отправьте /cancel)_`,
+        keyboard: { inline_keyboard: [[{ text: '❌ Отмена', callback_data: 'pur_cancel' }]] }
+      };
+    }
+  }
+
+  // Reimbursement Wizard: Handle description/title text & create PurchaseRequest (PUR_WIZ_REIMB_TITLE)
+  const reimbTitleLog = await prisma.auditLog.findFirst({
+    where: { userId: user.id, action: 'PUR_WIZ_REIMB_TITLE', createdAt: { gte: new Date(Date.now() - 30 * 60 * 1000) } },
+    orderBy: { createdAt: 'desc' }
+  });
+  if (reimbTitleLog && reimbTitleLog.details && !cleanText.startsWith('/') && !cleanText.startsWith('pur_') && !cleanText.startsWith('trip_')) {
+    const data = JSON.parse(reimbTitleLog.details);
+    const receipts = Array.isArray(data.receipts) ? data.receipts : [];
+    const receiptUrls = receipts.map((r: any) => String(r.url || '').trim()).filter(Boolean);
+    const finalAmount = Number(data.amount) || 0;
+    const project = await prisma.project.findUnique({ where: { id: Number(data.projectId) } });
+
+    if (!project || receiptUrls.length === 0 || finalAmount <= 0) {
+      await prisma.auditLog.delete({ where: { id: reimbTitleLog.id } }).catch(() => {});
+      return {
+        replyText: '❌ Невозможно создать заявку на возмещение без проверенного чека и положительной суммы.',
+        keyboard: defaultUserKeyboard,
+      };
+    }
+
+    const purDept = ['KIPIA', 'ELECTRIC', 'GENERAL'].includes(data.department) ? data.department : 'GENERAL';
+    const needsDeptHead =
+      (purDept === 'KIPIA' || purDept === 'ELECTRIC') &&
+      user.role !== 'ADMIN' &&
+      !canApproveTripDepartment(user, purDept);
+    const initialStatus = needsDeptHead ? 'PENDING_DEPARTMENT_HEAD' : 'PENDING_PAYMENT_APPROVAL';
+    const serializedReceiptUrl = serializeReceiptFileUrls(receiptUrls);
+
+    const purchase = await prisma.purchaseRequest.create({
+      data: {
+        type: 'INVOICE',
+        title: cleanText,
+        amount: finalAmount,
+        projectId: project.id,
+        requesterId: user.id,
+        fileUrl: null,
+        invoiceFileUrl: null,
+        receiptFileUrl: serializedReceiptUrl,
+        isDirectByManager: false,
+        isService: false,
+        isReimbursement: true,
+        department: purDept,
+        status: initialStatus,
+      },
+      include: { project: true, requester: true }
+    });
+
+    await prisma.auditLog.delete({ where: { id: reimbTitleLog.id } }).catch(() => {});
+
+    const statusNote = await notifyAfterPurchaseCreated(purchase, user, receiptUrls[0]);
+
+    return {
+      replyText:
+        `🎉 *Заявка на возмещение #${purchase.id} успешно создана!*\n\n` +
+        `• *Проект:* ${project.name}\n` +
+        `• *Назначение:* ${purchase.title}\n` +
+        `• *Сумма:* ${formatMoney(purchase.amount)}\n` +
+        `• *Чеков прикреплено:* ${receiptUrls.length} шт. 📎\n\n` +
+        statusNote,
+      keyboard: defaultUserKeyboard,
+    };
+  }
+
+  // Fallback text handler when waiting for receipt photo/PDF in PUR_WIZ_REIMB_RECEIPT
+  const pendingReimbTextWait = await prisma.auditLog.findFirst({
+    where: { userId: user.id, action: 'PUR_WIZ_REIMB_RECEIPT', createdAt: { gte: new Date(Date.now() - 30 * 60 * 1000) } },
+    orderBy: { createdAt: 'desc' }
+  });
+  if (pendingReimbTextWait && pendingReimbTextWait.details && !cleanText.startsWith('/') && !cleanText.startsWith('pur_') && !cleanText.startsWith('trip_')) {
+    const data = JSON.parse(pendingReimbTextWait.details);
+    const receipts = Array.isArray(data.receipts) ? data.receipts : [];
+    const totalAmount = Math.round(receipts.reduce((s: number, r: any) => s + (Number(r.amount) || 0), 0) * 100) / 100;
+    const kb: any[] = [];
+    if (receipts.length > 0) {
+      kb.push([{ text: '➕ Добавить еще чек', callback_data: 'pur_wiz_reimb_more' }]);
+      kb.push([{
+        text: totalAmount > 0
+          ? `✅ Сформировать заявку на ${totalAmount.toLocaleString('ru-RU')} ₸`
+          : '✅ Сформировать заявку (указать сумму)',
+        callback_data: 'pur_wiz_reimb_confirm'
+      }]);
+    }
+    kb.push([{ text: '❌ Отмена', callback_data: 'pur_cancel' }]);
+    return {
+      replyText: '📸 Пожалуйста, отправьте *фото или PDF-файл чека об оплате* (текстом чек не принимается).\n\n_(Для отмены отправьте /cancel)_',
+      keyboard: { inline_keyboard: kb }
+    };
   }
 
   // Handle Department Selection for Purchase Wizard: pur_wiz_dept_(KIPIA|ELECTRIC|GENERAL)

@@ -2,7 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import DatePicker from 'react-datepicker';
 import 'react-datepicker/dist/react-datepicker.css';
 import { ru } from 'date-fns/locale';
-import { formatDate, formatDateTime, formatMoney, parseMoney } from '@/lib/formatters';
+import { formatDate, formatDateTime, formatMoney, parseMoney, parseReceiptFileUrls } from '@/lib/formatters';
 import { useReactToPrint } from 'react-to-print';
 import { PRINT_PAGE_STYLE } from '@/lib/printStyles';
 import PrintPurchaseRequest from './PrintPurchaseRequest';
@@ -54,6 +54,8 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
   const [isService, setIsService] = useState(false);
   const [isReimbursement, setIsReimbursement] = useState(false);
   const [receiptFileUrl, setReceiptFileUrl] = useState('');
+  const [receiptFiles, setReceiptFiles] = useState<{ url: string; amount: number | null; merchant?: string | null; documentType?: string | null }[]>([]);
+  const [receiptVerifyError, setReceiptVerifyError] = useState('');
   const [isUploadingReceipt, setIsUploadingReceipt] = useState(false);
   const [purchaseDepartment, setPurchaseDepartment] = useState<'KIPIA' | 'ELECTRIC' | 'GENERAL'>(
     currentUser?.role === 'MANAGER' && ['KIPIA', 'ELECTRIC'].includes(currentUser?.department || '')
@@ -230,8 +232,8 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
       alert('Пожалуйста, выберите проект');
       return;
     }
-    if (isReimbursement && (!receiptFileUrl.trim() || !purchaseAmount || Number(purchaseAmount) <= 0)) {
-      showToast('Для возмещения укажите сумму и прикрепите фото/PDF чека', 'error');
+    if (isReimbursement && (receiptFiles.length === 0 || !purchaseAmount || Number(purchaseAmount) <= 0)) {
+      showToast('Для возмещения прикрепите хотя бы один проверенный файл чека и укажите сумму', 'error');
       return;
     }
     setIsSubmitting(true);
@@ -264,7 +266,8 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
           isService: isReimbursement ? false : isService,
           department: purchaseDepartment,
           isReimbursement,
-          receiptFileUrl: isReimbursement ? receiptFileUrl.trim() : undefined,
+          receiptFileUrl: isReimbursement ? (receiptFiles[0]?.url || receiptFileUrl.trim()) : undefined,
+          receiptFileUrls: isReimbursement ? receiptFiles.map(r => r.url) : undefined,
           requesterId: currentUser?.id && currentUser.id > 0 && currentUser.id !== 999 ? currentUser.id : undefined,
           items: isReimbursement ? [] : purchaseItems.filter(item => item.name.trim().length > 0)
         })
@@ -291,6 +294,8 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
       setIsService(false);
       setIsReimbursement(false);
       setReceiptFileUrl('');
+      setReceiptFiles([]);
+      setReceiptVerifyError('');
       setPurchaseDepartment(
         currentUser?.role === 'MANAGER' && ['KIPIA', 'ELECTRIC'].includes(currentUser?.department || '')
           ? currentUser.department
@@ -1460,38 +1465,109 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
           {isReimbursement && (
             <div style={{ flex: '2 1 320px', padding: '10px 12px', borderRadius: '8px', background: 'rgba(16, 185, 129, 0.08)', border: '1px solid rgba(16, 185, 129, 0.3)' }}>
               <label style={{ display: 'block', fontSize: '0.8rem', color: '#34d399', fontWeight: 600, marginBottom: '6px' }}>
-                📎 Фото или PDF чека о покупке * (для возмещения на счет)
+                📎 Фото или PDF чека о покупке * (автопроверка ИИ, можно несколько чеков)
               </label>
               <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
                 <input
                   type="file"
                   accept=".pdf,image/*"
+                  disabled={isUploadingReceipt}
                   onChange={async (e) => {
                     const f = e.target.files?.[0];
                     if (!f) return;
                     setIsUploadingReceipt(true);
+                    setReceiptVerifyError('');
                     try {
+                      const fd = new FormData();
+                      fd.append('file', f);
+                      const verifyRes = await fetch('/api/receipts/verify', {
+                        method: 'POST',
+                        headers: {
+                          'x-auth-password': pass || '',
+                          'x-auth-login': localStorage.getItem('ae_auth_login') || currentUser?.login || '',
+                        },
+                        body: fd,
+                      });
+                      const verifyData = await verifyRes.json().catch(() => ({}));
+                      if (!verifyRes.ok || !verifyData.isValidReceipt) {
+                        const reason = verifyData.rejectionReason || verifyData.error || 'Файл не распознан как действительный чек об оплате';
+                        setReceiptVerifyError(reason);
+                        showToast(`❌ Чек отклонен: ${reason}`, 'error');
+                        e.target.value = '';
+                        return;
+                      }
+
                       const url = await uploadFileCompressed(f, 'receipts', getAuthHeaders());
-                      setReceiptFileUrl(url);
-                      showToast('📎 Чек сжат и загружен в облако', 'info');
+                      const recAmount = typeof verifyData.amount === 'number' && verifyData.amount > 0 ? verifyData.amount : null;
+                      setReceiptFiles((prev) => [...prev, { url, amount: recAmount, merchant: verifyData.merchant || null, documentType: verifyData.documentType || null }]);
+                      setReceiptFileUrl((prev) => prev || url);
+                      if (recAmount) {
+                        setPurchaseAmount((prev) => {
+                          const currentVal = Number(prev) || 0;
+                          const nextVal = receiptFiles.length === 0 ? recAmount : Math.round((currentVal + recAmount) * 100) / 100;
+                          return String(nextVal);
+                        });
+                      }
+                      showToast(
+                        recAmount
+                          ? `✅ Чек подтвержден (${verifyData.documentType || 'чек'}): ${formatMoney(recAmount)}`
+                          : `✅ Чек подтвержден (${verifyData.documentType || 'чек'}), проверьте сумму`,
+                        'success'
+                      );
+                      e.target.value = '';
                     } catch {
-                      showToast('Ошибка загрузки чека', 'error');
+                      setReceiptVerifyError('Ошибка при проверке или загрузке чека');
+                      showToast('Ошибка проверки или загрузки чека', 'error');
                     } finally {
                       setIsUploadingReceipt(false);
                     }
                   }}
                 />
-                <input
-                  className="form-input"
-                  style={{ flex: '1 1 200px' }}
-                  placeholder="Или вставьте ссылку на чек *"
-                  value={receiptFileUrl}
-                  onChange={(e) => setReceiptFileUrl(e.target.value)}
-                  required={isReimbursement}
-                />
               </div>
-              {isUploadingReceipt && <div style={{ fontSize: '0.75rem', color: '#38bdf8', marginTop: '4px' }}>⏳ Загрузка чека...</div>}
-              {receiptFileUrl && <div style={{ fontSize: '0.75rem', color: '#34d399', marginTop: '4px' }}>✅ Чек прикреплен</div>}
+              {isUploadingReceipt && <div style={{ fontSize: '0.75rem', color: '#38bdf8', marginTop: '6px' }}>🤖 Проверка чека через Gemini ИИ и загрузка...</div>}
+              {receiptVerifyError && (
+                <div style={{ marginTop: '6px', padding: '8px 10px', borderRadius: '6px', background: 'rgba(239, 68, 68, 0.14)', border: '1px solid rgba(239, 68, 68, 0.45)', color: '#fca5a5', fontSize: '0.78rem' }}>
+                  ❌ <strong>Файл отклонен:</strong> {receiptVerifyError}. Пожалуйста, загрузите четкое фото фискального чека или квитанции об оплате.
+                </div>
+              )}
+              {receiptFiles.length > 0 && (
+                <div style={{ marginTop: '8px', display: 'flex', flexDirection: 'column', gap: '4px' }}>
+                  {receiptFiles.map((rf, idx) => (
+                    <div key={idx} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', fontSize: '0.76rem', color: '#34d399', background: 'rgba(16, 185, 129, 0.1)', padding: '4px 8px', borderRadius: '6px' }}>
+                      <span>
+                        ✅ Чек #{idx + 1}{rf.documentType ? ` (${rf.documentType})` : ''}{rf.merchant ? ` • ${rf.merchant}` : ''}{rf.amount ? ` — ${formatMoney(rf.amount)}` : ''}
+                      </span>
+                      <div style={{ display: 'flex', gap: '6px' }}>
+                        <button
+                          type="button"
+                          className="inline-btn"
+                          style={{ fontSize: '0.7rem', padding: '2px 6px' }}
+                          onClick={() => setPreviewFile({ url: formatTelegramOrFileUrl(rf.url), title: `Чек #${idx + 1}` })}
+                        >
+                          👁️
+                        </button>
+                        <button
+                          type="button"
+                          className="inline-btn"
+                          style={{ fontSize: '0.7rem', padding: '2px 6px', color: '#f87171' }}
+                          onClick={() => {
+                            const remaining = receiptFiles.filter((_, i) => i !== idx);
+                            setReceiptFiles(remaining);
+                            setReceiptFileUrl(remaining[0]?.url || '');
+                          }}
+                        >
+                          ✕
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+              {receiptFiles.length === 0 && !isUploadingReceipt && !receiptVerifyError && (
+                <div style={{ fontSize: '0.74rem', color: '#fbbf24', marginTop: '6px' }}>
+                  ⚠️ Без проверенного чека кнопка отправки заявки заблокирована.
+                </div>
+              )}
             </div>
           )}
 
@@ -1590,21 +1666,27 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
             )}
           </div>
 
-          <div style={{ flex: '0 1 160px', display: 'flex', alignItems: 'flex-start', marginTop: '22px' }}>
+          <div style={{ flex: '0 1 220px', display: 'flex', alignItems: 'flex-start', marginTop: '22px' }}>
             <button 
               className="btn-submit" 
               type="submit" 
-              disabled={isSubmitting}
+              disabled={isSubmitting || isUploadingReceipt || (isReimbursement && receiptFiles.length === 0)}
               style={{ 
                 width: '100%', 
                 height: '42px', 
-                background: isSubmitting ? '#475569' : (purchaseType === 'INVOICE' ? '#3b82f6' : '#f59e0b'), 
+                background: (isSubmitting || isUploadingReceipt || (isReimbursement && receiptFiles.length === 0))
+                  ? '#475569'
+                  : (isReimbursement ? '#10b981' : (purchaseType === 'INVOICE' ? '#3b82f6' : '#f59e0b')), 
                 color: '#fff', 
                 fontWeight: 600,
-                cursor: isSubmitting ? 'not-allowed' : 'pointer'
+                cursor: (isSubmitting || isUploadingReceipt || (isReimbursement && receiptFiles.length === 0)) ? 'not-allowed' : 'pointer'
               }}
             >
-              {isSubmitting ? '⏳ Сохранение...' : (purchaseType === 'INVOICE' ? '🚀 В работу' : '💰 На подотчет')}
+              {isSubmitting
+                ? '⏳ Сохранение...'
+                : isReimbursement
+                  ? '💳 Отправить заявку на возмещение'
+                  : (purchaseType === 'INVOICE' ? '🚀 В работу' : '💰 На подотчет')}
             </button>
           </div>
 
@@ -2542,16 +2624,17 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
                           📎 Чек / Спецификация
                         </button>
                       )}
-                      {p.receiptFileUrl && (
+                      {p.receiptFileUrl && parseReceiptFileUrls(p.receiptFileUrl).map((recUrl, rIdx, arr) => (
                         <button
+                          key={rIdx}
                           type="button"
-                          onClick={() => setPreviewFile({ url: formatTelegramOrFileUrl(p.receiptFileUrl), title: `🧾 Чек возмещения (Заявка #${p.id})` })}
+                          onClick={() => setPreviewFile({ url: formatTelegramOrFileUrl(recUrl), title: `🧾 Чек о покупке${arr.length > 1 ? ` #${rIdx + 1}` : ''} (Заявка #${p.id})` })}
                           className="inline-btn"
                           style={{ background: 'rgba(16, 185, 129, 0.16)', color: '#34d399', fontSize: '0.73rem', padding: '3px 8px' }}
                         >
-                          🧾 Чек о покупке
+                          🧾 Чек о покупке{arr.length > 1 ? ` #${rIdx + 1}` : ''}
                         </button>
-                      )}
+                      ))}
 
                       {p.invoiceFileUrl && (() => {
                         const isDirectorApproved = ['APPROVED_FOR_PAYMENT', 'PAID_AND_ORDERED', 'PAID', 'POA_ISSUED', 'IN_TRANSIT', 'PARTIALLY_DELIVERED', 'DELIVERED'].includes(p.status);
