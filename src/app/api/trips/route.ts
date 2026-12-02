@@ -19,6 +19,7 @@ export async function GET(request: Request) {
     const limit = Math.min(500, Math.max(1, Number(searchParams.get('limit')) || 25));
     const projectIdParam = searchParams.get('projectId');
     const employeeIdParam = searchParams.get('employeeId');
+    const approvedByIdParam = searchParams.get('approvedById');
     const statusParam = searchParams.get('status');
     const searchParam = searchParams.get('search')?.trim();
 
@@ -59,6 +60,13 @@ export async function GET(request: Request) {
           { participants: { some: { employeeId: empIdNum } } },
         ],
       });
+    }
+    if (['ADMIN', 'CHIEF_ACCOUNTANT'].includes(user.role) && approvedByIdParam && approvedByIdParam !== 'ALL') {
+      if (approvedByIdParam === 'ME' && user.id > 0 && user.id !== 999) {
+        extraFilters.push({ approvedById: user.id });
+      } else if (!isNaN(Number(approvedByIdParam))) {
+        extraFilters.push({ approvedById: Number(approvedByIdParam) });
+      }
     }
     if (statusParam && statusParam !== 'ALL') {
       extraFilters.push({ status: statusParam });
@@ -494,10 +502,12 @@ export async function PATCH(request: Request) {
         data.approvedAt = new Date();
       }
     }
-    if (!isAdminTripRollback && status === 'APPROVED_BY_DIRECTOR' && existing.status !== 'PENDING_DEPARTMENT_HEAD') {
+    if (!isAdminTripRollback && status === 'APPROVED_BY_DIRECTOR' && user.role === 'ADMIN') {
       if (!existing.approvedAt) data.approvedAt = new Date();
       data.directorApprovedAt = new Date();
-      data.directorName = (user as any).name || 'Быкаев Канат Женисович';
+      data.directorName = (user as any).name || 'Директор';
+      data.approvedById = user.id > 0 && user.id !== 999 ? user.id : null;
+      data.approvedByName = (user as any).name || 'Директор';
     }
     if (body.department !== undefined && ['KIPIA', 'ELECTRIC', 'GENERAL'].includes(body.department)) {
       data.department = body.department;

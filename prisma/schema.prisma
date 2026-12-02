@@ -115,6 +115,8 @@ model PurchaseRequest {
   // Временные отметки этапов
   inWorkAt             DateTime?
   approvedAt           DateTime?
+  approvedById         Int?      // ID директора, утвердившего заявку
+  approvedByName       String?   // Полное ФИО утвердившего директора
   
   // Данные оплаты и приемки
   paymentReceiptUrl    String?   // Платежка бухгалтера
@@ -255,6 +257,8 @@ model BusinessTrip {
   deptHeadApprovedAt  DateTime? // Дата/время согласования руководителем направления
   directorApprovedAt  DateTime? // Дата/время утверждения Директором
   directorName        String?  // ФИО утвердившего Директора
+  approvedById        Int?     // ID директора, утвердившего командировку
+  approvedByName      String?  // Полное ФИО утвердившего директора
   orderNumber            String?  // Регистрационный номер приказа (вводит бухгалтерия, напр. 264-л/с)
   certificateNumber      String?  // Номер командировочного удостоверения
   approvedAt             DateTime? // Дата одобрения Директором
@@ -302,6 +306,8 @@ model TripAccommodationRequest {
   closingReceiptUrl  String?
   status             String       @default("PENDING_DIRECTOR") // PENDING_DIRECTOR | APPROVED_BY_DIRECTOR | AWAITING_RECEIPT | PAID | REJECTED
   directorApprovedAt DateTime?
+  approvedById       Int?         // ID директора, утвердившего проживание
+  approvedByName     String?      // Полное ФИО утвердившего директора
   paidAt             DateTime?
   createdAt          DateTime     @default(now())
 }

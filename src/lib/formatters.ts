@@ -84,6 +84,7 @@ export function buildPurchaseTimelineSteps(p: {
   deptHeadApprovedAt?: string | Date | null;
   inWorkAt?: string | Date | null;
   approvedAt?: string | Date | null;
+  approvedByName?: string | null;
   paidAt?: string | Date | null;
   inTransitAt?: string | Date | null;
   actAcceptedAt?: string | Date | null;
@@ -103,7 +104,13 @@ export function buildPurchaseTimelineSteps(p: {
     if (p.deptHeadApprovedAt) steps.push(`Согласована ${formatShortDateTime(p.deptHeadApprovedAt)}`);
     if (p.inWorkAt) steps.push(`В работе ${formatShortDateTime(p.inWorkAt)}`);
   }
-  if (p.approvedAt) steps.push(`Утверждена ${formatShortDateTime(p.approvedAt)}`);
+  if (p.approvedAt) {
+    steps.push(
+      p.approvedByName
+        ? `✅ Утверждено: ${p.approvedByName} (${formatShortDateTime(p.approvedAt)})`
+        : `Утверждена ${formatShortDateTime(p.approvedAt)}`
+    );
+  }
   if (p.paidAt) steps.push(`Оплачена ${formatShortDateTime(p.paidAt)}`);
   if (p.inTransitAt) steps.push(`В пути ${formatShortDateTime(p.inTransitAt)}`);
   if (p.actAcceptedAt) {

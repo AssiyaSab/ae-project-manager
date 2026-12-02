@@ -21,6 +21,7 @@ export async function GET(request: Request) {
     const limit = Math.min(500, Math.max(1, Number(searchParams.get('limit')) || 25));
     const projectIdParam = searchParams.get('projectId');
     const employeeIdParam = searchParams.get('employeeId');
+    const approvedByIdParam = searchParams.get('approvedById');
     const statusParam = searchParams.get('status');
     const searchParam = searchParams.get('search')?.trim();
 
@@ -58,6 +59,13 @@ export async function GET(request: Request) {
       extraFilters.push({
         OR: [{ requesterId: empIdNum }, { poaEmployeeId: empIdNum }],
       });
+    }
+    if (['ADMIN', 'CHIEF_ACCOUNTANT'].includes(user.role) && approvedByIdParam && approvedByIdParam !== 'ALL') {
+      if (approvedByIdParam === 'ME' && user.id > 0 && user.id !== 999) {
+        extraFilters.push({ approvedById: user.id });
+      } else if (!isNaN(Number(approvedByIdParam))) {
+        extraFilters.push({ approvedById: Number(approvedByIdParam) });
+      }
     }
     if (statusParam && statusParam !== 'ALL') {
       if (statusParam === 'IN_SUPPLY') {
@@ -282,7 +290,12 @@ export async function POST(request: Request) {
         invoiceComment: invoiceComment ? String(invoiceComment).trim() : null,
         status: initialStatus,
         ...(isDirectorDirectApproved
-          ? { inWorkAt: new Date(), approvedAt: new Date() }
+          ? {
+              inWorkAt: new Date(),
+              approvedAt: new Date(),
+              approvedById: user.id > 0 && user.id !== 999 ? user.id : null,
+              approvedByName: (user as any).name || 'Директор',
+            }
           : (isDirectToSupply || (user.role === 'SUPPLY' && isDirectInvoiceToDirector))
             ? { inWorkAt: new Date() }
             : {}),
@@ -1010,6 +1023,8 @@ export async function PATCH(request: Request) {
       }
       if (targetRank < 4) {
         data.approvedAt = null;
+        data.approvedById = null;
+        data.approvedByName = null;
       }
       if (targetRank < 2) {
         data.inWorkAt = null;
@@ -1040,6 +1055,10 @@ export async function PATCH(request: Request) {
     }
     if (!isAdminRollback && status === 'APPROVED_FOR_PAYMENT') {
       data.approvedAt = currentPurchase.approvedAt || new Date();
+      if (user.role === 'ADMIN') {
+        data.approvedById = user.id > 0 && user.id !== 999 ? user.id : currentPurchase.approvedById;
+        data.approvedByName = (user as any).name || currentPurchase.approvedByName || 'Директор';
+      }
     }
     if (!isAdminRollback && (status === 'PAID_AND_ORDERED' || status === 'PAID' || status === 'PAID_EXPENSE')) {
       data.paidAt = currentPurchase.paidAt || new Date();

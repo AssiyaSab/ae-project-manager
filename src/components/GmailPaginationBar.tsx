@@ -10,6 +10,10 @@ interface GmailPaginationBarProps {
   onProjectChange?: (val: string) => void;
   employeeId?: string;
   onEmployeeChange?: (val: string) => void;
+  showApprovedByFilter?: boolean;
+  approvedById?: string;
+  onApprovedByChange?: (val: string) => void;
+  currentUserRole?: string;
   hasActiveFilters?: boolean;
   onResetFilters?: () => void;
   page: number;
@@ -29,6 +33,10 @@ export default function GmailPaginationBar({
   onProjectChange,
   employeeId = 'ALL',
   onEmployeeChange,
+  showApprovedByFilter = false,
+  approvedById = 'ALL',
+  onApprovedByChange,
+  currentUserRole,
   hasActiveFilters = false,
   onResetFilters,
   page,
@@ -92,6 +100,26 @@ export default function GmailPaginationBar({
                   👤 {u.name}
                 </option>
               ))}
+            </select>
+          )}
+
+          {showApprovedByFilter && onApprovedByChange && (
+            <select
+              className="form-select"
+              value={approvedById}
+              onChange={(e) => onApprovedByChange(e.target.value)}
+              style={{ flex: '1 1 170px', maxWidth: '250px', fontSize: '0.8rem', padding: '5px 8px', height: '32px' }}
+              title="Фильтр: кто утвердил заявку"
+            >
+              <option value="ALL">✍️ Утвердил: Все</option>
+              {currentUserRole === 'ADMIN' && <option value="ME">✍️ Утвердил я</option>}
+              {users
+                .filter((u: any) => u.role === 'ADMIN' && (u.name?.includes('Канат') || u.name?.includes('Жанат')))
+                .map((d: any) => (
+                  <option key={d.id} value={String(d.id)}>
+                    ✍️ {d.name}
+                  </option>
+                ))}
             </select>
           )}
 

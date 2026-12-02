@@ -186,6 +186,7 @@ export default function TripsTab({ currentUser, projects, users }: any) {
   const [totalPages, setTotalPages] = useState<number>(1);
   const [filterProjectId, setFilterProjectId] = useState<string>('ALL');
   const [filterEmployeeId, setFilterEmployeeId] = useState<string>('ALL');
+  const [filterApprovedById, setFilterApprovedById] = useState<string>('ALL');
 
   const fetchData = async () => {
     if (!pass && currentUser?.role !== 'ENGINEER' && currentUser?.role !== 'ASSEMBLER') return;
@@ -196,6 +197,9 @@ export default function TripsTab({ currentUser, projects, users }: any) {
       params.set('limit', String(limit));
       if (filterProjectId !== 'ALL') params.set('projectId', filterProjectId);
       if (filterEmployeeId !== 'ALL') params.set('employeeId', filterEmployeeId);
+      if (['ADMIN', 'CHIEF_ACCOUNTANT'].includes(currentUser?.role) && filterApprovedById !== 'ALL') {
+        params.set('approvedById', filterApprovedById);
+      }
       const [tripsRes, settingsRes] = await Promise.all([
         fetch(`/api/trips?${params.toString()}`, { headers }),
         isAccountingOrAdmin ? fetch('/api/trips/settings', { headers }) : Promise.resolve(null),
@@ -239,7 +243,7 @@ export default function TripsTab({ currentUser, projects, users }: any) {
       window.addEventListener('focus', onFocus);
       return () => window.removeEventListener('focus', onFocus);
     }
-  }, [pass, page, limit, filterProjectId, filterEmployeeId]);
+  }, [pass, page, limit, filterProjectId, filterEmployeeId, filterApprovedById]);
 
   useEffect(() => {
     if (currentUser?.id && currentUser.id > 0 && currentUser.id !== 999 && !tripEmployee) {
@@ -904,10 +908,18 @@ export default function TripsTab({ currentUser, projects, users }: any) {
             setFilterEmployeeId(val);
             setPage(1);
           }}
-          hasActiveFilters={filterProjectId !== 'ALL' || filterEmployeeId !== 'ALL'}
+          showApprovedByFilter={['ADMIN', 'CHIEF_ACCOUNTANT'].includes(currentUser?.role)}
+          approvedById={filterApprovedById}
+          onApprovedByChange={(val) => {
+            setFilterApprovedById(val);
+            setPage(1);
+          }}
+          currentUserRole={currentUser?.role}
+          hasActiveFilters={filterProjectId !== 'ALL' || filterEmployeeId !== 'ALL' || filterApprovedById !== 'ALL'}
           onResetFilters={() => {
             setFilterProjectId('ALL');
             setFilterEmployeeId('ALL');
+            setFilterApprovedById('ALL');
             setPage(1);
           }}
           page={page}
@@ -1020,6 +1032,11 @@ export default function TripsTab({ currentUser, projects, users }: any) {
                     {t.orderNumber && (
                       <div style={{ fontSize: '0.76rem', color: '#a78bfa', marginTop: '4px', fontWeight: 600 }}>
                         📜 Приказ №{t.orderNumber} {t.certificateNumber ? `• Удостоверение №${t.certificateNumber}` : ''}
+                      </div>
+                    )}
+                    {(t.approvedByName || t.directorName) && (t.directorApprovedAt || t.approvedAt) && (
+                      <div style={{ fontSize: '0.74rem', color: '#34d399', marginTop: '4px', fontWeight: 600 }}>
+                        ✅ Утверждено: {t.approvedByName || t.directorName} ({formatShortDateTime(t.directorApprovedAt || t.approvedAt)})
                       </div>
                     )}
                   </div>
@@ -1322,6 +1339,11 @@ export default function TripsTab({ currentUser, projects, users }: any) {
                               >
                                 📎 Закр. чек/АВР
                               </button>
+                            )}
+                            {ar.approvedByName && ar.directorApprovedAt && (
+                              <div style={{ fontSize: '0.7rem', color: '#34d399', fontWeight: 600, marginTop: '2px' }}>
+                                ✅ Утверждено: {ar.approvedByName} ({formatShortDateTime(ar.directorApprovedAt)})
+                              </div>
                             )}
                           </div>
                           <div style={{ display: 'flex', gap: '6px', alignItems: 'center', flexWrap: 'wrap' }}>

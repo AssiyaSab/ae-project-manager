@@ -2,7 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import DatePicker from 'react-datepicker';
 import 'react-datepicker/dist/react-datepicker.css';
 import { ru } from 'date-fns/locale';
-import { formatDate, formatDateTime, formatMoney, parseMoney, parseReceiptFileUrls, buildPurchaseTimelineSteps } from '@/lib/formatters';
+import { formatDate, formatDateTime, formatMoney, parseMoney, parseReceiptFileUrls, buildPurchaseTimelineSteps, formatShortDateTime } from '@/lib/formatters';
 import { useReactToPrint } from 'react-to-print';
 import { PRINT_PAGE_STYLE } from '@/lib/printStyles';
 import PrintPurchaseRequest from './PrintPurchaseRequest';
@@ -183,6 +183,7 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
   const [totalPages, setTotalPages] = useState<number>(1);
   const [filterProjectId, setFilterProjectId] = useState<string>('ALL');
   const [filterEmployeeId, setFilterEmployeeId] = useState<string>('ALL');
+  const [filterApprovedById, setFilterApprovedById] = useState<string>('ALL');
 
   const fetchData = async () => {
     if (!pass && !currentUser) return;
@@ -196,6 +197,9 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
       params.set('limit', String(limit));
       if (filterProjectId !== 'ALL') params.set('projectId', filterProjectId);
       if (filterEmployeeId !== 'ALL') params.set('employeeId', filterEmployeeId);
+      if (['ADMIN', 'CHIEF_ACCOUNTANT'].includes(role) && filterApprovedById !== 'ALL') {
+        params.set('approvedById', filterApprovedById);
+      }
       if (searchQuery.trim()) params.set('search', searchQuery.trim());
       if (
         ['IN_SUPPLY', 'PENDING_PAYMENT_APPROVAL', 'APPROVED_FOR_PAYMENT', 'IN_TRANSIT', 'DELIVERED', 'AWAITING_ACT', 'COMPLETED', 'REJECTED'].includes(
@@ -228,7 +232,7 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
 
   useEffect(() => {
     fetchData();
-  }, [pass, page, limit, filterProjectId, filterEmployeeId, statusFilter, searchQuery]);
+  }, [pass, page, limit, filterProjectId, filterEmployeeId, filterApprovedById, statusFilter, searchQuery]);
 
   const handlePurchaseSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -2234,10 +2238,18 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
               setFilterEmployeeId(val);
               setPage(1);
             }}
-            hasActiveFilters={filterProjectId !== 'ALL' || filterEmployeeId !== 'ALL' || statusFilter !== 'ALL' || searchQuery.trim() !== ''}
+            showApprovedByFilter={['ADMIN', 'CHIEF_ACCOUNTANT'].includes(role)}
+            approvedById={filterApprovedById}
+            onApprovedByChange={(val) => {
+              setFilterApprovedById(val);
+              setPage(1);
+            }}
+            currentUserRole={role}
+            hasActiveFilters={filterProjectId !== 'ALL' || filterEmployeeId !== 'ALL' || filterApprovedById !== 'ALL' || statusFilter !== 'ALL' || searchQuery.trim() !== ''}
             onResetFilters={() => {
               setFilterProjectId('ALL');
               setFilterEmployeeId('ALL');
+              setFilterApprovedById('ALL');
               setStatusFilter('ALL');
               setSearchQuery('');
               setPage(1);
@@ -2732,6 +2744,11 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
                   {/* STATUS */}
                   <td style={{ padding: '12px 10px', verticalAlign: 'top' }}>
                     {renderStatusBadge(p.status, p)}
+                    {p.approvedByName && p.approvedAt && (
+                      <div style={{ marginTop: '4px', fontSize: '0.7rem', color: '#34d399', fontWeight: 600 }}>
+                        ✅ Утверждено: {p.approvedByName} ({formatShortDateTime(p.approvedAt)})
+                      </div>
+                    )}
                     {p.isReimbursement && (
                       <div style={{ marginTop: '4px', fontSize: '0.7rem', color: '#34d399', fontWeight: 600 }}>
                         💳 Возмещение по чеку

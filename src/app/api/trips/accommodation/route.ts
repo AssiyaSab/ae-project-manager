@@ -122,7 +122,12 @@ export async function PATCH(request: Request) {
       }
       const updated = await prisma.tripAccommodationRequest.update({
         where: { id: req.id },
-        data: { status: 'APPROVED_BY_DIRECTOR', directorApprovedAt: new Date() },
+        data: {
+          status: 'APPROVED_BY_DIRECTOR',
+          directorApprovedAt: new Date(),
+          approvedById: user.id > 0 && user.id !== 999 ? user.id : null,
+          approvedByName: (user as any).name || 'Директор',
+        },
         include: { employee: { select: { id: true, name: true } } },
       });
 

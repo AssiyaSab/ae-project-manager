@@ -42,8 +42,53 @@ export const warehouseUserKeyboard = {
   is_persistent: true,
 };
 
+export const adminUserKeyboard = {
+  keyboard: [
+    [{ text: '📋 Утверждённые мной' }],
+    [{ text: '📝 Подать заявку на закупку' }, { text: '✈️ Заявка на командировку' }],
+    [{ text: '📋 Мои заявки' }, { text: '✈️ Мои командировки' }],
+    [{ text: '📋 Мои задачи' }, { text: '🛠 Мой инструмент' }],
+    [{ text: '📖 Инструкция и установка' }, { text: '🔄 Главное меню (/start)' }]
+  ],
+  resize_keyboard: true,
+  is_persistent: true,
+};
+
 function getMenuKeyboard(role?: string) {
+  if (role === 'ADMIN') return adminUserKeyboard;
   return role === 'WAREHOUSE' ? warehouseUserKeyboard : defaultUserKeyboard;
+}
+
+async function notifyOtherDirectorsDecision(
+  actingUser: { id: number; name: string; role: string },
+  entityLabel: string,
+  actionWord: 'утверждена' | 'отклонена'
+) {
+  if (actingUser.role !== 'ADMIN') return;
+  const now = new Date();
+  const dd = String(now.getDate()).padStart(2, '0');
+  const mm = String(now.getMonth() + 1).padStart(2, '0');
+  const yyyy = now.getFullYear();
+  const hh = String(now.getHours()).padStart(2, '0');
+  const min = String(now.getMinutes()).padStart(2, '0');
+  const stamp = `${dd}.${mm}.${yyyy} ${hh}:${min}`;
+  const otherAdmins = await prisma.user.findMany({
+    where: {
+      role: 'ADMIN',
+      id: { not: actingUser.id },
+      telegramId: { not: null },
+      isActive: true,
+    },
+  });
+  for (const adm of otherAdmins) {
+    if (adm.telegramId) {
+      await sendTelegramMessage(
+        adm.telegramId,
+        `ℹ️ *${entityLabel}* уже ${actionWord}: *${actingUser.name}* (${stamp})`,
+        { parse_mode: 'Markdown' }
+      ).catch(() => {});
+    }
+  }
 }
 
 function getInvoicePublicUrl(pur: { id: number; invoiceFileUrl?: string | null }): string {
@@ -480,6 +525,7 @@ export function isFsmCommandOrMenuButton(text: string): boolean {
   const clean = text.trim();
   if (clean.startsWith('/')) return true;
   const menuButtons = [
+    '📋 Утверждённые мной',
     '📦 К приемке на склад',
     '📝 Подать заявку на закупку',
     '✈️ Заявка на командировку',
@@ -1622,8 +1668,14 @@ export async function handleIncomingBotMessage(
         if (user.pinCode && cleanText === user.pinCode) {
           await prisma.purchaseRequest.update({
             where: { id: purId },
-            data: { status: 'APPROVED_FOR_PAYMENT', approvedAt: new Date() }
+            data: {
+              status: 'APPROVED_FOR_PAYMENT',
+              approvedAt: new Date(),
+              approvedById: user.id,
+              approvedByName: user.name,
+            }
           });
+          await notifyOtherDirectorsDecision(user, `Закупка №${pur.id} (${pur.title})`, 'утверждена');
 
           await prisma.auditLog.create({
             data: {
@@ -2779,8 +2831,14 @@ export async function handleIncomingBotMessage(
       if (user.role !== 'ADMIN') return { replyText: '', alertText: '⛔ Только Директор может одобрить проживание.' };
       await prisma.tripAccommodationRequest.update({
         where: { id: accom.id },
-        data: { status: 'APPROVED_BY_DIRECTOR', directorApprovedAt: new Date() },
+        data: {
+          status: 'APPROVED_BY_DIRECTOR',
+          directorApprovedAt: new Date(),
+          approvedById: user.id,
+          approvedByName: user.name,
+        },
       });
+      await notifyOtherDirectorsDecision(user, `Проживание №${accom.id} (командировка #${accom.tripId})`, 'утверждена');
       if (chatId && messageId) {
         await editTelegramMessageText(
           chatId,
@@ -2867,6 +2925,7 @@ export async function handleIncomingBotMessage(
     if (tripAccomRejectMatch) {
       if (!['ADMIN', 'CHIEF_ACCOUNTANT'].includes(user.role)) return { replyText: '', alertText: '⛔ Недостаточно прав.' };
       await prisma.tripAccommodationRequest.update({ where: { id: accom.id }, data: { status: 'REJECTED' } });
+      await notifyOtherDirectorsDecision(user, `Проживание №${accom.id} (командировка #${accom.tripId})`, 'отклонена');
       if (chatId && messageId) {
         await editTelegramMessageText(chatId, messageId, `❌ *Заявка на проживание #${accom.id} отклонена*`);
       }
@@ -3484,10 +3543,19 @@ export async function handleIncomingBotMessage(
       where: { id: tripId },
       data: {
         status: isApprove ? 'APPROVED_BY_DIRECTOR' : 'REJECTED',
-        ...(isApprove ? { approvedAt: new Date(), directorApprovedAt: new Date(), directorName: user.name || 'Быкаев Канат Женисович' } : {}),
+        ...(isApprove
+          ? {
+              approvedAt: new Date(),
+              directorApprovedAt: new Date(),
+              directorName: user.name,
+              approvedById: user.id,
+              approvedByName: user.name,
+            }
+          : {}),
       },
       include: { employee: true, project: true }
     });
+    await notifyOtherDirectorsDecision(user, `Командировка №${trip.id} (${trip.destination})`, isApprove ? 'утверждена' : 'отклонена');
 
     if (messageId && chatId) {
       const statusText = isApprove ? 'ОДОБРЕНА ✅' : 'ОТКЛОНЕНА ❌';
@@ -4002,6 +4070,7 @@ export async function handleIncomingBotMessage(
 
       // Отменяем/удаляем связанную задачу снабжения
       await cancelSupplyTask(pur.id);
+      await notifyOtherDirectorsDecision(user, `Закупка №${pur.id} (${pur.title})`, 'отклонена');
 
       if (messageId && chatId) {
         await editTelegramMessageText(
@@ -4057,8 +4126,14 @@ export async function handleIncomingBotMessage(
 
       await prisma.purchaseRequest.update({
         where: { id: purId },
-        data: { status: 'APPROVED_FOR_PAYMENT', approvedAt: new Date() }
+        data: {
+          status: 'APPROVED_FOR_PAYMENT',
+          approvedAt: new Date(),
+          approvedById: user.id,
+          approvedByName: user.name,
+        }
       });
+      await notifyOtherDirectorsDecision(user, `Закупка №${pur.id} (${pur.title})`, 'утверждена');
 
       // Создаем персональную задачу на оплату для Главного бухгалтера
       await createOrUpdatePaymentTask(purId);
@@ -4860,6 +4935,68 @@ export async function handleIncomingBotMessage(
     return {
       replyText: textOut,
       keyboard: inlineRows.length > 0 ? { inline_keyboard: inlineRows } : getMenuKeyboard(user.role),
+    };
+  }
+
+  if (cleanText === '📋 Утверждённые мной') {
+    if (user.role !== 'ADMIN') {
+      return { replyText: '⛔ Этот раздел доступен только Директорам.', keyboard: getMenuKeyboard(user.role) };
+    }
+    const [purs, trips, accoms] = await Promise.all([
+      prisma.purchaseRequest.findMany({
+        where: { approvedById: user.id },
+        include: { project: true },
+        orderBy: { approvedAt: 'desc' },
+        take: 15,
+      }),
+      prisma.businessTrip.findMany({
+        where: { approvedById: user.id },
+        include: { project: true, employee: true },
+        orderBy: { directorApprovedAt: 'desc' },
+        take: 15,
+      }),
+      prisma.tripAccommodationRequest.findMany({
+        where: { approvedById: user.id },
+        include: { trip: { include: { project: true } }, employee: true },
+        orderBy: { directorApprovedAt: 'desc' },
+        take: 15,
+      }),
+    ]);
+
+    const combined: { ts: number; line: string }[] = [];
+    for (const p of purs) {
+      const dt = p.approvedAt || p.createdAt;
+      combined.push({
+        ts: new Date(dt).getTime(),
+        line: `🛒 *Закупка #${p.id}* (${p.project?.name || 'Без проекта'})\n   ${p.title} • *${formatMoney(p.amount)}* • _${formatDate(dt)}_`,
+      });
+    }
+    for (const t of trips) {
+      const dt = t.directorApprovedAt || t.approvedAt || t.createdAt;
+      combined.push({
+        ts: new Date(dt).getTime(),
+        line: `✈️ *Командировка #${t.id}* (${t.project?.name || 'Без проекта'})\n   ${t.employee?.name || ''} → ${t.destination} • *${formatMoney(t.totalBudget || t.budget)}* • _${formatDate(dt)}_`,
+      });
+    }
+    for (const a of accoms) {
+      const dt = a.directorApprovedAt || a.createdAt;
+      combined.push({
+        ts: new Date(dt).getTime(),
+        line: `🏠 *Проживание #${a.id}* (${a.trip?.project?.name || a.trip?.destination || ''})\n   ${a.employee?.name || ''} • *${formatMoney(a.amount)}* • _${formatDate(dt)}_`,
+      });
+    }
+
+    combined.sort((x, y) => y.ts - x.ts);
+    const top15 = combined.slice(0, 15);
+    if (top15.length === 0) {
+      return {
+        replyText: `📋 *Утверждённые вами заявки (${user.name}):*\n\nПока нет заявок с вашей визой.`,
+        keyboard: getMenuKeyboard(user.role),
+      };
+    }
+    return {
+      replyText: `📋 *Последние ${top15.length} заявок, утверждённых вами (${user.name}):*\n\n` + top15.map((x, idx) => `${idx + 1}. ${x.line}`).join('\n\n'),
+      keyboard: getMenuKeyboard(user.role),
     };
   }
 
