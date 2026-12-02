@@ -29,6 +29,7 @@ export async function POST(request: Request) {
       poaDeliveryMethod,
       plannedDeliveryDate,
       readinessType,
+      comment,
     } = body;
 
     if (!purchaseId || !amount || Number(amount) <= 0) {
@@ -53,6 +54,7 @@ export async function POST(request: Request) {
         fileUrl: fileUrl || null,
         status: 'PENDING_APPROVAL',
         readinessType: validReadiness,
+        comment: comment ? String(comment).trim() : null,
       },
     });
 
@@ -99,7 +101,8 @@ export async function POST(request: Request) {
         `*Поставщик:* ${supplierName || 'Не указан'}\n` +
         `*Счет №:* ${invoiceNumber || 'б/н'}\n` +
         `*Сумма:* ${Number(amount).toLocaleString('ru-RU')} ₸\n` +
-        `*Позиций в счете:* ${Array.isArray(itemIds) ? itemIds.length : 0}`;
+        `*Позиций в счете:* ${Array.isArray(itemIds) ? itemIds.length : 0}` +
+        (comment ? `\n💬 *Комментарий:* ${String(comment).trim()}` : '');
       for (const admin of admins) {
         if (admin.telegramId) {
           await sendTelegramMessage(admin.telegramId, msg, { parse_mode: 'Markdown' });
@@ -186,7 +189,8 @@ export async function PATCH(request: Request) {
         const msg =
           `💳 *Счет #${invoice.id} по заявке #${invoice.purchaseId} утвержден к оплате*\n\n` +
           `*Поставщик:* ${invoice.supplierName || 'Не указан'}\n` +
-          `*Сумма:* ${invoice.amount.toLocaleString('ru-RU')} ₸`;
+          `*Сумма:* ${invoice.amount.toLocaleString('ru-RU')} ₸` +
+          (invoice.comment ? `\n💬 *Комментарий:* ${invoice.comment}` : '');
         for (const ca of chiefAccountants) {
           if (ca.telegramId) {
             await sendTelegramMessage(ca.telegramId, msg, { parse_mode: 'Markdown' });
@@ -232,6 +236,20 @@ export async function PATCH(request: Request) {
       await reconcileProjectEstimate(invoice.purchase.projectId);
 
       await createAuditLog(user.id || null, 'PAY_PURCHASE_INVOICE', `Оплачен счет #${invoice.id} по заявке #${invoice.purchaseId}`);
+      return NextResponse.json(updated);
+    }
+
+    if (action === 'UPDATE_COMMENT') {
+      if (!['MANAGER', 'SUPPLY', 'ADMIN', 'ACCOUNTANT', 'CHIEF_ACCOUNTANT'].includes(user.role)) {
+        return NextResponse.json({ error: 'Недостаточно прав для редактирования комментария к счету' }, { status: 403 });
+      }
+      const nextComment = body.comment ? String(body.comment).trim() : null;
+      const updated = await prisma.purchaseInvoice.update({
+        where: { id: invoice.id },
+        data: { comment: nextComment },
+        include: { items: true },
+      });
+      await createAuditLog(user.id || null, 'UPDATE_INVOICE_COMMENT', `Обновлен комментарий к счету #${invoice.id} по заявке #${invoice.purchaseId}`);
       return NextResponse.json(updated);
     }
 

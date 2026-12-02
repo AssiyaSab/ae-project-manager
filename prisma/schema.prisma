@@ -27,6 +27,8 @@ model User {
   supplyRequests   PurchaseRequest[] @relation("SupplyAssigned")
   receivedRequests PurchaseRequest[] @relation("ReceivedBy")
   businessTrips    BusinessTrip[]
+  tripParticipations TripParticipant[]
+  tripAccommodations TripAccommodationRequest[]
   heldTools        Tool[]
   toolLogs         ToolLog[]
   auditLogs        AuditLog[]
@@ -104,6 +106,7 @@ model PurchaseRequest {
   plannedDeliveryDate  DateTime? // Срок / дата поставки
   expectedDeliveryDate DateTime? // Предполагаемая дата доставки на склад
   supplyComment        String?   // Комментарий / условия доставки
+  invoiceComment       String?   // Комментарий к основному счету
   invoiceFileUrl       String?   // Ссылка / скан счета на оплату от поставщика
   supplyUserId         Int?
   supplyUser           User?     @relation("SupplyAssigned", fields: [supplyUserId], references: [id])
@@ -179,6 +182,7 @@ model PurchaseInvoice {
   fileUrl       String?
   status        String          @default("PENDING_APPROVAL") // PENDING_APPROVAL | APPROVED_FOR_PAYMENT | PAID | REJECTED
   readinessType String          @default("IN_STOCK") // IN_STOCK | IN_PRODUCTION | ON_ORDER
+  comment       String?         // Текстовый комментарий к счету
   paidAt        DateTime?
   createdAt     DateTime        @default(now())
   updatedAt     DateTime        @updatedAt
@@ -260,8 +264,42 @@ model BusinessTrip {
   submittedAccommodation Boolean  @default(false)
   advanceReportFileUrl   String?  // Скан закрывающих документов / авансового отчета
   paymentTaskId          Int?
-  createdAt           DateTime @default(now())
-  updatedAt           DateTime @updatedAt
+  groupId                String?  // Идентификатор групповой командировки
+  transportType          String   @default("TRAIN") // "TRAIN" | "PLANE" | "TAXI" | "BUS"
+  ticketAmount           Float    @default(0) // Сумма билетов (Поезд / Самолет)
+  ticketFileUrls         String[] @default([]) // Ссылки на файлы билетов (PDF / фото)
+  transitAmount          Float    @default(0) // Сумма на проезд (Такси / Автобус)
+  participants           TripParticipant[]
+  accommodationRequests  TripAccommodationRequest[]
+  createdAt              DateTime @default(now())
+  updatedAt              DateTime @updatedAt
+}
+
+model TripParticipant {
+  id         Int          @id @default(autoincrement())
+  tripId     Int
+  trip       BusinessTrip @relation(fields: [tripId], references: [id], onDelete: Cascade)
+  employeeId Int
+  employee   User         @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  createdAt  DateTime     @default(now())
+
+  @@unique([tripId, employeeId])
+}
+
+model TripAccommodationRequest {
+  id                 Int          @id @default(autoincrement())
+  tripId             Int
+  trip               BusinessTrip @relation(fields: [tripId], references: [id], onDelete: Cascade)
+  employeeId         Int
+  employee           User         @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  amount             Float        @default(0)
+  days               Int?
+  comment            String?
+  receiptFileUrl     String?
+  status             String       @default("PENDING_DIRECTOR") // PENDING_DIRECTOR | APPROVED_BY_DIRECTOR | PAID | REJECTED
+  directorApprovedAt DateTime?
+  paidAt             DateTime?
+  createdAt          DateTime     @default(now())
 }
 
 model SystemSetting {

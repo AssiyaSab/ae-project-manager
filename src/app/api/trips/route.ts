@@ -24,11 +24,17 @@ export async function GET(request: Request) {
             OR: [
               { department: userDept },
               { employeeId: user.id },
+              { participants: { some: { employeeId: user.id } } },
             ],
           };
         }
       } else {
-        whereClause = { employeeId: user.id };
+        whereClause = {
+          OR: [
+            { employeeId: user.id },
+            { participants: { some: { employeeId: user.id } } },
+          ],
+        };
       }
     }
 
@@ -39,6 +45,14 @@ export async function GET(request: Request) {
       include: {
         employee: true,
         project: true,
+        participants: {
+          include: { employee: { select: { id: true, name: true, role: true } } },
+          orderBy: { id: 'asc' },
+        },
+        accommodationRequests: {
+          include: { employee: { select: { id: true, name: true } } },
+          orderBy: { createdAt: 'desc' },
+        },
       },
       orderBy: { createdAt: 'desc' },
     });
@@ -49,6 +63,8 @@ export async function GET(request: Request) {
           dailyAllowanceRate: 0,
           dailyAllowanceTotal: 0,
           transportCost: 0,
+          ticketAmount: 0,
+          transitAmount: 0,
           accommodationCost: 0,
           totalBudget: 0,
           budget: 0,
@@ -83,44 +99,88 @@ export async function POST(request: Request) {
       accommodationCost,
       projectId,
       department,
+      employeeIds,
+      transportType,
+      ticketAmount,
+      ticketFileUrls,
+      transitAmount,
     } = body;
     let { employeeId } = body;
-    
+
     const isManagement = ['ADMIN', 'MANAGER', 'CHIEF_ACCOUNTANT', 'ACCOUNTANT'].includes(user.role);
+    let targetEmployeeIds: number[] = [];
     if (!isManagement) {
-      employeeId = user.id;
-    } else if (!employeeId && user.id && user.id > 0 && user.id !== 999) {
-      employeeId = user.id;
+      targetEmployeeIds = [user.id];
+    } else if (Array.isArray(employeeIds) && employeeIds.length > 0) {
+      targetEmployeeIds = Array.from(new Set(employeeIds.map((x: any) => Number(x)).filter((n: number) => n > 0)));
+    } else if (employeeId) {
+      targetEmployeeIds = [Number(employeeId)];
+    } else if (user.id && user.id > 0 && user.id !== 999) {
+      targetEmployeeIds = [user.id];
     }
 
-    if (!employeeId || !destination || !purpose || !startDate || !endDate) {
+    if (targetEmployeeIds.length === 0 || !destination || !purpose || !startDate || !endDate) {
       return NextResponse.json({ error: 'Missing required fields' }, { status: 400 });
     }
+    employeeId = targetEmployeeIds[0];
 
-    const targetEmployee = await prisma.user.findUnique({
-      where: { id: Number(employeeId) },
+    const targetEmployees = await prisma.user.findMany({
+      where: { id: { in: targetEmployeeIds } },
       select: { id: true, name: true },
     });
+    const primaryEmployee = targetEmployees.find((e) => e.id === Number(employeeId)) || targetEmployees[0];
+
+    const effTransportType = ['TRAIN', 'PLANE', 'TAXI', 'BUS'].includes(transportType) ? transportType : 'TRAIN';
+    const isTicketTransport = effTransportType === 'TRAIN' || effTransportType === 'PLANE';
+    const effTicketAmount = isTicketTransport ? Math.max(0, Number(ticketAmount) || 0) : 0;
+    const effTransitAmount = !isTicketTransport ? Math.max(0, Number(transitAmount) || 0) : 0;
+    const effTicketFiles = isTicketTransport && Array.isArray(ticketFileUrls)
+      ? ticketFileUrls.map((u: any) => String(u).trim()).filter(Boolean)
+      : [];
+    const effTransportCost = Number(transportCost) > 0
+      ? Number(transportCost)
+      : (isTicketTransport ? effTicketAmount : effTransitAmount);
 
     const rates = await getTripRatesFromDb();
+    let groupDailyTotal = 0;
+    for (const empId of targetEmployeeIds) {
+      const empObj = targetEmployees.find((e) => e.id === empId);
+      const empCalc = calculateTripBudget({
+        startDate,
+        endDate,
+        employeeName: empObj?.name,
+        rates,
+        transportCost: 0,
+        accommodationCost: 0,
+      });
+      groupDailyTotal += empCalc.dailyAllowanceTotal;
+    }
     const calc = calculateTripBudget({
       startDate,
       endDate,
-      employeeName: targetEmployee?.name,
+      employeeName: primaryEmployee?.name,
       rates,
-      transportCost,
+      transportCost: effTransportCost,
       accommodationCost,
     });
+    const finalTotalBudget = groupDailyTotal + calc.transportCost + calc.accommodationCost;
 
-    const dept = ['KIPIA', 'ELECTRIC', 'GENERAL'].includes(department) ? department : 'GENERAL';
-    const isSameDeptHead = user.role === 'MANAGER' && (dept === 'KIPIA' || dept === 'ELECTRIC') && canApproveTripDepartment(user as any, dept);
-    const needsDeptHead = (dept === 'KIPIA' || dept === 'ELECTRIC') && user.role !== 'ADMIN' && !isSameDeptHead;
-    const initialStatus = isSameDeptHead
+    const userDept = (user as any).department;
+    const dept = ['KIPIA', 'ELECTRIC', 'GENERAL'].includes(department)
+      ? department
+      : (user.role === 'MANAGER' && (userDept === 'KIPIA' || userDept === 'ELECTRIC') ? userDept : 'GENERAL');
+    const isDeptHeadDirect =
+      user.role === 'MANAGER' &&
+      (userDept === 'KIPIA' || userDept === 'ELECTRIC') &&
+      (dept === userDept || canApproveTripDepartment(user as any, dept));
+    const needsDeptHead = (dept === 'KIPIA' || dept === 'ELECTRIC') && user.role !== 'ADMIN' && !isDeptHeadDirect;
+    const initialStatus = isDeptHeadDirect
       ? 'APPROVED_BY_DIRECTOR'
       : needsDeptHead
         ? 'PENDING_DEPARTMENT_HEAD'
         : 'PENDING_APPROVAL';
     const now = new Date();
+    const groupId = targetEmployeeIds.length > 1 ? `GRP-${Date.now()}` : null;
 
     const trip = await prisma.businessTrip.create({
       data: {
@@ -132,15 +192,24 @@ export async function POST(request: Request) {
         tripType: calc.tripType,
         daysCount: calc.daysCount,
         dailyAllowanceRate: calc.dailyAllowanceRate,
-        dailyAllowanceTotal: calc.dailyAllowanceTotal,
+        dailyAllowanceTotal: groupDailyTotal,
         transportCost: calc.transportCost,
         accommodationCost: calc.accommodationCost,
-        totalBudget: calc.totalBudget,
-        budget: calc.totalBudget,
+        totalBudget: finalTotalBudget,
+        budget: finalTotalBudget,
         projectId: projectId ? Number(projectId) : null,
         department: dept,
         status: initialStatus,
-        ...(isSameDeptHead
+        groupId,
+        transportType: effTransportType,
+        ticketAmount: effTicketAmount,
+        ticketFileUrls: effTicketFiles,
+        transitAmount: effTransitAmount,
+        requireTickets: isTicketTransport,
+        participants: {
+          create: targetEmployeeIds.map((empId) => ({ employeeId: empId })),
+        },
+        ...(isDeptHeadDirect
           ? {
               deptHeadApprovedAt: now,
               deptHeadName: (user as any).name || 'Руководитель направления',
@@ -148,7 +217,12 @@ export async function POST(request: Request) {
             }
           : {}),
       },
-      include: { employee: true, project: true }
+      include: {
+        employee: true,
+        project: true,
+        participants: { include: { employee: { select: { id: true, name: true, role: true } } } },
+        accommodationRequests: { include: { employee: { select: { id: true, name: true } } } },
+      }
     });
 
     try {
@@ -302,6 +376,10 @@ export async function PATCH(request: Request) {
       submittedTickets,
       submittedAccommodation,
       advanceReportFileUrl,
+      transportType,
+      ticketAmount,
+      ticketFileUrls,
+      transitAmount,
     } = body;
     
     if (!id) {
@@ -468,6 +546,17 @@ export async function PATCH(request: Request) {
       if (submittedTickets !== undefined) data.submittedTickets = Boolean(submittedTickets);
       if (submittedAccommodation !== undefined) data.submittedAccommodation = Boolean(submittedAccommodation);
       if (advanceReportFileUrl !== undefined) data.advanceReportFileUrl = advanceReportFileUrl ? String(advanceReportFileUrl).trim() : null;
+      if (transportType !== undefined && ['TRAIN', 'PLANE', 'TAXI', 'BUS'].includes(transportType)) {
+        data.transportType = transportType;
+        if (transportType === 'TRAIN' || transportType === 'PLANE') {
+          data.requireTickets = true;
+        }
+      }
+      if (ticketAmount !== undefined) data.ticketAmount = Math.max(0, Number(ticketAmount) || 0);
+      if (transitAmount !== undefined) data.transitAmount = Math.max(0, Number(transitAmount) || 0);
+      if (Array.isArray(ticketFileUrls)) {
+        data.ticketFileUrls = ticketFileUrls.map((u: any) => String(u).trim()).filter(Boolean);
+      }
     }
 
     if (status === 'DOCS_SUBMITTED' && !isAdminManualOverride) {
@@ -491,6 +580,17 @@ export async function PATCH(request: Request) {
       data,
       include: { employee: true, project: true },
     });
+
+    if (
+      status &&
+      status !== existing.status &&
+      (existing.status === 'PENDING_DEPARTMENT_HEAD' || ['APPROVED_BY_DIRECTOR', 'DOCS_SUBMITTED', 'REJECTED'].includes(status))
+    ) {
+      await prisma.task.updateMany({
+        where: { description: { contains: `[TRIP_DEPT_${trip.id}]` } },
+        data: { status: 'DONE' },
+      }).catch(() => {});
+    }
 
     // Обработка переходов статусов командировки: задачи и Telegram-уведомления
     try {

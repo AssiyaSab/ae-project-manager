@@ -208,7 +208,8 @@ export default function Home() {
         if (res.ok) {
           const tasks: any[] = await res.json();
           if (Array.isArray(tasks)) {
-            activeTasks = tasks.filter((t) => t.status !== 'DONE');
+            const closedStatuses = new Set(['DONE', 'COMPLETED', 'ARCHIVED', 'REJECTED', 'CANCELLED', 'DECLINED', 'DOCS_SUBMITTED']);
+            activeTasks = tasks.filter((t) => !closedStatuses.has(t.status));
             const currentIds = new Set(activeTasks.map((t) => t.id));
             if (knownTaskIdsRef.current === null) {
               knownTaskIdsRef.current = currentIds;
@@ -343,6 +344,36 @@ export default function Home() {
           }
 
           setActiveNotificationCount(Math.max(activeTasks.length, warehouseItems.length));
+        } else if (currentUser.role === 'MANAGER') {
+          const userDept = (currentUser as any).department;
+          const [purRes, tripRes] = await Promise.all([
+            fetch('/api/purchases', { headers, cache: 'no-store' }),
+            fetch('/api/trips', { headers, cache: 'no-store' }),
+          ]);
+          let pendingApprovalsCount = 0;
+          if (purRes.ok) {
+            const purchases: any[] = await purRes.json();
+            if (Array.isArray(purchases)) {
+              pendingApprovalsCount += purchases.filter(
+                (p) =>
+                  p.status === 'PENDING_DEPARTMENT_HEAD' &&
+                  !p.deptHeadApprovedAt &&
+                  (!userDept || userDept === 'GENERAL' || p.department === userDept)
+              ).length;
+            }
+          }
+          if (tripRes.ok) {
+            const trips: any[] = await tripRes.json();
+            if (Array.isArray(trips)) {
+              pendingApprovalsCount += trips.filter(
+                (t) =>
+                  t.status === 'PENDING_DEPARTMENT_HEAD' &&
+                  !t.deptHeadApprovedAt &&
+                  (!userDept || userDept === 'GENERAL' || t.department === userDept)
+              ).length;
+            }
+          }
+          setActiveNotificationCount(Math.max(activeTasks.length, pendingApprovalsCount));
         } else {
           setActiveNotificationCount(activeTasks.length);
         }

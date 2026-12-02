@@ -39,14 +39,31 @@ export default function TripsTab({ currentUser, projects, users }: any) {
 
   // Поля создания командировки
   const [tripEmployee, setTripEmployee] = useState('');
+  const [tripEmployeeIds, setTripEmployeeIds] = useState<number[]>([]);
   const [tripDest, setTripDest] = useState('');
   const [tripPurpose, setTripPurpose] = useState('');
   const [tripStart, setTripStart] = useState('');
   const [tripEnd, setTripEnd] = useState('');
-  const [tripTransportMode, setTripTransportMode] = useState('Поезд');
-  const [tripDepartment, setTripDepartment] = useState<'KIPIA' | 'ELECTRIC' | 'GENERAL'>('GENERAL');
+  const [tripTransportMode, setTripTransportMode] = useState<'TRAIN' | 'PLANE' | 'TAXI' | 'BUS'>('TRAIN');
+  const [tripTicketAmount, setTripTicketAmount] = useState('');
+  const [tripTicketFileUrls, setTripTicketFileUrls] = useState<string[]>([]);
+  const [tripTransitAmount, setTripTransitAmount] = useState('');
+  const [isUploadingTickets, setIsUploadingTickets] = useState(false);
+  const [tripDepartment, setTripDepartment] = useState<'KIPIA' | 'ELECTRIC' | 'GENERAL'>(
+    currentUser?.role === 'MANAGER' && ['KIPIA', 'ELECTRIC'].includes(currentUser?.department || '')
+      ? (currentUser.department as 'KIPIA' | 'ELECTRIC')
+      : 'GENERAL'
+  );
   const [tripNeedsHousing, setTripNeedsHousing] = useState(false);
   const [tripProject, setTripProject] = useState('');
+
+  // Модальное окно «🏠 Заявка на проживание (по факту)»
+  const [accomModalTrip, setAccomModalTrip] = useState<any>(null);
+  const [accomAmount, setAccomAmount] = useState('');
+  const [accomDays, setAccomDays] = useState('');
+  const [accomComment, setAccomComment] = useState('');
+  const [accomReceiptUrl, setAccomReceiptUrl] = useState('');
+  const [isUploadingAccom, setIsUploadingAccom] = useState(false);
 
   const [editingTrip, setEditingTrip] = useState<any>(null);
 
@@ -143,6 +160,9 @@ export default function TripsTab({ currentUser, projects, users }: any) {
   const isAccountingOrAdmin = ['ADMIN', 'CHIEF_ACCOUNTANT', 'ACCOUNTANT'].includes(currentUser?.role);
   const canCreateTripInWeb = ['ADMIN', 'MANAGER', 'ACCOUNTANT', 'CHIEF_ACCOUNTANT', 'ENGINEER'].includes(currentUser?.role);
   const canManageTrips = ['ADMIN', 'MANAGER', 'CHIEF_ACCOUNTANT', 'ACCOUNTANT'].includes(currentUser?.role);
+  const canGroupSelect =
+    currentUser?.role === 'ADMIN' ||
+    (currentUser?.role === 'MANAGER' && ['KIPIA', 'ELECTRIC'].includes(currentUser?.department || ''));
 
   const fetchData = async () => {
     if (!pass && currentUser?.role !== 'ENGINEER' && currentUser?.role !== 'ASSEMBLER') return;
@@ -194,18 +214,37 @@ export default function TripsTab({ currentUser, projects, users }: any) {
   const handleTripSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
-      const logisticsNote = `${tripTransportMode}${tripNeedsHousing ? ', требуется жилье' : ', без жилья'}`;
+      const targetIds = canGroupSelect
+        ? tripEmployeeIds
+        : [Number(currentUser?.role === 'ENGINEER' ? currentUser.id : (tripEmployee || currentUser?.id))];
+      if (canGroupSelect && targetIds.length === 0) {
+        showToast('Выберите хотя бы одного сотрудника для командировки', 'error');
+        return;
+      }
+      const transportLabels: Record<string, string> = {
+        TRAIN: 'Поезд',
+        PLANE: 'Самолет',
+        TAXI: 'Такси',
+        BUS: 'Автобус',
+      };
+      const logisticsNote = `${transportLabels[tripTransportMode] || tripTransportMode}${tripNeedsHousing ? ', требуется жилье' : ', без жилья'}`;
       const fullPurpose = `${tripPurpose.trim()} (${logisticsNote})`;
+      const isTicket = tripTransportMode === 'TRAIN' || tripTransportMode === 'PLANE';
       const res = await fetch('/api/trips', {
         method: 'POST',
         headers: getAuthHeaders(),
         body: JSON.stringify({
-          employeeId: tripEmployee || (currentUser?.id > 0 ? currentUser.id : ''),
+          employeeId: targetIds[0],
+          employeeIds: targetIds,
           destination: tripDest,
           purpose: fullPurpose,
           startDate: tripStart,
           endDate: tripEnd,
-          transportCost: 0,
+          transportType: tripTransportMode,
+          ticketAmount: isTicket ? (Number(tripTicketAmount) || 0) : 0,
+          ticketFileUrls: isTicket ? tripTicketFileUrls : [],
+          transitAmount: !isTicket ? (Number(tripTransitAmount) || 0) : 0,
+          transportCost: isTicket ? (Number(tripTicketAmount) || 0) : (Number(tripTransitAmount) || 0),
           accommodationCost: 0,
           projectId: tripProject || null,
           department: tripDepartment,
@@ -226,17 +265,98 @@ export default function TripsTab({ currentUser, projects, users }: any) {
         'success'
       );
       setTripEmployee(currentUser?.id && currentUser.id > 0 && currentUser.id !== 999 ? String(currentUser.id) : '');
+      setTripEmployeeIds([]);
       setTripDest('');
       setTripPurpose('');
       setTripStart('');
       setTripEnd('');
-      setTripTransportMode('Поезд');
+      setTripTransportMode('TRAIN');
+      setTripTicketAmount('');
+      setTripTicketFileUrls([]);
+      setTripTransitAmount('');
       setTripNeedsHousing(false);
       setTripProject('');
-      setTripDepartment('GENERAL');
+      setTripDepartment(
+        currentUser?.role === 'MANAGER' && ['KIPIA', 'ELECTRIC'].includes(currentUser?.department || '')
+          ? (currentUser.department as 'KIPIA' | 'ELECTRIC')
+          : 'GENERAL'
+      );
       fetchData();
     } catch (e) {
       console.error(e);
+    }
+  };
+
+  const handleAccommodationSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!accomModalTrip) return;
+    if (!accomAmount || Number(accomAmount) <= 0) {
+      showToast('Укажите сумму за проживание', 'error');
+      return;
+    }
+    const k = `accom_create_${accomModalTrip.id}`;
+    if (loadingKey === k) return;
+    setLoadingKey(k);
+    try {
+      const res = await fetch('/api/trips/accommodation', {
+        method: 'POST',
+        headers: getAuthHeaders(),
+        body: JSON.stringify({
+          tripId: accomModalTrip.id,
+          amount: Number(accomAmount),
+          days: accomDays ? Number(accomDays) : null,
+          comment: accomComment.trim() || null,
+          receiptFileUrl: accomReceiptUrl.trim() || null,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        showToast(data.error || 'Ошибка создания заявки на проживание', 'error');
+        return;
+      }
+      showToast('✅ Заявка на проживание отправлена Директору', 'success');
+      setAccomModalTrip(null);
+      setAccomAmount('');
+      setAccomDays('');
+      setAccomComment('');
+      setAccomReceiptUrl('');
+      fetchData();
+    } catch (err) {
+      console.error(err);
+      showToast('Ошибка сети при отправке заявки на проживание', 'error');
+    } finally {
+      setLoadingKey(null);
+    }
+  };
+
+  const handleAccommodationAction = async (accomId: number, action: 'APPROVE' | 'PAY' | 'REJECT', amount: number) => {
+    const label =
+      action === 'APPROVE'
+        ? `одобрить проживание на ${amount.toLocaleString('ru-RU')} ₸`
+        : action === 'PAY'
+          ? `подтвердить оплату проживания ${amount.toLocaleString('ru-RU')} ₸ на счет сотрудника`
+          : 'отклонить заявку на проживание';
+    if (!window.confirm(`Подтвердите действие: ${label}?`)) return;
+    const k = `accom_${accomId}_${action}`;
+    if (loadingKey === k) return;
+    setLoadingKey(k);
+    try {
+      const res = await fetch('/api/trips/accommodation', {
+        method: 'PATCH',
+        headers: getAuthHeaders(),
+        body: JSON.stringify({ id: accomId, action }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        showToast(data.error || 'Ошибка обновления заявки на проживание', 'error');
+        return;
+      }
+      showToast(action === 'PAY' ? '💳 Оплачено, сумма добавлена в командировку' : '✅ Статус проживания обновлен', 'success');
+      fetchData();
+    } catch (err) {
+      console.error(err);
+    } finally {
+      setLoadingKey(null);
     }
   };
 
@@ -416,23 +536,80 @@ export default function TripsTab({ currentUser, projects, users }: any) {
             border: '1px solid var(--border-color)',
           }}
         >
-          {/* Строка 1: Сотрудник, Направление, Цель, Проект */}
+          {/* Строка 1: Сотрудник (или мультивыбор для руководителей КИПиА/Электрики и ADMIN), Цель, Проект, Направление */}
           <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
-            <select
-              className="form-select"
-              value={currentUser?.role === 'ENGINEER' ? String(currentUser.id) : tripEmployee}
-              onChange={(e) => setTripEmployee(e.target.value)}
-              disabled={currentUser?.role === 'ENGINEER'}
-              required
-              style={{ flex: '1 1 170px' }}
-            >
-              <option value="">-- Сотрудник --</option>
-              {users.map((u: any) => (
-                <option key={u.id} value={u.id}>
-                  {u.name}
-                </option>
-              ))}
-            </select>
+            {canGroupSelect ? (
+              <div style={{ flex: '1 1 280px', border: '1px solid var(--border-color)', borderRadius: '8px', padding: '8px 10px', background: 'rgba(255,255,255,0.03)' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '6px' }}>
+                  <span style={{ fontSize: '0.76rem', color: '#38bdf8', fontWeight: 600 }}>
+                    👥 Сотрудники (Выбрано: {tripEmployeeIds.length} чел.)
+                  </span>
+                  <button
+                    type="button"
+                    className="inline-btn"
+                    style={{ fontSize: '0.71rem', padding: '2px 8px', background: 'rgba(56, 189, 248, 0.16)', color: '#38bdf8' }}
+                    onClick={() => {
+                      if (tripEmployeeIds.length === users.length) {
+                        setTripEmployeeIds([]);
+                      } else {
+                        setTripEmployeeIds(users.map((u: any) => Number(u.id)));
+                      }
+                    }}
+                  >
+                    {tripEmployeeIds.length === users.length ? 'Снять всех' : 'Выбрать всех'}
+                  </button>
+                </div>
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', maxHeight: '110px', overflowY: 'auto' }}>
+                  {users.map((u: any) => {
+                    const checked = tripEmployeeIds.includes(Number(u.id));
+                    return (
+                      <label
+                        key={u.id}
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: '5px',
+                          fontSize: '0.76rem',
+                          padding: '3px 8px',
+                          borderRadius: '6px',
+                          background: checked ? 'rgba(16, 185, 129, 0.2)' : 'rgba(255,255,255,0.05)',
+                          border: checked ? '1px solid rgba(16, 185, 129, 0.45)' : '1px solid transparent',
+                          cursor: 'pointer',
+                        }}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={(e) => {
+                            const uid = Number(u.id);
+                            setTripEmployeeIds((prev) =>
+                              e.target.checked ? [...prev, uid] : prev.filter((id) => id !== uid)
+                            );
+                          }}
+                        />
+                        {u.name}
+                      </label>
+                    );
+                  })}
+                </div>
+              </div>
+            ) : (
+              <select
+                className="form-select"
+                value={currentUser?.role === 'ENGINEER' ? String(currentUser.id) : tripEmployee}
+                onChange={(e) => setTripEmployee(e.target.value)}
+                disabled={currentUser?.role === 'ENGINEER'}
+                required
+                style={{ flex: '1 1 170px' }}
+              >
+                <option value="">-- Сотрудник --</option>
+                {users.map((u: any) => (
+                  <option key={u.id} value={u.id}>
+                    {u.name}
+                  </option>
+                ))}
+              </select>
+            )}
 
             <input
               className="form-input"
@@ -511,14 +688,90 @@ export default function TripsTab({ currentUser, projects, users }: any) {
               <select
                 className="form-select"
                 value={tripTransportMode}
-                onChange={(e) => setTripTransportMode(e.target.value)}
+                onChange={(e) => setTripTransportMode(e.target.value as any)}
               >
-                <option value="Поезд">🚆 Поезд</option>
-                <option value="Самолет">✈️ Самолет</option>
-                <option value="Служебное авто">🚗 Служебное авто</option>
-                <option value="Автобус / Такси">🚕 Автобус / Такси</option>
+                <option value="TRAIN">🚆 Поезд</option>
+                <option value="PLANE">✈️ Самолет</option>
+                <option value="TAXI">🚕 Такси</option>
+                <option value="BUS">🚌 Автобус</option>
               </select>
             </div>
+
+            {(tripTransportMode === 'TRAIN' || tripTransportMode === 'PLANE') && (
+              <>
+                <div style={{ flex: '1 1 150px' }}>
+                  <label style={{ display: 'block', fontSize: '0.75rem', color: 'var(--text-muted)', marginBottom: '4px' }}>
+                    Сумма билетов (₸)
+                  </label>
+                  <input
+                    className="form-input"
+                    type="number"
+                    min="0"
+                    placeholder="Напр.: 45000"
+                    value={tripTicketAmount}
+                    onChange={(e) => setTripTicketAmount(e.target.value)}
+                  />
+                </div>
+                <div style={{ flex: '1 1 220px' }}>
+                  <label style={{ display: 'block', fontSize: '0.75rem', color: 'var(--text-muted)', marginBottom: '4px' }}>
+                    📎 Подгрузить билеты (PDF / фото)
+                  </label>
+                  <input
+                    type="file"
+                    accept=".pdf,image/*"
+                    multiple
+                    disabled={isUploadingTickets}
+                    onChange={async (e) => {
+                      const files = Array.from(e.target.files || []);
+                      if (files.length === 0) return;
+                      setIsUploadingTickets(true);
+                      try {
+                        const uploaded: string[] = [];
+                        for (const f of files) {
+                          const url = await uploadFileCompressed(f, 'trip-tickets', getAuthHeaders());
+                          if (url) uploaded.push(url);
+                        }
+                        setTripTicketFileUrls((prev) => [...prev, ...uploaded]);
+                        showToast(`📎 Загружено билетов: ${uploaded.length}`, 'info');
+                      } catch (err) {
+                        console.error(err);
+                        showToast('Ошибка загрузки билетов', 'error');
+                      } finally {
+                        setIsUploadingTickets(false);
+                      }
+                    }}
+                  />
+                  {tripTicketFileUrls.length > 0 && (
+                    <div style={{ fontSize: '0.72rem', color: '#10b981', marginTop: '3px' }}>
+                      ✅ Прикреплено файлов: {tripTicketFileUrls.length}{' '}
+                      <button
+                        type="button"
+                        onClick={() => setTripTicketFileUrls([])}
+                        style={{ background: 'none', border: 'none', color: '#ef4444', cursor: 'pointer', fontSize: '0.72rem' }}
+                      >
+                        (очистить)
+                      </button>
+                    </div>
+                  )}
+                </div>
+              </>
+            )}
+
+            {(tripTransportMode === 'TAXI' || tripTransportMode === 'BUS') && (
+              <div style={{ flex: '1 1 160px' }}>
+                <label style={{ display: 'block', fontSize: '0.75rem', color: 'var(--text-muted)', marginBottom: '4px' }}>
+                  Сумма на проезд (₸)
+                </label>
+                <input
+                  className="form-input"
+                  type="number"
+                  min="0"
+                  placeholder="Напр.: 12000"
+                  value={tripTransitAmount}
+                  onChange={(e) => setTripTransitAmount(e.target.value)}
+                />
+              </div>
+            )}
 
             <label style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '0.84rem', padding: '8px 12px', borderRadius: '8px', background: 'rgba(255,255,255,0.04)', border: '1px solid var(--border-color)', cursor: 'pointer', height: '38px' }}>
               <input
@@ -616,6 +869,26 @@ export default function TripsTab({ currentUser, projects, users }: any) {
                         Цель: {t.purpose}
                       </div>
                     )}
+                    {t.participants && t.participants.length > 1 && (
+                      <div style={{ fontSize: '0.78rem', color: '#38bdf8', marginTop: '4px' }}>
+                        👥 Участники ({t.participants.length} чел.): {t.participants.map((pt: any) => pt.employee?.name).filter(Boolean).join(', ')}
+                      </div>
+                    )}
+                    {Array.isArray(t.ticketFileUrls) && t.ticketFileUrls.length > 0 && (
+                      <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', marginTop: '5px' }}>
+                        {t.ticketFileUrls.map((url: string, idx: number) => (
+                          <button
+                            key={`${t.id}-tkt-${idx}`}
+                            type="button"
+                            onClick={() => setPreviewFile({ url: formatTelegramOrFileUrl(url), title: `🎫 Билет #${idx + 1} (Командировка #${t.id})` })}
+                            className="inline-btn"
+                            style={{ background: 'rgba(56, 189, 248, 0.14)', color: '#38bdf8', fontSize: '0.72rem', padding: '2px 8px' }}
+                          >
+                            🎫 Билет #{idx + 1}
+                          </button>
+                        ))}
+                      </div>
+                    )}
                     {t.orderNumber && (
                       <div style={{ fontSize: '0.76rem', color: '#a78bfa', marginTop: '4px', fontWeight: 600 }}>
                         📜 Приказ №{t.orderNumber} {t.certificateNumber ? `• Удостоверение №${t.certificateNumber}` : ''}
@@ -627,6 +900,23 @@ export default function TripsTab({ currentUser, projects, users }: any) {
                     <span style={{ padding: '4px 10px', borderRadius: '6px', fontSize: '0.73rem', fontWeight: 700, background: info.bg, color: info.color }}>
                       {info.label}
                     </span>
+                    {!['REJECTED', 'DOCS_SUBMITTED'].includes(t.status) && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setAccomModalTrip(t);
+                          setAccomAmount('');
+                          setAccomDays('');
+                          setAccomComment('');
+                          setAccomReceiptUrl('');
+                        }}
+                        className="inline-btn"
+                        style={{ background: 'rgba(245, 158, 11, 0.18)', color: '#fbbf24', border: '1px solid rgba(245, 158, 11, 0.35)', fontSize: '0.76rem', fontWeight: 600 }}
+                      >
+                        🏠 Заявка на проживание (по факту)
+                      </button>
+                    )}
+
                     {isAccountingOrAdmin && (
                       <div style={{ textAlign: 'right' }} title={breakdown}>
                         <div style={{ fontWeight: 700, fontSize: '0.95rem', color: '#10b981' }}>
@@ -803,6 +1093,23 @@ export default function TripsTab({ currentUser, projects, users }: any) {
                       </button>
                     )}
 
+                    {!['REJECTED', 'DOCS_SUBMITTED'].includes(t.status) && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setAccomModalTrip(t);
+                          setAccomAmount('');
+                          setAccomDays('');
+                          setAccomComment('');
+                          setAccomReceiptUrl('');
+                        }}
+                        className="inline-btn"
+                        style={{ background: 'rgba(245, 158, 11, 0.18)', color: '#fbbf24', border: '1px solid rgba(245, 158, 11, 0.35)', fontSize: '0.76rem', fontWeight: 600 }}
+                      >
+                        🏠 Заявка на проживание (по факту)
+                      </button>
+                    )}
+
                     {isAccountingOrAdmin && (
                       <button
                         onClick={() =>
@@ -828,6 +1135,83 @@ export default function TripsTab({ currentUser, projects, users }: any) {
                     )}
                   </div>
                 </div>
+
+                {/* Заявки на проживание по факту */}
+                {Array.isArray(t.accommodationRequests) && t.accommodationRequests.length > 0 && (
+                  <div style={{ marginTop: '8px', padding: '10px 12px', borderRadius: '8px', background: 'rgba(245, 158, 11, 0.06)', border: '1px solid rgba(245, 158, 11, 0.22)', display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                    <div style={{ fontSize: '0.78rem', fontWeight: 700, color: '#fbbf24' }}>
+                      🏠 Проживание по факту ({t.accommodationRequests.length}):
+                    </div>
+                    {t.accommodationRequests.map((ar: any) => {
+                      const canSeeAccomSum = isAccountingOrAdmin || ar.employeeId === currentUser?.id;
+                      return (
+                        <div key={ar.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px', fontSize: '0.78rem', padding: '6px 8px', borderRadius: '6px', background: 'rgba(255,255,255,0.03)' }}>
+                          <div>
+                            <strong>{ar.employee?.name || 'Сотрудник'}</strong>
+                            {canSeeAccomSum && <> — <strong>{Number(ar.amount || 0).toLocaleString('ru-RU')} ₸</strong></>}
+                            {ar.days ? ` (${ar.days} сут.)` : ''}
+                            {ar.comment ? ` • ${ar.comment}` : ''}
+                            {ar.receiptFileUrl && (
+                              <button
+                                type="button"
+                                onClick={() => setPreviewFile({ url: formatTelegramOrFileUrl(ar.receiptFileUrl), title: `🧾 Чек проживания #${ar.id}` })}
+                                className="inline-btn"
+                                style={{ marginLeft: '8px', background: 'rgba(56, 189, 248, 0.14)', color: '#38bdf8', fontSize: '0.71rem', padding: '2px 7px' }}
+                              >
+                                🧾 Чек
+                              </button>
+                            )}
+                          </div>
+                          <div style={{ display: 'flex', gap: '6px', alignItems: 'center', flexWrap: 'wrap' }}>
+                            <span style={{
+                              fontSize: '0.71rem',
+                              fontWeight: 700,
+                              padding: '2px 7px',
+                              borderRadius: '6px',
+                              background: ar.status === 'PAID' ? 'rgba(16,185,129,0.2)' : ar.status === 'APPROVED_BY_DIRECTOR' ? 'rgba(16,185,129,0.14)' : ar.status === 'REJECTED' ? 'rgba(239,68,68,0.2)' : 'rgba(245,158,11,0.2)',
+                              color: ar.status === 'PAID' ? '#10b981' : ar.status === 'APPROVED_BY_DIRECTOR' ? '#34d399' : ar.status === 'REJECTED' ? '#ef4444' : '#fbbf24',
+                            }}>
+                              {ar.status === 'PAID' ? '💳 ОПЛАЧЕНО' : ar.status === 'APPROVED_BY_DIRECTOR' ? '🟢 ОДОБРЕНО ДИРЕКТОРОМ' : ar.status === 'REJECTED' ? '❌ ОТКЛОНЕНО' : '⏳ ЖДЕТ ДИРЕКТОРА'}
+                            </span>
+                            {ar.status === 'PENDING_DIRECTOR' && currentUser?.role === 'ADMIN' && (
+                              <>
+                                <button
+                                  type="button"
+                                  disabled={loadingKey === `accom_${ar.id}_APPROVE`}
+                                  onClick={() => handleAccommodationAction(ar.id, 'APPROVE', ar.amount)}
+                                  className="inline-btn"
+                                  style={{ background: '#10b981', color: '#fff', fontSize: '0.71rem', padding: '3px 8px' }}
+                                >
+                                  ✅ Одобрить проживание
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={loadingKey === `accom_${ar.id}_REJECT`}
+                                  onClick={() => handleAccommodationAction(ar.id, 'REJECT', ar.amount)}
+                                  className="inline-btn"
+                                  style={{ background: '#ef4444', color: '#fff', fontSize: '0.71rem', padding: '3px 8px' }}
+                                >
+                                  ❌
+                                </button>
+                              </>
+                            )}
+                            {ar.status === 'APPROVED_BY_DIRECTOR' && isChiefAccountantOrAdmin && (
+                              <button
+                                type="button"
+                                disabled={loadingKey === `accom_${ar.id}_PAY`}
+                                onClick={() => handleAccommodationAction(ar.id, 'PAY', ar.amount)}
+                                className="inline-btn"
+                                style={{ background: '#10b981', color: '#fff', fontSize: '0.71rem', padding: '3px 8px', fontWeight: 600 }}
+                              >
+                                💳 Оплачено на счет сотрудника
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
             );
           })}
@@ -1386,6 +1770,86 @@ export default function TripsTab({ currentUser, projects, users }: any) {
           </div>
         );
       })()}
+
+      {accomModalTrip && (
+        <div style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, background: 'rgba(0,0,0,0.8)', display: 'flex', justifyContent: 'center', alignItems: 'center', zIndex: 1000, padding: '16px' }}>
+          <div className="form-card" style={{ width: '460px', maxWidth: '100%', background: '#151b26' }}>
+            <h3 style={{ marginTop: 0, marginBottom: '6px' }}>🏠 Заявка на проживание (по факту)</h3>
+            <p style={{ fontSize: '0.82rem', color: 'var(--text-muted)', marginTop: 0, marginBottom: '14px' }}>
+              Командировка #{accomModalTrip.id} • {accomModalTrip.destination}
+            </p>
+            <form onSubmit={handleAccommodationSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+              <div style={{ display: 'flex', gap: '8px' }}>
+                <div style={{ flex: 2 }}>
+                  <label style={{ display: 'block', fontSize: '0.76rem', color: 'var(--text-muted)', marginBottom: '4px' }}>Сумма за жилье (₸) *</label>
+                  <input
+                    className="form-input"
+                    type="number"
+                    min="1"
+                    placeholder="Напр.: 65000"
+                    value={accomAmount}
+                    onChange={(e) => setAccomAmount(e.target.value)}
+                    required
+                  />
+                </div>
+                <div style={{ flex: 1 }}>
+                  <label style={{ display: 'block', fontSize: '0.76rem', color: 'var(--text-muted)', marginBottom: '4px' }}>Суток</label>
+                  <input
+                    className="form-input"
+                    type="number"
+                    min="1"
+                    placeholder="5"
+                    value={accomDays}
+                    onChange={(e) => setAccomDays(e.target.value)}
+                  />
+                </div>
+              </div>
+              <input
+                className="form-input"
+                placeholder="Комментарий (напр.: Квартира 5 суток, г. Павлодар) *"
+                value={accomComment}
+                onChange={(e) => setAccomComment(e.target.value)}
+                required
+              />
+              <div>
+                <label style={{ display: 'block', fontSize: '0.76rem', color: 'var(--text-muted)', marginBottom: '4px' }}>Фото чека / квитанции / счета</label>
+                <div style={{ display: 'flex', gap: '6px', alignItems: 'center' }}>
+                  <input
+                    className="form-input"
+                    placeholder="https://..."
+                    value={accomReceiptUrl}
+                    onChange={(e) => setAccomReceiptUrl(e.target.value)}
+                  />
+                  <input
+                    type="file"
+                    accept=".pdf,image/*"
+                    style={{ maxWidth: '145px', fontSize: '0.75rem' }}
+                    disabled={isUploadingAccom}
+                    onChange={async (e) => {
+                      const f = e.target.files?.[0];
+                      if (!f) return;
+                      setIsUploadingAccom(true);
+                      try {
+                        const url = await uploadFileCompressed(f, 'trip-accom', getAuthHeaders());
+                        setAccomReceiptUrl(url);
+                        showToast('📎 Чек загружен', 'info');
+                      } finally {
+                        setIsUploadingAccom(false);
+                      }
+                    }}
+                  />
+                </div>
+              </div>
+              <div style={{ display: 'flex', gap: '10px', marginTop: '6px' }}>
+                <button type="button" className="inline-btn" onClick={() => setAccomModalTrip(null)}>Отмена</button>
+                <button type="submit" disabled={isUploadingAccom || loadingKey === `accom_create_${accomModalTrip.id}`} className="btn-submit" style={{ background: '#f59e0b', color: '#fff' }}>
+                  {loadingKey === `accom_create_${accomModalTrip.id}` ? '⏳ Отправка...' : '🏠 Отправить Директору'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
 
       <FilePreviewModal file={previewFile} onClose={() => setPreviewFile(null)} />
 

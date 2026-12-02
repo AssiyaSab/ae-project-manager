@@ -403,6 +403,7 @@ export async function PATCH(request: Request) {
       invoiceDate,
       plannedDeliveryDate,
       supplyComment,
+      invoiceComment,
       invoiceFileUrl,
       paymentReceiptUrl,
       poaNumber,
@@ -641,6 +642,13 @@ export async function PATCH(request: Request) {
       return NextResponse.json({ error: 'Purchase not found' }, { status: 404 });
     }
 
+    if (user.role === 'MANAGER' && !status && ['COMPLETED', 'REJECTED'].includes(currentPurchase.status)) {
+      return NextResponse.json(
+        { error: 'Нельзя редактировать уже закрытую или отклонённую заявку' },
+        { status: 403 }
+      );
+    }
+
     // Security check: Personal PIN code required for invoices >= 500 000 KZT
     if (status === 'APPROVED_FOR_PAYMENT' && (currentPurchase.amount >= 500000 || (amount && Number(amount) >= 500000))) {
       const dbUser = await prisma.user.findUnique({ where: { id: user.id } });
@@ -718,7 +726,12 @@ export async function PATCH(request: Request) {
     if (supplierEdoAddress !== undefined) data.supplierEdoAddress = supplierEdoAddress ? String(supplierEdoAddress).trim() : null;
     if (poaEmployeeId !== undefined) data.poaEmployeeId = poaEmployeeId ? Number(poaEmployeeId) : null;
     if (poaEmployeeName !== undefined) data.poaEmployeeName = poaEmployeeName ? String(poaEmployeeName).trim() : null;
-    if (poaDeliveryMethod !== undefined) data.poaDeliveryMethod = poaDeliveryMethod === 'EDO' ? 'EDO' : 'STANDARD';
+    if (poaDeliveryMethod !== undefined) {
+      data.poaDeliveryMethod = poaDeliveryMethod === 'EDO' ? 'EDO' : 'STANDARD';
+      if (poaIsEdo === undefined) {
+        data.poaIsEdo = poaDeliveryMethod === 'EDO';
+      }
+    }
     if (isService !== undefined) {
       data.isService = Boolean(isService);
       if (Boolean(isService)) {
@@ -748,6 +761,9 @@ export async function PATCH(request: Request) {
     if (plannedDeliveryDate !== undefined) data.plannedDeliveryDate = plannedDeliveryDate ? new Date(plannedDeliveryDate) : null;
     if (expectedDeliveryDate !== undefined) data.expectedDeliveryDate = expectedDeliveryDate ? new Date(expectedDeliveryDate) : null;
     if (supplyComment !== undefined) data.supplyComment = supplyComment;
+    if (invoiceComment !== undefined && ['MANAGER', 'SUPPLY', 'ADMIN', 'ACCOUNTANT', 'CHIEF_ACCOUNTANT'].includes(user.role)) {
+      data.invoiceComment = invoiceComment ? String(invoiceComment).trim() : null;
+    }
     if (invoiceFileUrl !== undefined) data.invoiceFileUrl = invoiceFileUrl;
     if (paymentReceiptUrl !== undefined) data.paymentReceiptUrl = paymentReceiptUrl;
 
@@ -878,18 +894,34 @@ export async function PATCH(request: Request) {
     }
 
     if (Array.isArray(items)) {
-      await prisma.purchaseItem.deleteMany({ where: { purchaseId: Number(id) } });
-      if (items.length > 0) {
-        await prisma.purchaseItem.createMany({
-          data: items.map((it: any) => ({
-            purchaseId: Number(id),
-            name: String(it.name || '').trim(),
-            quantity: Number(it.quantity) || 1,
-            unit: String(it.unit || 'шт').trim(),
-            price: Number(it.price) || 0,
-            total: Number(it.total) || ((Number(it.quantity) || 1) * (Number(it.price) || 0)),
-          }))
-        });
+      const existingItems = await prisma.purchaseItem.findMany({ where: { purchaseId: Number(id) } });
+      const existingIds = new Set(existingItems.map((it) => it.id));
+      const incomingIds = new Set(items.filter((it: any) => it.id && existingIds.has(Number(it.id))).map((it: any) => Number(it.id)));
+      const toDelete = existingItems.filter((it) => !incomingIds.has(it.id)).map((it) => it.id);
+      if (toDelete.length > 0) {
+        await prisma.purchaseItem.deleteMany({ where: { id: { in: toDelete } } });
+      }
+      for (const it of items) {
+        const qty = Number(it.quantity) || 1;
+        const price = Number(it.price) || 0;
+        const total = Number(it.total) || qty * price;
+        const itemPayload = {
+          name: String(it.name || '').trim(),
+          quantity: qty,
+          unit: String(it.unit || 'шт').trim(),
+          price,
+          total,
+        };
+        if (it.id && existingIds.has(Number(it.id))) {
+          await prisma.purchaseItem.update({
+            where: { id: Number(it.id) },
+            data: itemPayload,
+          });
+        } else if (itemPayload.name) {
+          await prisma.purchaseItem.create({
+            data: { purchaseId: Number(id), ...itemPayload },
+          });
+        }
       }
     }
 
@@ -906,6 +938,52 @@ export async function PATCH(request: Request) {
         waybills: { orderBy: { receivedAt: 'desc' } },
       }
     });
+
+    if (
+      status &&
+      status !== currentPurchase.status &&
+      (currentPurchase.status === 'PENDING_DEPARTMENT_HEAD' || ['COMPLETED', 'DELIVERED', 'REJECTED'].includes(updated.status))
+    ) {
+      await prisma.task.updateMany({
+        where: { description: { contains: `[PUR_DEPT_${updated.id}]` } },
+        data: { status: 'DONE' },
+      }).catch(() => {});
+    }
+
+    const poaChanged =
+      (poaEmployeeId !== undefined && (poaEmployeeId ? Number(poaEmployeeId) : null) !== currentPurchase.poaEmployeeId) ||
+      (poaEmployeeName !== undefined && (poaEmployeeName ? String(poaEmployeeName).trim() : null) !== currentPurchase.poaEmployeeName) ||
+      (poaDeliveryMethod !== undefined && (poaDeliveryMethod === 'EDO' ? 'EDO' : 'STANDARD') !== currentPurchase.poaDeliveryMethod) ||
+      (poaIsEdo !== undefined && Boolean(poaIsEdo) !== currentPurchase.poaIsEdo);
+
+    const isPaidStage =
+      currentPurchase.paidAt !== null ||
+      ['PAID', 'PAID_AND_ORDERED', 'IN_PRODUCTION', 'ON_ORDER', 'POA_ISSUED', 'IN_TRANSIT', 'PARTIALLY_DELIVERED'].includes(updated.status);
+
+    if (poaChanged && isPaidStage && !updated.isService) {
+      try {
+        const accountants = await prisma.user.findMany({
+          where: { role: { in: ['ACCOUNTANT', 'CHIEF_ACCOUNTANT'] }, telegramId: { not: null } },
+        });
+        const poaFmt = (updated.poaIsEdo || updated.poaDeliveryMethod === 'EDO')
+          ? `По ЭДО${updated.supplierEdoAddress ? ` (${updated.supplierEdoAddress})` : ''}`
+          : 'Общепринятый вариант (бумажный)';
+        const poaUpdMsg =
+          `📑 *Уточнены данные по доверенности Д-1 (Заявка #${updated.id})*\n\n` +
+          `*Проект:* ${updated.project?.name || 'Не указан'}\n` +
+          `*ТМЦ:* ${updated.title}\n` +
+          `*Получатель Д-1:* ${updated.poaEmployeeName || updated.poaIssuedTo || 'Не указан'}\n` +
+          `*Формат Д-1:* ${poaFmt}\n` +
+          `*Обновил:* ${(user as any).name || user.role}`;
+        for (const acc of accountants) {
+          if (acc.telegramId && acc.id !== user.id) {
+            await sendTelegramMessage(acc.telegramId, poaUpdMsg, { parse_mode: 'Markdown' }).catch(() => {});
+          }
+        }
+      } catch (e) {
+        console.error('TG notify POA update error:', e);
+      }
+    }
 
     if (isAdminRollback && currentRank === 7) {
       await reconcileProjectEstimate(updated.projectId).catch(() => {});
@@ -967,6 +1045,7 @@ export async function PATCH(request: Request) {
               `*Номер счета:* ${updated.invoiceNumber || 'б/н'}\n` +
               `*Сумма:* ${updated.amount.toLocaleString('ru-RU')} ₸\n` +
               (updated.plannedDeliveryDate ? `*Срок поставки:* ${updated.plannedDeliveryDate.toLocaleDateString('ru-RU')}\n` : '') +
+              (updated.invoiceComment ? `💬 *Комментарий к счету:* ${updated.invoiceComment}\n` : '') +
               (tgInvoiceLink ? `📎 [Открыть счет](${tgInvoiceLink})\n` : '') +
               `\n👉 Подтвердите оплату счета для передачи в бухгалтерию:`;
           
@@ -1015,6 +1094,7 @@ export async function PATCH(request: Request) {
             `*Поставщик:* ${updated.supplierName || 'Не указан'}\n` +
             `*Счет:* №${updated.invoiceNumber || 'б/н'}\n` +
             `*К оплате:* ${updated.amount.toLocaleString('ru-RU')} ₸\n` +
+            (updated.invoiceComment ? `💬 *Комментарий к счету:* ${updated.invoiceComment}\n` : '') +
             (tgInvoiceLink ? `📎 [Скачать счет поставщика](${tgInvoiceLink})\n` : '') +
             `\n👉 Произведите оплату в клиент-банке и подтвердите в боте:`;
           

@@ -40,6 +40,80 @@ export async function GET(request: Request) {
       orderBy: { updatedAt: 'desc' },
     });
 
+    const isManagerScope = authUser.role === 'MANAGER' && Boolean(assigneeId);
+    if (authUser.role === 'MANAGER' || isManagerScope) {
+      const closedTaskStatuses = new Set(['DONE', 'COMPLETED', 'ARCHIVED', 'REJECTED', 'CANCELLED', 'DECLINED']);
+      const purDeptIds: number[] = [];
+      const tripDeptIds: number[] = [];
+      for (const t of tasks) {
+        const desc = t.description || '';
+        const pm = desc.match(/\[PUR_DEPT_(\d+)\]/);
+        if (pm) purDeptIds.push(Number(pm[1]));
+        const tm = desc.match(/\[TRIP_DEPT_(\d+)\]/);
+        if (tm) tripDeptIds.push(Number(tm[1]));
+      }
+      const [purMap, tripMap] = await Promise.all([
+        purDeptIds.length > 0
+          ? prisma.purchaseRequest
+              .findMany({
+                where: { id: { in: purDeptIds } },
+                select: { id: true, status: true, deptHeadApprovedAt: true },
+              })
+              .then((rows) => new Map(rows.map((r) => [r.id, r])))
+          : Promise.resolve(new Map<number, any>()),
+        tripDeptIds.length > 0
+          ? prisma.businessTrip
+              .findMany({
+                where: { id: { in: tripDeptIds } },
+                select: { id: true, status: true, deptHeadApprovedAt: true },
+              })
+              .then((rows) => new Map(rows.map((r) => [r.id, r])))
+          : Promise.resolve(new Map<number, any>()),
+      ]);
+
+      const staleTaskIds: number[] = [];
+      const filteredTasks = tasks.filter((t) => {
+        if (isManagerScope && closedTaskStatuses.has(t.status)) return false;
+        const desc = t.description || '';
+        const pm = desc.match(/\[PUR_DEPT_(\d+)\]/);
+        if (pm) {
+          const pur = purMap.get(Number(pm[1]));
+          if (
+            !pur ||
+            pur.deptHeadApprovedAt !== null ||
+            pur.status !== 'PENDING_DEPARTMENT_HEAD' ||
+            ['COMPLETED', 'DELIVERED', 'REJECTED', 'CANCELLED', 'DECLINED'].includes(pur.status)
+          ) {
+            if (!closedTaskStatuses.has(t.status)) staleTaskIds.push(t.id);
+            return false;
+          }
+        }
+        const tm = desc.match(/\[TRIP_DEPT_(\d+)\]/);
+        if (tm) {
+          const tr = tripMap.get(Number(tm[1]));
+          if (
+            !tr ||
+            tr.deptHeadApprovedAt !== null ||
+            tr.status !== 'PENDING_DEPARTMENT_HEAD' ||
+            ['COMPLETED', 'DOCS_SUBMITTED', 'APPROVED_BY_DIRECTOR', 'REJECTED', 'CANCELLED', 'DECLINED'].includes(tr.status)
+          ) {
+            if (!closedTaskStatuses.has(t.status)) staleTaskIds.push(t.id);
+            return false;
+          }
+        }
+        return true;
+      });
+
+      if (staleTaskIds.length > 0) {
+        await prisma.task.updateMany({
+          where: { id: { in: staleTaskIds } },
+          data: { status: 'DONE' },
+        }).catch(() => {});
+      }
+
+      return NextResponse.json(filteredTasks);
+    }
+
     return NextResponse.json(tasks);
   } catch (error) {
     console.error('GET /api/tasks error:', error);

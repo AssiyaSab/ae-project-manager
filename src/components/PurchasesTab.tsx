@@ -116,6 +116,7 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
   const [multiInvPoaMethod, setMultiInvPoaMethod] = useState<'STANDARD' | 'EDO'>('STANDARD');
   const [multiInvDeliveryDate, setMultiInvDeliveryDate] = useState('');
   const [multiInvReadinessType, setMultiInvReadinessType] = useState<'IN_STOCK' | 'IN_PRODUCTION' | 'ON_ORDER'>('IN_STOCK');
+  const [multiInvComment, setMultiInvComment] = useState('');
 
   // Warehouse Delivery Note & In-Transit Modals State
   const [deliveryModalPurchase, setDeliveryModalPurchase] = useState<any>(null);
@@ -577,6 +578,9 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
     e.preventDefault();
     if (!editingPurchase) return;
     try {
+      const poaEmpName = editingPurchase.poaEmployeeName ? String(editingPurchase.poaEmployeeName).trim() : null;
+      const poaEmpId = poaEmpName ? (users.find((u: any) => u.name === poaEmpName)?.id || editingPurchase.poaEmployeeId || null) : null;
+      const poaMethod = editingPurchase.poaDeliveryMethod === 'EDO' ? 'EDO' : 'STANDARD';
       const res = await fetch('/api/purchases', {
         method: 'PATCH',
         headers: { 
@@ -595,6 +599,18 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
           fileUrl: editingPurchase.fileUrl,
           supplierName: editingPurchase.supplierName,
           invoiceNumber: editingPurchase.invoiceNumber,
+          supplyComment: editingPurchase.supplyComment ?? null,
+          invoiceComment: editingPurchase.invoiceComment ?? null,
+          ...(editingPurchase.isService
+            ? {}
+            : {
+                poaEmployeeId: poaEmpId,
+                poaEmployeeName: poaEmpName,
+                poaDeliveryMethod: poaMethod,
+                poaIsEdo: poaMethod === 'EDO',
+                supplierEdoAddress: poaMethod === 'EDO' ? (editingPurchase.supplierEdoAddress || null) : null,
+              }),
+          ...(Array.isArray(editingPurchase.items) ? { items: editingPurchase.items } : {}),
           ...(role === 'ADMIN' ? { status: editingPurchase.status, manualStatusOverride: true } : {}),
         })
       });
@@ -712,6 +728,7 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
     );
     const pendingIds = (p.items || []).filter((it: any) => it.sourceType === 'PENDING').map((it: any) => it.id);
     setMultiInvItemIds(pendingIds);
+    setMultiInvComment('');
   };
 
   const handleCreateMultiInvoice = async (e: React.FormEvent) => {
@@ -743,6 +760,7 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
           poaDeliveryMethod: multiInvPoaMethod,
           readinessType: multiInvReadinessType,
           plannedDeliveryDate: multiInvDeliveryDate || null,
+          comment: multiInvComment.trim() || null,
         })
       });
       const data = await res.json().catch(() => ({}));
@@ -757,6 +775,41 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
       console.error(err);
     } finally {
       setLoadingKey(null);
+    }
+  };
+
+  const canCommentInvoice = ['MANAGER', 'SUPPLY', 'ADMIN', 'ACCOUNTANT', 'CHIEF_ACCOUNTANT'].includes(currentUser?.role || '');
+
+  const handleEditMainInvoiceComment = async (p: any) => {
+    const next = window.prompt(`💬 Комментарий к счету (Заявка #${p.id}):`, p.invoiceComment || '');
+    if (next === null) return;
+    await updatePurchaseStatus(
+      p.id,
+      p.status,
+      { invoiceComment: next.trim() || null, skipConfirm: true },
+      `inv_comment_${p.id}`
+    );
+  };
+
+  const handleEditMultiInvoiceComment = async (inv: any) => {
+    const next = window.prompt(`💬 Комментарий к счету #${inv.id} (${inv.supplierName || 'Поставщик'}):`, inv.comment || '');
+    if (next === null) return;
+    try {
+      const res = await fetch('/api/purchases/invoices', {
+        method: 'PATCH',
+        headers: { ...getAuthHeaders(), 'Content-Type': 'application/json' },
+        body: JSON.stringify({ invoiceId: inv.id, action: 'UPDATE_COMMENT', comment: next.trim() || null }),
+      });
+      if (!res.ok) {
+        const d = await res.json().catch(() => ({}));
+        showToast(d.error || 'Не удалось сохранить комментарий к счету', 'error');
+        return;
+      }
+      showToast('💬 Комментарий к счету сохранен', 'success');
+      fetchData();
+    } catch (err) {
+      console.error(err);
+      showToast('Ошибка сети при сохранении комментария', 'error');
     }
   };
 
@@ -2126,8 +2179,11 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
                       </div>
                     )}
 
-                    {/* SUPPLY: УТОЧНЕНИЕ ВИДА ДОВЕРЕННОСТИ И ДАТЫ ДОСТАВКИ ДО ЭТАПА ДОВЕРЕННОСТИ */}
-                    {isSupply && !p.isService && ['IN_SUPPLY', 'IN_PROCUREMENT', 'PENDING_PAYMENT_APPROVAL', 'APPROVED_FOR_PAYMENT', 'PAID_AND_ORDERED', 'PAID', 'IN_PRODUCTION', 'ON_ORDER'].includes(p.status) && (
+                    {/* SUPPLY / MANAGER / ACCOUNTING / ADMIN: УТОЧНЕНИЕ ВИДА ДОВЕРЕННОСТИ И ПОЛУЧАТЕЛЯ Д-1 (ДО ЗАКРЫТИЯ Д-1) */}
+                    {['MANAGER', 'SUPPLY', 'ADMIN', 'ACCOUNTANT', 'CHIEF_ACCOUNTANT'].includes(role) &&
+                      !p.isService &&
+                      !p.poaNumber &&
+                      !['COMPLETED', 'REJECTED'].includes(p.status) && (
                       <div style={{
                         marginTop: '8px',
                         padding: '8px 10px',
@@ -2139,13 +2195,12 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
                         flexDirection: 'column',
                         gap: '6px',
                       }}>
-                        {['IN_SUPPLY', 'IN_PROCUREMENT'].includes(p.status) && (
-                          <>
-                            <div style={{ fontWeight: 600, color: '#ddd6fe' }}>📜 Вид доверенности Д-1 (уточнение снабжения):</div>
+                        <>
+                            <div style={{ fontWeight: 600, color: '#ddd6fe' }}>📜 Доверенность Д-1 (уточнение формата и получателя):</div>
                             <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', alignItems: 'center' }}>
                               <button
                                 type="button"
-                                onClick={() => updatePurchaseStatus(p.id, p.status, { poaDeliveryMethod: 'STANDARD' }, `poa_std_${p.id}`)}
+                                onClick={() => updatePurchaseStatus(p.id, p.status, { poaDeliveryMethod: 'STANDARD', poaIsEdo: false }, `poa_std_${p.id}`)}
                                 className="inline-btn"
                                 style={{
                                   fontSize: '0.72rem',
@@ -2158,7 +2213,7 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
                               </button>
                               <button
                                 type="button"
-                                onClick={() => updatePurchaseStatus(p.id, p.status, { poaDeliveryMethod: 'EDO' }, `poa_edo_${p.id}`)}
+                                onClick={() => updatePurchaseStatus(p.id, p.status, { poaDeliveryMethod: 'EDO', poaIsEdo: true }, `poa_edo_${p.id}`)}
                                 className="inline-btn"
                                 style={{
                                   fontSize: '0.72rem',
@@ -2215,7 +2270,6 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
                               </div>
                             )}
                           </>
-                        )}
                         {(() => {
                           const savedDateStr = p.expectedDeliveryDate
                             ? new Date(p.expectedDeliveryDate).toISOString().split('T')[0]
@@ -2415,30 +2469,49 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
                       {p.invoiceFileUrl && (() => {
                         const isDirectorApproved = ['APPROVED_FOR_PAYMENT', 'PAID_AND_ORDERED', 'PAID', 'POA_ISSUED', 'IN_TRANSIT', 'PARTIALLY_DELIVERED', 'DELIVERED'].includes(p.status);
                         return (
-                          <button
-                            type="button"
-                            onClick={() => setPreviewFile({
-                              url: isDirectorApproved
-                                ? `/api/purchases/invoice-stamped/${p.id}`
-                                : (p.invoiceFileUrl.startsWith('data:') ? `/api/purchases/invoice-file?id=${p.id}` : formatTelegramOrFileUrl(p.invoiceFileUrl)),
-                              downloadUrl: isDirectorApproved ? `/api/purchases/invoice-stamped/${p.id}` : undefined,
-                              title: `📄 Счет поставщика (Заявка #${p.id})`,
-                              approvalStamp: isDirectorApproved
-                                ? {
-                                    approvedBy: 'Быкаев К.Ж.',
-                                    date: formatDate(p.approvedAt || p.paidAt || p.updatedAt || p.createdAt),
-                                    projectName: p.project?.name || undefined,
-                                    poaEmployeeName: p.isService ? null : (p.poaEmployeeName || null),
-                                    poaDeliveryMethod: p.isService ? null : (p.poaDeliveryMethod || null),
-                                    supplierEdoAddress: p.isService ? null : (p.supplierEdoAddress || null),
-                                  }
-                                : null,
-                            })}
-                            className="inline-btn"
-                            style={{ background: 'rgba(139, 92, 246, 0.16)', color: '#c4b5fd', fontSize: '0.73rem', padding: '3px 8px' }}
-                          >
-                            📄 Счет поставщика {isDirectorApproved ? '✅' : ''}
-                          </button>
+                          <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
+                            <div style={{ display: 'flex', gap: '6px', alignItems: 'center', flexWrap: 'wrap' }}>
+                              <button
+                                type="button"
+                                onClick={() => setPreviewFile({
+                                  url: isDirectorApproved
+                                    ? `/api/purchases/invoice-stamped/${p.id}`
+                                    : (p.invoiceFileUrl.startsWith('data:') ? `/api/purchases/invoice-file?id=${p.id}` : formatTelegramOrFileUrl(p.invoiceFileUrl)),
+                                  downloadUrl: isDirectorApproved ? `/api/purchases/invoice-stamped/${p.id}` : undefined,
+                                  title: `📄 Счет поставщика (Заявка #${p.id})`,
+                                  approvalStamp: isDirectorApproved
+                                    ? {
+                                        approvedBy: 'Быкаев К.Ж.',
+                                        date: formatDate(p.approvedAt || p.paidAt || p.updatedAt || p.createdAt),
+                                        projectName: p.project?.name || undefined,
+                                        poaEmployeeName: p.isService ? null : (p.poaEmployeeName || null),
+                                        poaDeliveryMethod: p.isService ? null : (p.poaDeliveryMethod || null),
+                                        supplierEdoAddress: p.isService ? null : (p.supplierEdoAddress || null),
+                                      }
+                                    : null,
+                                })}
+                                className="inline-btn"
+                                style={{ background: 'rgba(139, 92, 246, 0.16)', color: '#c4b5fd', fontSize: '0.73rem', padding: '3px 8px' }}
+                              >
+                                📄 Счет поставщика {isDirectorApproved ? '✅' : ''}
+                              </button>
+                              {canCommentInvoice && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleEditMainInvoiceComment(p)}
+                                  className="inline-btn"
+                                  style={{ background: 'rgba(245, 158, 11, 0.14)', color: '#fbbf24', fontSize: '0.71rem', padding: '3px 7px' }}
+                                >
+                                  💬 Комментарий к счету
+                                </button>
+                              )}
+                            </div>
+                            {p.invoiceComment && (
+                              <div style={{ fontSize: '0.74rem', color: '#fde68a', background: 'rgba(245, 158, 11, 0.1)', border: '1px solid rgba(245, 158, 11, 0.25)', borderRadius: '5px', padding: '3px 7px' }}>
+                                💬 {p.invoiceComment}
+                              </div>
+                            )}
+                          </div>
                         );
                       })()}
 
@@ -2768,8 +2841,11 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
                         )
                       )}
 
-                      {/* 8. ADMIN, SUPPLY & REQUESTER CONTROLS */}
-                      {(role === 'ADMIN' || isSupply || (currentUser?.id && currentUser.id === p.requesterId && ['NEW', 'PENDING_APPROVAL', 'PENDING', 'IN_SUPPLY', 'IN_PROCUREMENT'].includes(p.status))) && (
+                      {/* 8. ADMIN, MANAGER, SUPPLY & REQUESTER CONTROLS */}
+                      {(role === 'ADMIN' ||
+                        isSupply ||
+                        (role === 'MANAGER' && !['COMPLETED', 'REJECTED'].includes(p.status)) ||
+                        (currentUser?.id && currentUser.id === p.requesterId && ['NEW', 'PENDING_APPROVAL', 'PENDING', 'IN_SUPPLY', 'IN_PROCUREMENT'].includes(p.status))) && (
                         <button onClick={() => setEditingPurchase(p)} className="inline-btn" style={{ background: 'rgba(255,255,255,0.1)', color: '#fff' }} title="Редактировать заявку">
                           ✏️
                         </button>
@@ -2895,6 +2971,16 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
                                   <span style={{ fontSize: '0.72rem', fontWeight: 700, padding: '2px 7px', borderRadius: '6px', background: inv.status === 'PAID' ? 'rgba(16,185,129,0.2)' : inv.status === 'APPROVED_FOR_PAYMENT' ? 'rgba(59,130,246,0.2)' : 'rgba(245,158,11,0.2)', color: inv.status === 'PAID' ? '#10b981' : inv.status === 'APPROVED_FOR_PAYMENT' ? '#60a5fa' : '#f59e0b' }}>
                                     {inv.status === 'PAID' ? 'ОПЛАЧЕН' : inv.status === 'APPROVED_FOR_PAYMENT' ? 'УТВЕРЖДЕН' : inv.status === 'REJECTED' ? 'ОТКЛОНЕН' : 'ЖДЕТ ДИРЕКТОРА'}
                                   </span>
+                                  {canCommentInvoice && (
+                                    <button
+                                      type="button"
+                                      onClick={() => handleEditMultiInvoiceComment(inv)}
+                                      className="inline-btn"
+                                      style={{ background: 'rgba(245, 158, 11, 0.14)', color: '#fbbf24', fontSize: '0.71rem', padding: '2px 7px' }}
+                                    >
+                                      💬 Комментарий к счету
+                                    </button>
+                                  )}
                                   {inv.status === 'PENDING_APPROVAL' && role === 'ADMIN' && (
                                     <>
                                       <button
@@ -2926,6 +3012,11 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
                                     </button>
                                   )}
                                 </div>
+                                {inv.comment && (
+                                  <div style={{ width: '100%', fontSize: '0.76rem', color: '#fde68a', background: 'rgba(245, 158, 11, 0.1)', border: '1px solid rgba(245, 158, 11, 0.25)', borderRadius: '5px', padding: '4px 8px', marginTop: '2px' }}>
+                                    💬 Комментарий: {inv.comment}
+                                  </div>
+                                )}
                               </div>
                             ))}
                           </div>
@@ -3179,7 +3270,7 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
       {/* EDIT MODAL */}
       {editingPurchase && (
         <div style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, background: 'rgba(0,0,0,0.8)', display: 'flex', justifyContent: 'center', alignItems: 'center', zIndex: 1000, padding: '20px' }}>
-          <div className="form-card" style={{ width: '450px', background: '#151b26' }}>
+          <div className="form-card" style={{ width: '500px', maxHeight: '90vh', overflowY: 'auto', background: '#151b26' }}>
             <h3 style={{ marginTop: 0, marginBottom: '20px' }}>Редактировать заявку #{editingPurchase.id}</h3>
             <form onSubmit={handleEditSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '15px' }}>
               <input className="form-input" value={editingPurchase.title} onChange={e => setEditingPurchase({...editingPurchase, title: e.target.value})} required />
@@ -3234,6 +3325,124 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
               <input className="form-input" placeholder="Поставщик" value={editingPurchase.supplierName || ''} onChange={e => setEditingPurchase({...editingPurchase, supplierName: e.target.value})} />
               <input className="form-input" placeholder="Номер счета" value={editingPurchase.invoiceNumber || ''} onChange={e => setEditingPurchase({...editingPurchase, invoiceNumber: e.target.value})} />
               <input className="form-input" placeholder="Ссылка на скан" value={editingPurchase.fileUrl || ''} onChange={e => setEditingPurchase({...editingPurchase, fileUrl: e.target.value})} />
+              <input className="form-input" placeholder="Комментарий к заявке / доставке" value={editingPurchase.supplyComment || ''} onChange={e => setEditingPurchase({...editingPurchase, supplyComment: e.target.value})} />
+              {canCommentInvoice && (
+                <input className="form-input" placeholder="💬 Комментарий к счету" value={editingPurchase.invoiceComment || ''} onChange={e => setEditingPurchase({...editingPurchase, invoiceComment: e.target.value})} />
+              )}
+              {!editingPurchase.isService && (
+                <div style={{ padding: '10px', borderRadius: '8px', background: 'rgba(139, 92, 246, 0.1)', border: '1px solid rgba(139, 92, 246, 0.3)', display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                  <div style={{ fontSize: '0.76rem', fontWeight: 600, color: '#ddd6fe' }}>📜 Доверенность Д-1 (получатель и формат):</div>
+                  <select
+                    className="form-select"
+                    value={editingPurchase.poaEmployeeName || ''}
+                    onChange={(e) => {
+                      const name = e.target.value;
+                      const empId = users.find((u: any) => u.name === name)?.id || null;
+                      setEditingPurchase({ ...editingPurchase, poaEmployeeName: name, poaEmployeeId: empId });
+                    }}
+                  >
+                    <option value="">-- Получатель по Д-1 не выбран --</option>
+                    {users.map((u: any) => (
+                      <option key={u.id} value={u.name}>{u.name}</option>
+                    ))}
+                  </select>
+                  <div style={{ display: 'flex', gap: '6px' }}>
+                    <button
+                      type="button"
+                      onClick={() => setEditingPurchase({ ...editingPurchase, poaDeliveryMethod: 'STANDARD', poaIsEdo: false })}
+                      className="inline-btn"
+                      style={{ flex: 1, fontSize: '0.73rem', background: (editingPurchase.poaDeliveryMethod || 'STANDARD') === 'STANDARD' ? '#8b5cf6' : 'rgba(255,255,255,0.06)', color: '#fff' }}
+                    >
+                      Общепринятый (бумажный)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setEditingPurchase({ ...editingPurchase, poaDeliveryMethod: 'EDO', poaIsEdo: true })}
+                      className="inline-btn"
+                      style={{ flex: 1, fontSize: '0.73rem', background: editingPurchase.poaDeliveryMethod === 'EDO' ? '#0ea5e9' : 'rgba(255,255,255,0.06)', color: '#fff' }}
+                    >
+                      По ЭДО
+                    </button>
+                  </div>
+                  {editingPurchase.poaDeliveryMethod === 'EDO' && (
+                    <input
+                      className="form-input"
+                      placeholder="Адрес ЭДО поставщика (БИН/ИИН или ID)"
+                      value={editingPurchase.supplierEdoAddress || ''}
+                      onChange={(e) => setEditingPurchase({ ...editingPurchase, supplierEdoAddress: e.target.value })}
+                    />
+                  )}
+                </div>
+              )}
+              {Array.isArray(editingPurchase.items) && (
+                <div style={{ padding: '8px', borderRadius: '8px', border: '1px solid var(--border-color)', display: 'flex', flexDirection: 'column', gap: '6px', maxHeight: '170px', overflowY: 'auto' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                    <span style={{ fontSize: '0.76rem', color: 'var(--text-muted)', fontWeight: 600 }}>Позиции ({editingPurchase.items.length}):</span>
+                    <button
+                      type="button"
+                      className="inline-btn"
+                      style={{ fontSize: '0.7rem', padding: '2px 7px', background: 'rgba(59, 130, 246, 0.2)', color: '#60a5fa' }}
+                      onClick={() =>
+                        setEditingPurchase({
+                          ...editingPurchase,
+                          items: [...editingPurchase.items, { name: '', quantity: 1, unit: 'шт', price: 0, total: 0 }],
+                        })
+                      }
+                    >
+                      + Позиция
+                    </button>
+                  </div>
+                  {editingPurchase.items.map((it: any, idx: number) => (
+                    <div key={it.id || `new-${idx}`} style={{ display: 'flex', gap: '4px', alignItems: 'center' }}>
+                      <input
+                        className="form-input"
+                        style={{ flex: 2, fontSize: '0.75rem', padding: '4px 6px' }}
+                        placeholder="Наименование"
+                        value={it.name || ''}
+                        onChange={(e) => {
+                          const next = [...editingPurchase.items];
+                          next[idx] = { ...next[idx], name: e.target.value };
+                          setEditingPurchase({ ...editingPurchase, items: next });
+                        }}
+                      />
+                      <input
+                        className="form-input"
+                        type="number"
+                        step="0.01"
+                        style={{ width: '58px', fontSize: '0.75rem', padding: '4px 6px' }}
+                        value={it.quantity ?? 1}
+                        onChange={(e) => {
+                          const next = [...editingPurchase.items];
+                          const q = Number(e.target.value) || 0;
+                          next[idx] = { ...next[idx], quantity: q, total: q * (Number(next[idx].price) || 0) };
+                          setEditingPurchase({ ...editingPurchase, items: next });
+                        }}
+                      />
+                      <input
+                        className="form-input"
+                        style={{ width: '48px', fontSize: '0.75rem', padding: '4px 6px' }}
+                        value={it.unit || 'шт'}
+                        onChange={(e) => {
+                          const next = [...editingPurchase.items];
+                          next[idx] = { ...next[idx], unit: e.target.value };
+                          setEditingPurchase({ ...editingPurchase, items: next });
+                        }}
+                      />
+                      <button
+                        type="button"
+                        className="inline-btn"
+                        style={{ padding: '2px 6px', background: 'rgba(239, 68, 68, 0.2)', color: '#ef4444', fontSize: '0.72rem' }}
+                        onClick={() => {
+                          const next = editingPurchase.items.filter((_: any, i: number) => i !== idx);
+                          setEditingPurchase({ ...editingPurchase, items: next });
+                        }}
+                      >
+                        ✕
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
               {role === 'ADMIN' && (
                 <div>
                   <label style={{ fontSize: '0.78rem', color: '#fbbf24', display: 'block', marginBottom: '5px', fontWeight: 600 }}>
@@ -3396,6 +3605,12 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
                 <input className="form-input" placeholder="Номер счета" value={multiInvNumber} onChange={e => setMultiInvNumber(e.target.value)} />
                 <input className="form-input" type="number" min="1" placeholder="Сумма счета (₸) *" value={multiInvAmount} onChange={e => setMultiInvAmount(e.target.value)} required />
               </div>
+              <input
+                className="form-input"
+                placeholder="💬 Комментарий к счету (для Директора и Бухгалтерии)"
+                value={multiInvComment}
+                onChange={(e) => setMultiInvComment(e.target.value)}
+              />
               <div>
                 <label style={{ display: 'block', fontSize: '0.78rem', color: 'var(--text-muted)', marginBottom: '4px' }}>Файл счета (PDF / фото) или ссылка</label>
                 <div style={{ display: 'flex', gap: '6px', alignItems: 'center' }}>

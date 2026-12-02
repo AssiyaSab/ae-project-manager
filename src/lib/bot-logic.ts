@@ -195,6 +195,9 @@ export const FSM_ACTIONS = [
   'TRIP_WIZ_DEST',
   'TRIP_WIZ_DATES',
   'TRIP_WIZ_BUDGET',
+  'TRIP_ACCOM_WIZ_AMOUNT',
+  'TRIP_ACCOM_WIZ_COMMENT',
+  'TRIP_ACCOM_WIZ_PHOTO',
   'AWAITING_PURCHASE_SPEC',
   'SERVICE_ACT_FILE',
 ];
@@ -449,16 +452,68 @@ export async function handleIncomingBotMessage(
       where: { userId: user.id, action: 'SERVICE_ACT_FILE', createdAt: { gte: new Date(Date.now() - 30 * 60 * 1000) } },
       orderBy: { createdAt: 'desc' }
     });
+    const pendingTripAccomPhoto = await prisma.auditLog.findFirst({
+      where: { userId: user.id, action: 'TRIP_ACCOM_WIZ_PHOTO', createdAt: { gte: new Date(Date.now() - 30 * 60 * 1000) } },
+      orderBy: { createdAt: 'desc' }
+    });
     const blobFolder = pendingWaybillLog
       ? 'waybills'
-      : pendingServiceActFile
-        ? 'acts'
-        : pendingSupplyFile
-          ? 'invoices'
-          : pendingPoaFile
-            ? 'poa'
-            : 'purchases';
+      : pendingTripAccomPhoto
+        ? 'trip-accom'
+        : pendingServiceActFile
+          ? 'acts'
+          : pendingSupplyFile
+            ? 'invoices'
+            : pendingPoaFile
+              ? 'poa'
+              : 'purchases';
     const fileUrl = await uploadTelegramFileToBlob(fileContext.fileId, blobFolder, fileContext.fileName);
+
+    // 1.5.0-accom Trip Accommodation Receipt Upload (TRIP_ACCOM_WIZ_PHOTO)
+    if (pendingTripAccomPhoto && pendingTripAccomPhoto.details) {
+      try {
+        const acData = JSON.parse(pendingTripAccomPhoto.details);
+        const trip = await prisma.businessTrip.findUnique({ where: { id: Number(acData.tripId) } });
+        if (trip) {
+          const accomReq = await prisma.tripAccommodationRequest.create({
+            data: {
+              tripId: trip.id,
+              employeeId: user.id,
+              amount: Number(acData.amount) || 0,
+              comment: acData.comment || null,
+              receiptFileUrl: fileUrl,
+              status: 'PENDING_DIRECTOR',
+            },
+          });
+          await prisma.auditLog.delete({ where: { id: pendingTripAccomPhoto.id } }).catch(() => {});
+
+          const directors = await prisma.user.findMany({ where: { role: 'ADMIN', telegramId: { not: null } } });
+          const dirMsg =
+            `🏠 *Заявка на проживание (по факту) #${accomReq.id}*\n\n` +
+            `• *Командировка:* #${trip.id} (${trip.destination})\n` +
+            `• *Сотрудник:* ${user.name}\n` +
+            `• *Сумма:* ${accomReq.amount.toLocaleString('ru-RU')} ₸\n` +
+            (accomReq.comment ? `• *Комментарий:* ${accomReq.comment}\n` : '') +
+            `📎 [Открыть чек / квитанцию](${fileUrl})\n\n` +
+            `👉 Утвердить проживание?`;
+          const dirKb = {
+            inline_keyboard: [[
+              { text: '✅ Одобрить проживание', callback_data: `trip_accom_approve_${accomReq.id}` },
+              { text: '❌ Отклонить', callback_data: `trip_accom_reject_${accomReq.id}` },
+            ]],
+          };
+          for (const d of directors) {
+            if (d.telegramId) await sendTelegramMessage(d.telegramId, dirMsg, { parse_mode: 'Markdown', reply_markup: dirKb });
+          }
+          return {
+            replyText: `✅ Заявка на проживание *#${accomReq.id}* (${accomReq.amount.toLocaleString('ru-RU')} ₸) отправлена Директору!`,
+            keyboard: getMenuKeyboard(user.role),
+          };
+        }
+      } catch (err) {
+        console.error('Error handling TRIP_ACCOM_WIZ_PHOTO:', err);
+      }
+    }
 
     // 1.5.0-act Service AVR Upload (SERVICE_ACT_FILE)
     if (pendingServiceActFile && pendingServiceActFile.details) {
@@ -1802,6 +1857,219 @@ export async function handleIncomingBotMessage(
   }
 
   // =========================================================================
+  // 1.9.9 Trip Accommodation (по факту на месте) — FSM & Callbacks
+  // =========================================================================
+  const tripAccomStartMatch = cleanText.match(/^trip_accom_start_(\d+)$/);
+  if (tripAccomStartMatch) {
+    const tripId = Number(tripAccomStartMatch[1]);
+    const trip = await prisma.businessTrip.findUnique({ where: { id: tripId } });
+    if (!trip) return { replyText: '⚠️ Командировка не найдена.' };
+    await prisma.auditLog.deleteMany({
+      where: { userId: user.id, action: { in: ['TRIP_ACCOM_WIZ_AMOUNT', 'TRIP_ACCOM_WIZ_COMMENT', 'TRIP_ACCOM_WIZ_PHOTO'] } },
+    }).catch(() => {});
+    await prisma.auditLog.create({
+      data: { userId: user.id, action: 'TRIP_ACCOM_WIZ_AMOUNT', details: JSON.stringify({ tripId: trip.id }) },
+    });
+    return {
+      replyText: `🏠 *Заявка на проживание (по факту) по командировке #${trip.id}* (${trip.destination})\n\nШаг 1 из 3: Введите сумму за жилье в тенге (например: \`65000\`):`,
+    };
+  }
+
+  const tripAccomApproveMatch = cleanText.match(/^trip_accom_approve_(\d+)$/);
+  const tripAccomRejectMatch = cleanText.match(/^trip_accom_reject_(\d+)$/);
+  const tripAccomPayMatch = cleanText.match(/^trip_accom_pay_(\d+)$/);
+  if (tripAccomApproveMatch || tripAccomRejectMatch || tripAccomPayMatch) {
+    const accomId = Number((tripAccomApproveMatch || tripAccomRejectMatch || tripAccomPayMatch)![1]);
+    const accom = await prisma.tripAccommodationRequest.findUnique({
+      where: { id: accomId },
+      include: { trip: true, employee: true },
+    });
+    if (!accom) return { replyText: '⚠️ Заявка на проживание не найдена.' };
+
+    if (tripAccomApproveMatch) {
+      if (user.role !== 'ADMIN') return { replyText: '', alertText: '⛔ Только Директор может одобрить проживание.' };
+      await prisma.tripAccommodationRequest.update({
+        where: { id: accom.id },
+        data: { status: 'APPROVED_BY_DIRECTOR', directorApprovedAt: new Date() },
+      });
+      if (chatId && messageId) {
+        await editTelegramMessageText(
+          chatId,
+          messageId,
+          `🏠✅ *Проживание #${accom.id} ОДОБРЕНО ДИРЕКТОРОМ*\n• Командировка: #${accom.tripId} (${accom.trip.destination})\n• Сотрудник: ${accom.employee?.name}\n• Сумма: ${accom.amount.toLocaleString('ru-RU')} ₸`
+        );
+      }
+      const chiefAccs = await prisma.user.findMany({
+        where: {
+          OR: [{ role: 'CHIEF_ACCOUNTANT' }, { role: 'ACCOUNTANT', title: { contains: 'главн', mode: 'insensitive' } }],
+          telegramId: { not: null },
+        },
+      });
+      const msg =
+        `🏠✅ *Проживание #${accom.id} одобрено Директором!*\n\n` +
+        `• *Командировка:* #${accom.tripId} (${accom.trip.destination})\n` +
+        `• *Сотрудник:* ${accom.employee?.name}\n` +
+        `• *Сумма к оплате:* ${accom.amount.toLocaleString('ru-RU')} ₸\n` +
+        (accom.comment ? `• *Комментарий:* ${accom.comment}\n` : '') +
+        (accom.receiptFileUrl ? `📎 [Открыть чек](${accom.receiptFileUrl})\n` : '') +
+        `\n👉 Перечислите сумму на счет сотрудника:`;
+      const kb = { inline_keyboard: [[{ text: '💳 Оплачено на счет сотрудника', callback_data: `trip_accom_pay_${accom.id}` }]] };
+      for (const ca of chiefAccs) {
+        if (ca.telegramId) await sendTelegramMessage(ca.telegramId, msg, { parse_mode: 'Markdown', reply_markup: kb });
+      }
+      return { replyText: `✅ Проживание #${accom.id} одобрено и передано Главному бухгалтеру.`, keyboard: getMenuKeyboard(user.role) };
+    }
+
+    if (tripAccomPayMatch) {
+      if (!isChiefAccountantUser(user)) return { replyText: '', alertText: '⛔ Только Главный бухгалтер может подтвердить оплату.' };
+      if (accom.status !== 'PAID') {
+        await prisma.tripAccommodationRequest.update({
+          where: { id: accom.id },
+          data: { status: 'PAID', paidAt: new Date() },
+        });
+        const nextAccCost = (Number(accom.trip.accommodationCost) || 0) + (Number(accom.amount) || 0);
+        const nextTotal = (Number(accom.trip.totalBudget) || Number(accom.trip.budget) || 0) + (Number(accom.amount) || 0);
+        await prisma.businessTrip.update({
+          where: { id: accom.tripId },
+          data: {
+            accommodationCost: nextAccCost,
+            totalBudget: nextTotal,
+            budget: nextTotal,
+            requireAccommodation: true,
+            ...(accom.receiptFileUrl ? { submittedAccommodation: true } : {}),
+          },
+        });
+      }
+      if (chatId && messageId) {
+        await editTelegramMessageText(
+          chatId,
+          messageId,
+          `💳✅ *Проживание #${accom.id} ОПЛАЧЕНО (${accom.amount.toLocaleString('ru-RU')} ₸)*\n• Командировка: #${accom.tripId} (${accom.trip.destination})\n• Сотрудник: ${accom.employee?.name}`
+        );
+      }
+      if (accom.employee?.telegramId) {
+        await sendTelegramMessage(
+          accom.employee.telegramId,
+          `💳 *Проживание #${accom.id} (${accom.amount.toLocaleString('ru-RU')} ₸) по командировке #${accom.tripId} оплачено на ваш счет!*`,
+          { parse_mode: 'Markdown' }
+        );
+      }
+      return { replyText: `💳 Оплата проживания #${accom.id} подтверждена.`, keyboard: getMenuKeyboard(user.role) };
+    }
+
+    if (tripAccomRejectMatch) {
+      if (!['ADMIN', 'CHIEF_ACCOUNTANT'].includes(user.role)) return { replyText: '', alertText: '⛔ Недостаточно прав.' };
+      await prisma.tripAccommodationRequest.update({ where: { id: accom.id }, data: { status: 'REJECTED' } });
+      if (chatId && messageId) {
+        await editTelegramMessageText(chatId, messageId, `❌ *Заявка на проживание #${accom.id} отклонена*`);
+      }
+      if (accom.employee?.telegramId) {
+        await sendTelegramMessage(accom.employee.telegramId, `❌ Ваша заявка на проживание #${accom.id} отклонена.`, { parse_mode: 'Markdown' });
+      }
+      return { replyText: `❌ Проживание #${accom.id} отклонено.`, keyboard: getMenuKeyboard(user.role) };
+    }
+  }
+
+  const accomAmtLog = await prisma.auditLog.findFirst({
+    where: { userId: user.id, action: 'TRIP_ACCOM_WIZ_AMOUNT', createdAt: { gte: new Date(Date.now() - 30 * 60 * 1000) } },
+    orderBy: { createdAt: 'desc' },
+  });
+  if (accomAmtLog && accomAmtLog.details && !cleanText.startsWith('/') && !cleanText.startsWith('trip_')) {
+    const amt = Number(cleanText.replace(/[^\d.,]/g, '').replace(',', '.'));
+    if (isNaN(amt) || amt <= 0) {
+      return { replyText: '⚠️ Укажите корректную сумму в тенге (число больше 0, например: `65000`):' };
+    }
+    const d = JSON.parse(accomAmtLog.details);
+    await prisma.auditLog.delete({ where: { id: accomAmtLog.id } }).catch(() => {});
+    await prisma.auditLog.create({
+      data: { userId: user.id, action: 'TRIP_ACCOM_WIZ_COMMENT', details: JSON.stringify({ ...d, amount: amt }) },
+    });
+    return {
+      replyText: `Шаг 2 из 3: Введите комментарий (например: \`Квартира 5 суток, г. Павлодар\`):`,
+    };
+  }
+
+  const accomCommentLog = await prisma.auditLog.findFirst({
+    where: { userId: user.id, action: 'TRIP_ACCOM_WIZ_COMMENT', createdAt: { gte: new Date(Date.now() - 30 * 60 * 1000) } },
+    orderBy: { createdAt: 'desc' },
+  });
+  if (accomCommentLog && accomCommentLog.details && !cleanText.startsWith('/') && !cleanText.startsWith('trip_')) {
+    const d = JSON.parse(accomCommentLog.details);
+    await prisma.auditLog.delete({ where: { id: accomCommentLog.id } }).catch(() => {});
+    await prisma.auditLog.create({
+      data: { userId: user.id, action: 'TRIP_ACCOM_WIZ_PHOTO', details: JSON.stringify({ ...d, comment: cleanText }) },
+    });
+    return {
+      replyText: `Шаг 3 из 3: 📎 Отправьте *фото чека / квитанции* за проживание в этот чат (или напишите \`без чека\`):`,
+    };
+  }
+
+  const accomPhotoTextLog = await prisma.auditLog.findFirst({
+    where: { userId: user.id, action: 'TRIP_ACCOM_WIZ_PHOTO', createdAt: { gte: new Date(Date.now() - 30 * 60 * 1000) } },
+    orderBy: { createdAt: 'desc' },
+  });
+  if (accomPhotoTextLog && accomPhotoTextLog.details && cleanText.toLowerCase() === 'без чека') {
+    const d = JSON.parse(accomPhotoTextLog.details);
+    const trip = await prisma.businessTrip.findUnique({ where: { id: Number(d.tripId) } });
+    if (trip) {
+      const accomReq = await prisma.tripAccommodationRequest.create({
+        data: {
+          tripId: trip.id,
+          employeeId: user.id,
+          amount: Number(d.amount) || 0,
+          comment: d.comment || null,
+          receiptFileUrl: null,
+          status: 'PENDING_DIRECTOR',
+        },
+      });
+      await prisma.auditLog.delete({ where: { id: accomPhotoTextLog.id } }).catch(() => {});
+      const directors = await prisma.user.findMany({ where: { role: 'ADMIN', telegramId: { not: null } } });
+      const dirMsg =
+        `🏠 *Заявка на проживание (по факту) #${accomReq.id}*\n\n` +
+        `• *Командировка:* #${trip.id} (${trip.destination})\n` +
+        `• *Сотрудник:* ${user.name}\n` +
+        `• *Сумма:* ${accomReq.amount.toLocaleString('ru-RU')} ₸\n` +
+        (accomReq.comment ? `• *Комментарий:* ${accomReq.comment}\n` : '') +
+        `\n👉 Утвердить проживание?`;
+      const dirKb = {
+        inline_keyboard: [[
+          { text: '✅ Одобрить проживание', callback_data: `trip_accom_approve_${accomReq.id}` },
+          { text: '❌ Отклонить', callback_data: `trip_accom_reject_${accomReq.id}` },
+        ]],
+      };
+      for (const dir of directors) {
+        if (dir.telegramId) await sendTelegramMessage(dir.telegramId, dirMsg, { parse_mode: 'Markdown', reply_markup: dirKb });
+      }
+      return {
+        replyText: `✅ Заявка на проживание *#${accomReq.id}* (${accomReq.amount.toLocaleString('ru-RU')} ₸) отправлена Директору!`,
+        keyboard: getMenuKeyboard(user.role),
+      };
+    }
+  }
+
+  if (cleanText === 'trip_my_active_accom' || cleanText === '/my_trips') {
+    const myTrips = await prisma.businessTrip.findMany({
+      where: {
+        status: { notIn: ['REJECTED', 'DOCS_SUBMITTED'] },
+        OR: [{ employeeId: user.id }, { participants: { some: { employeeId: user.id } } }],
+      },
+      orderBy: { createdAt: 'desc' },
+      take: 10,
+    });
+    if (myTrips.length === 0) {
+      return { replyText: 'У вас нет активных командировок.', keyboard: getMenuKeyboard(user.role) };
+    }
+    return {
+      replyText: '🏠 *Выберите активную командировку для подачи заявки на проживание (по факту):*',
+      keyboard: {
+        inline_keyboard: myTrips.map((tr) => [
+          { text: `🏠 #${tr.id} • ${tr.destination} (${formatDate(tr.startDate)})`, callback_data: `trip_accom_start_${tr.id}` },
+        ]),
+      },
+    };
+  }
+
+  // =========================================================================
   // 1.10 Business Trip Wizard (Пошаговый диалог заявки на командировку)
   // =========================================================================
   if (
@@ -1821,6 +2089,7 @@ export async function handleIncomingBotMessage(
       { text: `📁 ${p.name}`, callback_data: `trip_wiz_proj_${p.id}` }
     ]);
     inline_keyboard.push([{ text: '🌐 Общие работы / Вне проекта', callback_data: 'trip_wiz_proj_0' }]);
+    inline_keyboard.push([{ text: '🏠 Заявка на проживание по активной командировке', callback_data: 'trip_my_active_accom' }]);
     inline_keyboard.push([{ text: '❌ Отмена', callback_data: 'pur_cancel' }]);
 
     return {
@@ -2213,6 +2482,10 @@ export async function handleIncomingBotMessage(
       },
       include: { employee: true, project: true }
     });
+    await prisma.task.updateMany({
+      where: { description: { contains: `[TRIP_DEPT_${trip.id}]` } },
+      data: { status: 'DONE' },
+    }).catch(() => {});
 
     if (messageId && chatId) {
       const statusText = isApprove ? 'СОГЛАСОВАНА (ПЕРЕДАНА В БУХГАЛТЕРИЮ) ✅' : 'ОТКЛОНЕНА ❌';
@@ -2244,7 +2517,12 @@ export async function handleIncomingBotMessage(
         await sendTelegramMessage(
           trip.employee.telegramId,
           `✅ Руководитель направления (${user.name}) согласовал вашу командировку #${trip.id} в г. ${trip.destination}. Заявка передана в бухгалтерию для оформления документов.`,
-          { parse_mode: 'Markdown' }
+          {
+            parse_mode: 'Markdown',
+            reply_markup: {
+              inline_keyboard: [[{ text: '🏠 Заявка на проживание (по факту)', callback_data: `trip_accom_start_${trip.id}` }]],
+            },
+          }
         );
       }
     } else if (trip.employee.telegramId) {
@@ -2306,7 +2584,16 @@ export async function handleIncomingBotMessage(
       const empMsg = isApprove
         ? `🎉 *Ваша командировка в г. ${trip.destination} одобрена Директором!*\n\n• Даты: с ${formatDate(trip.startDate)} по ${formatDate(trip.endDate)}\n\n⏳ Передано в бухгалтерию для присвоения номера приказа и оформления документов.`
         : `❌ *Ваша заявка на командировку в г. ${trip.destination} была отклонена Директором.*`;
-      await sendTelegramMessage(trip.employee.telegramId, empMsg, { parse_mode: 'Markdown' });
+      await sendTelegramMessage(trip.employee.telegramId, empMsg, {
+        parse_mode: 'Markdown',
+        ...(isApprove
+          ? {
+              reply_markup: {
+                inline_keyboard: [[{ text: '🏠 Заявка на проживание (по факту)', callback_data: `trip_accom_start_${trip.id}` }]],
+              },
+            }
+          : {}),
+      });
     }
 
     // Notify Accounting if approved
@@ -2526,6 +2813,10 @@ export async function handleIncomingBotMessage(
         },
         include: { project: true, requester: true },
       });
+      await prisma.task.updateMany({
+        where: { description: { contains: `[PUR_DEPT_${pur.id}]` } },
+        data: { status: 'DONE' },
+      }).catch(() => {});
 
       if (messageId && chatId) {
         await editTelegramMessageText(
