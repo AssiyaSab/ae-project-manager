@@ -4,6 +4,7 @@ import { validateAuth, createAuditLog, isChiefAccountantUser } from '@/lib/auth'
 import { sendTelegramMessage } from '@/lib/telegram';
 import { createOrUpdatePaymentTask, completePaymentTask } from '@/lib/supply-tasks';
 import { reconcileProjectEstimate } from '@/lib/estimateReconcile';
+import { parseMoney, formatMoney } from '@/lib/formatters';
 
 export const dynamic = 'force-dynamic';
 
@@ -50,7 +51,7 @@ export async function POST(request: Request) {
         purchaseId: Number(purchaseId),
         supplierName: supplierName || null,
         invoiceNumber: invoiceNumber || null,
-        amount: Number(amount),
+        amount: parseMoney(amount),
         fileUrl: fileUrl || null,
         status: 'PENDING_APPROVAL',
         readinessType: validReadiness,

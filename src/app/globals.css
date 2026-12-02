@@ -942,3 +942,7 @@ body {
     padding: 0 !important;
   }
 }
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}

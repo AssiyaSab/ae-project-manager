@@ -2,7 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import DatePicker from 'react-datepicker';
 import 'react-datepicker/dist/react-datepicker.css';
 import { ru } from 'date-fns/locale';
-import { formatDate, formatDateTime } from '@/lib/formatters';
+import { formatDate, formatDateTime, formatMoney, parseMoney } from '@/lib/formatters';
 import { useReactToPrint } from 'react-to-print';
 import { PRINT_PAGE_STYLE } from '@/lib/printStyles';
 import PrintPurchaseRequest from './PrintPurchaseRequest';
@@ -497,7 +497,7 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
   const handleApproveInvoice = async (p: any) => {
     let pinCode: string | undefined = undefined;
     if (p.amount >= 500000) {
-      const enteredPin = window.prompt(`🔒 Крупная сумма счета (${p.amount.toLocaleString()} ₸ превышает 500 000 ₸).\nВведите ваш персональный 4-значный ПИН-код для подтверждения:`);
+      const enteredPin = window.prompt(`🔒 Крупная сумма счета (${formatMoney(p.amount)} превышает 500 000 ₸).\nВведите ваш персональный 4-значный ПИН-код для подтверждения:`);
       if (!enteredPin) return;
       pinCode = enteredPin.trim();
     }
@@ -1441,7 +1441,8 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
             <input 
               className="form-input" 
               type="number" 
-              min={isReimbursement ? '1' : undefined}
+              step="0.01"
+              min={isReimbursement ? '0.01' : undefined}
               placeholder={isReimbursement ? 'Точная сумма по чеку' : (purchaseType === 'INVOICE' ? 'Определит снабженец' : 'Сумма (KZT)')} 
               value={purchaseAmount} 
               onChange={e => setPurchaseAmount(e.target.value)} 
@@ -1764,7 +1765,8 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
                     <input
                       className="form-input"
                       type="number"
-                      min="1"
+                      step="0.01"
+                      min="0.01"
                       placeholder="Сумма счета"
                       value={purchaseAmount}
                       onChange={(e) => setPurchaseAmount(e.target.value)}
@@ -2502,8 +2504,8 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
                   </td>
 
                   {/* AMOUNT */}
-                  <td style={{ padding: '12px 10px', textAlign: 'right', fontWeight: 'bold', fontSize: '0.95rem', verticalAlign: 'top' }}>
-                    {p.amount > 0 ? `${p.amount.toLocaleString()} ₸` : <span style={{ color: 'var(--text-muted)', fontWeight: 400 }}>Не указана</span>}
+                  <td className="tabular-nums" style={{ padding: '12px 10px', textAlign: 'right', fontWeight: 'bold', fontSize: '0.95rem', verticalAlign: 'top' }}>
+                    {p.amount > 0 ? formatMoney(p.amount) : <span style={{ color: 'var(--text-muted)', fontWeight: 400 }}>Не указана</span>}
                   </td>
 
                   {/* STATUS */}
@@ -3013,7 +3015,7 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
                             {p.invoices.map((inv: any) => (
                               <div key={inv.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px', padding: '8px 12px', background: 'rgba(255,255,255,0.03)', border: '1px solid rgba(255,255,255,0.1)', borderRadius: '6px', fontSize: '0.8rem' }}>
                                 <div>
-                                  <strong>{inv.supplierName || 'Поставщик'}</strong> {inv.invoiceNumber ? `• Счет №${inv.invoiceNumber}` : ''} — <strong>{inv.amount.toLocaleString('ru-RU')} ₸</strong>
+                                  <strong>{inv.supplierName || 'Поставщик'}</strong> {inv.invoiceNumber ? `• Счет №${inv.invoiceNumber}` : ''} — <strong className="tabular-nums">{formatMoney(inv.amount)}</strong>
                                   <span style={{ marginLeft: '8px', color: 'var(--text-muted)' }}>({inv.items?.length || 0} поз.)</span>
                                   {inv.fileUrl && (() => {
                                     const isInvApproved = ['APPROVED_FOR_PAYMENT', 'PAID'].includes(inv.status);
@@ -3184,6 +3186,7 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
                   </label>
                   <input 
                     type="number"
+                    step="0.01"
                     className="form-input" 
                     placeholder="Сумма (KZT)" 
                     value={supplyAmount} 
@@ -3408,7 +3411,7 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
                   </div>
                 )}
               </div>
-              <input className="form-input" type="number" value={editingPurchase.amount} onChange={e => setEditingPurchase({...editingPurchase, amount: e.target.value})} required />
+              <input className="form-input" type="number" step="0.01" value={editingPurchase.amount} onChange={e => setEditingPurchase({...editingPurchase, amount: e.target.value})} required />
               <select className="form-select" value={editingPurchase.projectId || ''} onChange={e => setEditingPurchase({...editingPurchase, projectId: e.target.value})}>
                 <option value="">-- Без проекта --</option>
                 {projects.map((p: any) => <option key={p.id} value={p.id}>{p.name}</option>)}
@@ -3694,7 +3697,7 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
               <input className="form-input" placeholder="Поставщик (ТОО / ИП) *" value={multiInvSupplier} onChange={e => setMultiInvSupplier(e.target.value)} required />
               <div style={{ display: 'flex', gap: '8px' }}>
                 <input className="form-input" placeholder="Номер счета" value={multiInvNumber} onChange={e => setMultiInvNumber(e.target.value)} />
-                <input className="form-input" type="number" min="1" placeholder="Сумма счета (₸) *" value={multiInvAmount} onChange={e => setMultiInvAmount(e.target.value)} required />
+                <input className="form-input" type="number" step="0.01" min="0.01" placeholder="Сумма счета (₸) *" value={multiInvAmount} onChange={e => setMultiInvAmount(e.target.value)} required />
               </div>
               <input
                 className="form-input"

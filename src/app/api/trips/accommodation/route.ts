@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/db';
 import { validateAuth, createAuditLog, isChiefAccountantUser } from '@/lib/auth';
 import { sendTelegramMessage } from '@/lib/telegram';
+import { parseMoney, formatMoney } from '@/lib/formatters';
 
 export const dynamic = 'force-dynamic';
 
@@ -38,7 +39,7 @@ export async function POST(request: Request) {
       data: {
         tripId: trip.id,
         employeeId: user.id && user.id > 0 && user.id !== 999 ? user.id : trip.employeeId,
-        amount: Number(amount),
+        amount: parseMoney(amount),
         days: days ? Number(days) : null,
         comment: comment ? String(comment).trim() : null,
         receiptFileUrl: receiptFileUrl ? String(receiptFileUrl).trim() : null,

@@ -2,7 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import DatePicker from 'react-datepicker';
 import 'react-datepicker/dist/react-datepicker.css';
 import { ru } from 'date-fns/locale';
-import { formatDate } from '@/lib/formatters';
+import { formatDate, formatMoney, parseMoney } from '@/lib/formatters';
 import { useReactToPrint } from 'react-to-print';
 import PrintTripOrder from './PrintTripOrder';
 import PrintTripCertificate from './PrintTripCertificate';
@@ -516,9 +516,9 @@ export default function TripsTab({ currentUser, projects, users }: any) {
     const tr = t.transportCost || 0;
     const acc = t.accommodationCost || 0;
     if (dailyTotal === 0 && tr === 0 && acc === 0) return 'По тарифу / архив';
-    const parts: string[] = [`Суточные ${days} дн. (${dailyTotal.toLocaleString('ru-RU')} ₸)`];
-    if (tr > 0) parts.push(`проезд ${tr.toLocaleString('ru-RU')} ₸`);
-    if (acc > 0) parts.push(`прожив. ${acc.toLocaleString('ru-RU')} ₸`);
+    const parts: string[] = [`Суточные ${days} дн. (${formatMoney(dailyTotal)})`];
+    if (tr > 0) parts.push(`проезд ${formatMoney(tr)}`);
+    if (acc > 0) parts.push(`прожив. ${formatMoney(acc)}`);
     return parts.join(' + ');
   };
 
@@ -734,6 +734,7 @@ export default function TripsTab({ currentUser, projects, users }: any) {
                   <input
                     className="form-input"
                     type="number"
+                    step="0.01"
                     min="0"
                     placeholder="Напр.: 45000"
                     value={tripTicketAmount}
@@ -793,6 +794,7 @@ export default function TripsTab({ currentUser, projects, users }: any) {
                 <input
                   className="form-input"
                   type="number"
+                  step="0.01"
                   min="0"
                   placeholder="Напр.: 12000"
                   value={tripTransitAmount}
@@ -981,10 +983,10 @@ export default function TripsTab({ currentUser, projects, users }: any) {
 
                     {isAccountingOrAdmin && (
                       <div style={{ textAlign: 'right' }} title={breakdown}>
-                        <div style={{ fontWeight: 700, fontSize: '0.95rem', color: '#10b981' }}>
-                          {displayBudget.toLocaleString('ru-RU')} ₸
+                        <div className="tabular-nums" style={{ fontWeight: 700, fontSize: '0.95rem', color: '#10b981' }}>
+                          {formatMoney(displayBudget)}
                         </div>
-                        <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>{breakdown}</div>
+                        <div className="tabular-nums" style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>{breakdown}</div>
                       </div>
                     )}
                   </div>
@@ -1210,7 +1212,7 @@ export default function TripsTab({ currentUser, projects, users }: any) {
                         <div key={ar.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px', fontSize: '0.78rem', padding: '6px 8px', borderRadius: '6px', background: 'rgba(255,255,255,0.03)' }}>
                           <div>
                             <strong>{ar.employee?.name || 'Сотрудник'}</strong>
-                            {canSeeAccomSum && <> — <strong>{Number(ar.amount || 0).toLocaleString('ru-RU')} ₸</strong></>}
+                            {canSeeAccomSum && <> — <strong className="tabular-nums">{formatMoney(ar.amount || 0)}</strong></>}
                             {ar.days ? ` (${ar.days} сут.)` : ''}
                             {ar.comment ? ` • ${ar.comment}` : ''}
                             {ar.receiptFileUrl && (
@@ -1693,7 +1695,7 @@ export default function TripsTab({ currentUser, projects, users }: any) {
                 <label style={{ display: 'block', fontSize: '0.78rem', color: '#fbbf24', marginBottom: '4px' }}>
                   Итоговая сумма бюджета (₸)
                 </label>
-                <input className="form-input" type="number" min="0" value={inWorkBudget} onChange={(e) => setInWorkBudget(e.target.value)} />
+                <input className="form-input" type="number" step="0.01" min="0" value={inWorkBudget} onChange={(e) => setInWorkBudget(e.target.value)} />
               </div>
               <div style={{ padding: '10px', borderRadius: '8px', background: 'rgba(14, 165, 233, 0.08)', border: '1px solid rgba(14, 165, 233, 0.25)', display: 'flex', flexDirection: 'column', gap: '6px' }}>
                 <div style={{ fontSize: '0.78rem', fontWeight: 700, color: '#38bdf8' }}>
@@ -1860,7 +1862,8 @@ export default function TripsTab({ currentUser, projects, users }: any) {
                   <input
                     className="form-input"
                     type="number"
-                    min="1"
+                    step="0.01"
+                    min="0.01"
                     placeholder="Напр.: 65000"
                     value={accomAmount}
                     onChange={(e) => setAccomAmount(e.target.value)}

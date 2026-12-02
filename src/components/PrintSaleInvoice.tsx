@@ -1,5 +1,5 @@
 import React, { forwardRef } from 'react';
-import { formatDate } from '@/lib/formatters';
+import { formatDate, formatMoney } from '@/lib/formatters';
 import { numberToWordsKzt } from '@/lib/numberToWordsRu';
 
 export interface PrintSaleInvoiceProps {
@@ -168,24 +168,24 @@ const PrintSaleInvoice = forwardRef<HTMLDivElement, PrintSaleInvoiceProps>(({ or
           <tr>
             <td colSpan={6} style={{ border: 'none', borderRight: '1px solid #000' }}></td>
             <td style={{ border: '1px solid #000', padding: '4px 6px', textAlign: 'right', fontWeight: 'bold' }}>Итого без НДС:</td>
-            <td style={{ border: '1px solid #000', padding: '4px 6px', textAlign: 'right', fontWeight: 'bold' }}>{subtotal.toLocaleString('ru-RU')}</td>
+            <td className="tabular-nums" style={{ border: '1px solid #000', padding: '4px 6px', textAlign: 'right', fontWeight: 'bold' }}>{formatMoney(subtotal, false)}</td>
           </tr>
           <tr>
             <td colSpan={6} style={{ border: 'none', borderRight: '1px solid #000' }}></td>
             <td style={{ border: '1px solid #000', padding: '4px 6px', textAlign: 'right', fontWeight: 'bold' }}>В т.ч. НДС ({vatRate}%):</td>
-            <td style={{ border: '1px solid #000', padding: '4px 6px', textAlign: 'right', fontWeight: 'bold' }}>{vatAmount.toLocaleString('ru-RU')}</td>
+            <td className="tabular-nums" style={{ border: '1px solid #000', padding: '4px 6px', textAlign: 'right', fontWeight: 'bold' }}>{formatMoney(vatAmount, false)}</td>
           </tr>
           <tr style={{ backgroundColor: '#f8fafc' }}>
             <td colSpan={6} style={{ border: 'none', borderRight: '1px solid #000' }}></td>
             <td style={{ border: '1px solid #000', padding: '6px', textAlign: 'right', fontWeight: 'bold', fontSize: '12px' }}>Всего к оплате:</td>
-            <td style={{ border: '1px solid #000', padding: '6px', textAlign: 'right', fontWeight: 'bold', fontSize: '12px' }}>{totalAmount.toLocaleString('ru-RU')} ₸</td>
+            <td className="tabular-nums" style={{ border: '1px solid #000', padding: '6px', textAlign: 'right', fontWeight: 'bold', fontSize: '12px' }}>{formatMoney(totalAmount)}</td>
           </tr>
         </tbody>
       </table>
 
       {/* 6. Сумма прописью */}
       <div style={{ marginBottom: '15px', fontSize: '11px' }}>
-        Всего наименований {items.length}, на сумму <strong>{totalAmount.toLocaleString('ru-RU')} KZT</strong><br />
+        Всего наименований {items.length}, на сумму <strong>{formatMoney(totalAmount, false)} KZT</strong><br />
         <strong>Сумма прописью: {numberToWordsKzt(totalAmount)}</strong>
       </div>
 

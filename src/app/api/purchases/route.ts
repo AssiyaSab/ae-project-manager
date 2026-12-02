@@ -8,6 +8,7 @@ import { sendTelegramMessage } from '@/lib/telegram';
 import { createOrUpdateSupplyTask, completeSupplyTask, cancelSupplyTask, createOrUpdatePaymentTask, completePaymentTask, createOrUpdateWarehouseTask, completeWarehouseTask } from '@/lib/supply-tasks';
 import { reconcileProjectEstimate } from '@/lib/estimateReconcile';
 import { canApproveTripDepartment } from '@/lib/tripRules';
+import { parseMoney, formatMoney } from '@/lib/formatters';
 
 export async function GET(request: Request) {
   const user = await validateAuth(request);
@@ -788,7 +789,7 @@ export async function PATCH(request: Request) {
     if (status !== undefined) data.status = status;
     if (discipline !== undefined && ['KIP', 'ELECTRO', 'GENERAL'].includes(discipline)) data.discipline = discipline;
     if (title !== undefined) data.title = title;
-    if (amount !== undefined) data.amount = Number(amount);
+    if (amount !== undefined) data.amount = parseMoney(amount);
     if (projectId !== undefined) data.projectId = projectId ? Number(projectId) : null;
     if (fileUrl !== undefined) data.fileUrl = fileUrl;
 

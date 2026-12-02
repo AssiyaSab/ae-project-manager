@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useState, useEffect } from 'react';
-import { formatDate } from '@/lib/formatters';
+import { formatDate, formatMoney } from '@/lib/formatters';
 import jsPDF from 'jspdf';
 import { useReactToPrint } from 'react-to-print';
 import { PRINT_PAGE_STYLE } from '@/lib/printStyles';
@@ -661,7 +661,7 @@ export default function AccountingTab({ currentUser, projects, users }: any) {
                     {p.invoiceNumber && <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>Счет №{p.invoiceNumber}</div>}
                   </td>
                   <td style={{ padding: '10px', textAlign: 'right', fontWeight: 'bold' }}>
-                    {p.amount.toLocaleString()} ₸
+                    {formatMoney(p.amount)}
                   </td>
                   <td style={{ padding: '10px', textAlign: 'center' }}>
                     {p.status === 'APPROVED_FOR_PAYMENT' && <span style={{ padding: '3px 8px', borderRadius: '4px', fontSize: '11px', background: '#f9731620', color: '#fb923c', border: '1px solid #f9731640' }}>На оплате (ожидает оплаты)</span>}
@@ -795,7 +795,7 @@ export default function AccountingTab({ currentUser, projects, users }: any) {
               {purchases.filter(p => p.status === 'APPROVED' || p.status === 'PAID').map(p => (
                 <div key={p.id} style={{ padding: '15px', background: 'rgba(255,255,255,0.05)', borderRadius: '8px', minWidth: '250px' }}>
                   <div style={{ fontWeight: 'bold' }}>{p.title}</div>
-                  <div style={{ fontSize: '0.8rem', color: 'var(--text-muted)', marginBottom: '10px' }}>{p.amount.toLocaleString()} ₸ ({p.project?.name})</div>
+                  <div style={{ fontSize: '0.8rem', color: 'var(--text-muted)', marginBottom: '10px' }}><span className="tabular-nums">{formatMoney(p.amount)}</span> ({p.project?.name})</div>
                   <div style={{ display: 'flex', gap: '5px' }}>
                     <button onClick={() => generatePurchasePDF(p)} className="inline-btn" style={{ background: '#3b82f6', color: '#fff', flex: 1 }}>Скачать PDF</button>
                     <button onClick={() => handleDeletePurchase(p.id)} className="inline-btn" style={{ background: 'rgba(239, 68, 68, 0.1)', color: '#ef4444' }}>🗑️</button>
@@ -846,7 +846,7 @@ export default function AccountingTab({ currentUser, projects, users }: any) {
             <div style={{ background: 'rgba(139, 92, 246, 0.1)', padding: '12px', borderRadius: '8px', border: '1px solid rgba(139, 92, 246, 0.3)', marginBottom: '18px', fontSize: '0.85rem' }}>
               <div>По закупке: <strong>#{selectedPurchaseForPoa.id} — {selectedPurchaseForPoa.title}</strong></div>
               <div>Поставщик: <strong>{selectedPurchaseForPoa.supplierName || 'Поставщик'}</strong> (Счет №{selectedPurchaseForPoa.invoiceNumber || 'б/н'})</div>
-              <div>Сумма: <strong>{selectedPurchaseForPoa.amount.toLocaleString()} ₸</strong></div>
+              <div>Сумма: <strong className="tabular-nums">{formatMoney(selectedPurchaseForPoa.amount)}</strong></div>
               {Boolean(selectedPurchaseForPoa.poaEmployeeName || selectedPurchaseForPoa.poaDeliveryMethod) && (
                 <div style={{ marginTop: '4px', padding: '6px 9px', borderRadius: '6px', background: '#3b0764', border: '1px solid #a855f7', color: '#f3e8ff', fontWeight: 600 }}>
                   🟣 {selectedPurchaseForPoa.poaEmployeeName ? `Доверенность на: ${selectedPurchaseForPoa.poaEmployeeName}` : 'Доверенность Д-1'} |{' '}

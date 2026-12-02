@@ -1,4 +1,5 @@
 import React, { forwardRef } from 'react';
+import { formatMoney } from '@/lib/formatters';
 
 interface PrintTripRequestProps {
   trip: any;
@@ -152,24 +153,24 @@ const PrintTripRequest = forwardRef<HTMLDivElement, PrintTripRequestProps>(({ tr
               <tr>
                 <td style={{ border: '1px solid #000', padding: '7px', textAlign: 'center' }}>1</td>
                 <td style={{ border: '1px solid #000', padding: '7px' }}>Суточные ({daysCount} дн.)</td>
-                <td style={{ border: '1px solid #000', padding: '7px', textAlign: 'right' }}>{dailyTotal.toLocaleString('ru-RU')} ₸</td>
+                <td className="tabular-nums" style={{ border: '1px solid #000', padding: '7px', textAlign: 'right' }}>{formatMoney(dailyTotal)}</td>
               </tr>
               <tr>
                 <td style={{ border: '1px solid #000', padding: '7px', textAlign: 'center' }}>2</td>
                 <td style={{ border: '1px solid #000', padding: '7px' }}>Проживание / гостиница</td>
-                <td style={{ border: '1px solid #000', padding: '7px', textAlign: 'right' }}>{accomCost.toLocaleString('ru-RU')} ₸</td>
+                <td className="tabular-nums" style={{ border: '1px solid #000', padding: '7px', textAlign: 'right' }}>{formatMoney(accomCost)}</td>
               </tr>
               <tr>
                 <td style={{ border: '1px solid #000', padding: '7px', textAlign: 'center' }}>3</td>
                 <td style={{ border: '1px solid #000', padding: '7px' }}>Проезд / билеты</td>
-                <td style={{ border: '1px solid #000', padding: '7px', textAlign: 'right' }}>{transCost.toLocaleString('ru-RU')} ₸</td>
+                <td className="tabular-nums" style={{ border: '1px solid #000', padding: '7px', textAlign: 'right' }}>{formatMoney(transCost)}</td>
               </tr>
               <tr>
                 <td colSpan={2} style={{ border: '1px solid #000', padding: '7px', textAlign: 'right', fontWeight: 'bold' }}>
                   Итого по заявке:
                 </td>
                 <td style={{ border: '1px solid #000', padding: '7px', textAlign: 'right', fontWeight: 'bold' }}>
-                  {grandTotal.toLocaleString('ru-RU')} ₸
+                  {formatMoney(grandTotal)}
                 </td>
               </tr>
             </tbody>

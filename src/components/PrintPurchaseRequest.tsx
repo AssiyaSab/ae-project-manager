@@ -1,4 +1,5 @@
 import React, { forwardRef } from 'react';
+import { formatMoney } from '@/lib/formatters';
 
 interface PrintPurchaseRequestProps {
   purchase: any;
@@ -98,10 +99,10 @@ const PrintPurchaseRequest = forwardRef<HTMLDivElement, PrintPurchaseRequestProp
                     <td style={{ border: '1px solid #000', padding: '6px', textAlign: 'center' }}>{item.quantity}</td>
                     <td style={{ border: '1px solid #000', padding: '6px', textAlign: 'center' }}>{item.unit || 'шт'}</td>
                     <td style={{ border: '1px solid #000', padding: '6px', textAlign: 'right' }}>
-                      {item.price > 0 ? item.price.toLocaleString('ru-RU') : '—'}
+                      {item.price > 0 ? formatMoney(item.price, false) : '—'}
                     </td>
                     <td style={{ border: '1px solid #000', padding: '6px', textAlign: 'right' }}>
-                      {itemTotal > 0 ? itemTotal.toLocaleString('ru-RU') : '—'}
+                      {itemTotal > 0 ? formatMoney(itemTotal, false) : '—'}
                     </td>
                   </tr>
                 );
@@ -111,7 +112,7 @@ const PrintPurchaseRequest = forwardRef<HTMLDivElement, PrintPurchaseRequestProp
                   Итого по заявке:
                 </td>
                 <td style={{ border: '1px solid #000', padding: '6px', textAlign: 'right', fontWeight: 'bold' }}>
-                  {(purchase.amount || 0).toLocaleString('ru-RU')} ₸
+                  {formatMoney(purchase.amount || 0)}
                 </td>
               </tr>
             </tbody>
@@ -133,13 +134,13 @@ const PrintPurchaseRequest = forwardRef<HTMLDivElement, PrintPurchaseRequestProp
                   {purchase.supplierName ? ` (Поставщик: ${purchase.supplierName})` : ''}
                 </td>
                 <td style={{ border: '1px solid #000', padding: '8px', textAlign: 'right', fontWeight: 'bold' }}>
-                  {(purchase.amount || 0).toLocaleString('ru-RU')}
+                  {formatMoney(purchase.amount || 0, false)}
                 </td>
               </tr>
               <tr>
                 <td colSpan={2} style={{ border: '1px solid #000', padding: '8px', textAlign: 'right', fontWeight: 'bold' }}>Общая сумма:</td>
                 <td style={{ border: '1px solid #000', padding: '8px', textAlign: 'right', fontWeight: 'bold' }}>
-                  {(purchase.amount || 0).toLocaleString('ru-RU')} ₸
+                  {formatMoney(purchase.amount || 0)}
                 </td>
               </tr>
             </tbody>
