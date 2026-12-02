@@ -313,16 +313,53 @@ export async function PATCH(request: Request) {
       return NextResponse.json({ error: 'Trip not found' }, { status: 404 });
     }
 
+    const getTripStageRank = (st: string): number => {
+      switch (st) {
+        case 'PENDING_DEPARTMENT_HEAD': return 0;
+        case 'PENDING_APPROVAL':
+        case 'PENDING':
+        case 'PENDING_BUDGET': return 1;
+        case 'APPROVED_BY_DIRECTOR':
+        case 'APPROVED': return 2;
+        case 'DOCS_READY':
+        case 'APPROVED_FOR_PAYMENT': return 3;
+        case 'PAID': return 4;
+        case 'DOCS_SUBMITTED': return 5;
+        default: return -1;
+      }
+    };
+    const isAdminManualOverride = user.role === 'ADMIN' && Boolean(body.manualStatusOverride);
+    const currentTripRank = getTripStageRank(existing.status);
+    const targetTripRank = status ? getTripStageRank(status) : -1;
+    const isAdminTripRollback = isAdminManualOverride && status !== undefined && status !== existing.status && targetTripRank >= 0 && currentTripRank >= 0 && targetTripRank < currentTripRank;
+
     const data: any = {};
     if (status !== undefined) data.status = status;
-    if ((status === 'PENDING_APPROVAL' || status === 'APPROVED_BY_DIRECTOR') && existing.status === 'PENDING_DEPARTMENT_HEAD') {
+    if (isAdminTripRollback) {
+      if (targetTripRank < 5) {
+        data.submittedCertificate = false;
+        data.submittedTickets = false;
+        data.submittedAccommodation = false;
+        data.advanceReportFileUrl = null;
+      }
+      if (targetTripRank < 2) {
+        data.directorApprovedAt = null;
+        data.directorName = null;
+        data.approvedAt = null;
+      }
+      if (targetTripRank === 0) {
+        data.deptHeadApprovedAt = null;
+        data.deptHeadName = null;
+      }
+    }
+    if (!isAdminTripRollback && (status === 'PENDING_APPROVAL' || status === 'APPROVED_BY_DIRECTOR') && existing.status === 'PENDING_DEPARTMENT_HEAD') {
       data.deptHeadApprovedAt = new Date();
       data.deptHeadName = (user as any).name || 'Руководитель направления';
       if (status === 'APPROVED_BY_DIRECTOR' && !existing.approvedAt) {
         data.approvedAt = new Date();
       }
     }
-    if (status === 'APPROVED_BY_DIRECTOR' && existing.status !== 'PENDING_DEPARTMENT_HEAD') {
+    if (!isAdminTripRollback && status === 'APPROVED_BY_DIRECTOR' && existing.status !== 'PENDING_DEPARTMENT_HEAD') {
       if (!existing.approvedAt) data.approvedAt = new Date();
       data.directorApprovedAt = new Date();
       data.directorName = (user as any).name || 'Быкаев Канат Женисович';
@@ -433,7 +470,7 @@ export async function PATCH(request: Request) {
       if (advanceReportFileUrl !== undefined) data.advanceReportFileUrl = advanceReportFileUrl ? String(advanceReportFileUrl).trim() : null;
     }
 
-    if (status === 'DOCS_SUBMITTED') {
+    if (status === 'DOCS_SUBMITTED' && !isAdminManualOverride) {
       const reqCert = data.requireCertificate ?? existing.requireCertificate;
       const reqTickets = data.requireTickets ?? existing.requireTickets;
       const reqAccom = data.requireAccommodation ?? existing.requireAccommodation;
@@ -459,7 +496,7 @@ export async function PATCH(request: Request) {
     try {
       const { sendTelegramMessage } = await import('@/lib/telegram');
 
-      if (status && status !== existing.status) {
+      if (status && status !== existing.status && !isAdminTripRollback) {
         if (status === 'PENDING_APPROVAL') {
           const directors = await prisma.user.findMany({
             where: { role: 'ADMIN', telegramId: { not: null } }

@@ -299,7 +299,7 @@ export async function handleIncomingBotMessage(
   chatId: string | null = null
 ): Promise<BotResponse> {
   const { phone, telegramId, username } = identifier;
-  const cleanText = text.trim();
+  let cleanText = text.trim();
 
   if (cleanText === 'noop') {
     return { replyText: '' };
@@ -350,6 +350,59 @@ export async function handleIncomingBotMessage(
         resize_keyboard: true,
       },
     };
+  }
+
+  // =========================================================================
+  // 1.4 Two-step confirmation for critical inline actions (Принято, Оплачено, Утвердить)
+  // =========================================================================
+  if (cleanText.startsWith('cancel_confirm_') && chatId && messageId) {
+    const orig = cleanText.slice('cancel_confirm_'.length);
+    const idMatch = orig.match(/_(\d+)$/);
+    const itemId = idMatch ? idMatch[1] : '';
+    let restoreKeyboard: any[][] = [];
+    if (orig.startsWith('trip_dept_approve_')) {
+      restoreKeyboard = [[{ text: '✅ Согласовать', callback_data: `trip_dept_approve_${itemId}` }, { text: '❌ Отклонить', callback_data: `trip_dept_reject_${itemId}` }]];
+    } else if (orig.startsWith('trip_approve_')) {
+      restoreKeyboard = [[{ text: '✅ Одобрить', callback_data: `trip_approve_${itemId}` }, { text: '❌ Отклонить', callback_data: `trip_reject_${itemId}` }]];
+    } else if (orig.startsWith('pur_dept_approve_')) {
+      restoreKeyboard = [[{ text: '✅ Согласовать', callback_data: `pur_dept_approve_${itemId}` }, { text: '❌ Отклонить', callback_data: `pur_dept_reject_${itemId}` }]];
+    } else if (orig.startsWith('pur_approve_need_')) {
+      restoreKeyboard = [[{ text: 'Одобрить ✅', callback_data: `pur_approve_need_${itemId}` }, { text: 'Отклонить ❌', callback_data: `pur_reject_${itemId}` }]];
+    } else if (orig.startsWith('pur_approve_inv_')) {
+      restoreKeyboard = [[{ text: '✅ Утвердить счет', callback_data: `pur_approve_inv_${itemId}` }, { text: '❌ Отклонить', callback_data: `pur_reject_${itemId}` }]];
+    } else if (orig.startsWith('pur_pay_inv_')) {
+      restoreKeyboard = [[{ text: '💳 Подтвердить оплату', callback_data: `pur_pay_inv_${itemId}` }]];
+    } else if (orig.startsWith('pur_delivered_') || orig.startsWith('pur_partial_')) {
+      restoreKeyboard = [
+        [{ text: '📥 Принять на склад (+ фото накладной)', callback_data: `pur_delivered_${itemId}` }],
+        [{ text: '📦 Принято частично', callback_data: `pur_partial_${itemId}` }],
+      ];
+    } else if (orig.startsWith('pur_act_edo_')) {
+      restoreKeyboard = [[{ text: '📡 АВР подписан по ЭДО', callback_data: `pur_act_edo_${itemId}` }]];
+    }
+    if (restoreKeyboard.length > 0) {
+      await editTelegramMessageReplyMarkup(chatId, messageId, { inline_keyboard: restoreKeyboard }).catch(() => {});
+    }
+    return { replyText: '', alertText: '↩️ Действие отменено' };
+  }
+
+  const criticalConfirmMatch = cleanText.match(
+    /^(trip_dept_approve|trip_approve|pur_dept_approve|pur_approve_need|pur_approve_inv|pur_pay_inv|pur_delivered|pur_partial|pur_act_edo)_(\d+)$/
+  );
+  if (criticalConfirmMatch && chatId && messageId) {
+    await editTelegramMessageReplyMarkup(chatId, messageId, {
+      inline_keyboard: [
+        [
+          { text: '✅ Да, подтверждаю', callback_data: `confirm_${cleanText}` },
+          { text: '↩️ Отмена', callback_data: `cancel_confirm_${cleanText}` },
+        ],
+      ],
+    }).catch(() => {});
+    return { replyText: '', alertText: 'Нажмите «✅ Да, подтверждаю» для выполнения' };
+  }
+
+  if (cleanText.startsWith('confirm_')) {
+    cleanText = cleanText.slice('confirm_'.length);
   }
 
   // =========================================================================

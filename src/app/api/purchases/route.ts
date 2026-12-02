@@ -643,7 +643,8 @@ export async function PATCH(request: Request) {
     }
 
     // Security check: Strict role enforcement per lifecycle stage
-    if (status && status !== currentPurchase.status) {
+    const isAdminManualOverride = user.role === 'ADMIN' && Boolean(body.manualStatusOverride);
+    if (status && status !== currentPurchase.status && !isAdminManualOverride) {
       const isDeptTransition =
         currentPurchase.status === 'PENDING_DEPARTMENT_HEAD' &&
         ['IN_SUPPLY', 'PENDING_PAYMENT_APPROVAL', 'REJECTED'].includes(status);
@@ -748,24 +749,92 @@ export async function PATCH(request: Request) {
     if (poaIsEdo !== undefined) data.poaIsEdo = Boolean(poaIsEdo);
     if (deliveryNoteUrl !== undefined) data.deliveryNoteUrl = deliveryNoteUrl;
 
+    const getPurchaseStageRank = (st: string): number => {
+      switch (st) {
+        case 'PENDING_DEPARTMENT_HEAD': return 0;
+        case 'NEW':
+        case 'PENDING_APPROVAL':
+        case 'PENDING': return 1;
+        case 'IN_SUPPLY':
+        case 'IN_PROCUREMENT': return 2;
+        case 'PENDING_PAYMENT_APPROVAL': return 3;
+        case 'APPROVED_FOR_PAYMENT':
+        case 'APPROVED': return 4;
+        case 'PAID':
+        case 'PAID_AND_ORDERED':
+        case 'IN_PRODUCTION':
+        case 'ON_ORDER':
+        case 'POA_ISSUED':
+        case 'AWAITING_ACT': return 5;
+        case 'IN_TRANSIT':
+        case 'PARTIALLY_DELIVERED': return 6;
+        case 'DELIVERED':
+        case 'COMPLETED': return 7;
+        default: return -1;
+      }
+    };
+
+    const currentRank = getPurchaseStageRank(currentPurchase.status);
+    const targetRank = status ? getPurchaseStageRank(status) : -1;
+    const isAdminRollback = isAdminManualOverride && status !== undefined && status !== currentPurchase.status && targetRank >= 0 && currentRank >= 0 && targetRank < currentRank;
+
+    if (isAdminRollback) {
+      if (targetRank < 7) {
+        data.deliveredAt = null;
+        data.receivedByUserId = null;
+        data.deliveryNoteUrl = null;
+        data.actAcceptedAt = null;
+        data.actFileUrl = null;
+        data.actNumber = null;
+        data.actIsEdo = false;
+        await prisma.purchaseItem.updateMany({
+          where: { purchaseId: Number(id) },
+          data: { deliveredQty: 0 },
+        });
+      }
+      if (targetRank < 6) {
+        data.inTransitAt = null;
+      }
+      if (targetRank < 5) {
+        data.paidAt = null;
+        data.paymentReceiptUrl = null;
+      }
+      if (targetRank < 4) {
+        data.approvedAt = null;
+      }
+      if (targetRank < 2) {
+        data.inWorkAt = null;
+      }
+      if (targetRank === 0) {
+        data.deptHeadApprovedAt = null;
+        data.deptHeadName = null;
+      }
+      if (currentRank === 7 && currentPurchase.taskId) {
+        await prisma.task.update({
+          where: { id: currentPurchase.taskId },
+          data: { status: 'IN_PROGRESS' },
+        }).catch(() => {});
+      }
+    }
+
     // Автоматическая фиксация ответственных и таймстемпов при смене статусов
-    if (currentPurchase.status === 'PENDING_DEPARTMENT_HEAD' && status && status !== 'REJECTED') {
+    if (!isAdminRollback && currentPurchase.status === 'PENDING_DEPARTMENT_HEAD' && status && status !== 'REJECTED') {
       data.deptHeadApprovedAt = new Date();
       data.deptHeadName = (user as any).name || 'Руководитель направления';
-      if (currentPurchase.isReimbursement) {
+      if (currentPurchase.isReimbursement && !isAdminManualOverride) {
         data.status = 'PENDING_PAYMENT_APPROVAL';
       }
     }
-    if (status === 'IN_PROCUREMENT' || status === 'IN_SUPPLY') {
+    if (!isAdminRollback && (status === 'IN_PROCUREMENT' || status === 'IN_SUPPLY')) {
       data.supplyUserId = currentPurchase.status === 'PENDING_DEPARTMENT_HEAD' ? null : (user.id || currentPurchase.supplyUserId);
       if (!currentPurchase.inWorkAt) data.inWorkAt = new Date();
     }
-    if (status === 'APPROVED_FOR_PAYMENT') {
-      data.approvedAt = new Date();
+    if (!isAdminRollback && status === 'APPROVED_FOR_PAYMENT') {
+      data.approvedAt = currentPurchase.approvedAt || new Date();
     }
-    if (status === 'PAID_AND_ORDERED' || status === 'PAID' || status === 'PAID_EXPENSE') {
-      data.paidAt = new Date();
-      if (status !== 'PAID_EXPENSE') {
+    if (!isAdminRollback && (status === 'PAID_AND_ORDERED' || status === 'PAID' || status === 'PAID_EXPENSE')) {
+      data.paidAt = currentPurchase.paidAt || new Date();
+      if (status !== 'PAID_EXPENSE' && !isAdminManualOverride) {
         if (currentPurchase.isReimbursement) {
           data.status = 'COMPLETED';
           data.deliveredAt = new Date();
@@ -784,12 +853,19 @@ export async function PATCH(request: Request) {
         }
       }
     }
-    if (status === 'IN_TRANSIT') {
-      data.inTransitAt = new Date();
+    if (!isAdminRollback && status === 'AWAITING_ACT') {
+      data.paidAt = currentPurchase.paidAt || new Date();
     }
-    if (status === 'DELIVERED') {
-      data.deliveredAt = new Date();
-      data.receivedByUserId = user.id && user.id > 0 && user.id !== 999 ? user.id : null;
+    if (!isAdminRollback && status === 'IN_TRANSIT') {
+      data.inTransitAt = currentPurchase.inTransitAt || new Date();
+    }
+    if (!isAdminRollback && (status === 'DELIVERED' || status === 'COMPLETED')) {
+      data.deliveredAt = currentPurchase.deliveredAt || new Date();
+      if (status === 'DELIVERED') {
+        data.receivedByUserId = currentPurchase.receivedByUserId || (user.id && user.id > 0 && user.id !== 999 ? user.id : null);
+      } else if (currentPurchase.isService || data.isService) {
+        data.actAcceptedAt = currentPurchase.actAcceptedAt || new Date();
+      }
     }
 
     if (Array.isArray(items)) {
@@ -822,9 +898,13 @@ export async function PATCH(request: Request) {
       }
     });
 
+    if (isAdminRollback && currentRank === 7) {
+      await reconcileProjectEstimate(updated.projectId).catch(() => {});
+    }
+
     // Telegram-уведомления по цепочке жизненного цикла
     try {
-      if (status && status !== currentPurchase.status) {
+      if (status && status !== currentPurchase.status && !isAdminRollback) {
         // 1. Взято в работу снабжением -> Уведомляем Снабжение и создаем задачу
         if (status === 'IN_SUPPLY' || status === 'IN_PROCUREMENT' || (currentPurchase.status === 'PENDING_APPROVAL' && status === 'APPROVED')) {
           // Создаем или обновляем производственную задачу снабженцу в проекте

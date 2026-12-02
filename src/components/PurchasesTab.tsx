@@ -402,6 +402,28 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
   const updatePurchaseStatus = async (id: number, status: string, extraData: any = {}, actionKey?: string) => {
     const key = actionKey || `pur_${id}_${status}`;
     if (loadingKey === key) return;
+
+    const isFieldOnlyUpdate = key.startsWith('poa_') || key.startsWith('edo_addr_');
+    if (!isFieldOnlyUpdate && !extraData?.skipConfirm) {
+      const statusLabels: Record<string, string> = {
+        IN_SUPPLY: 'взять заявку в работу снабжения',
+        PENDING_PAYMENT_APPROVAL: 'передать заявку на утверждение Директору',
+        APPROVED_FOR_PAYMENT: 'утвердить счет / возмещение к оплате',
+        PAID_AND_ORDERED: 'подтвердить оплату / перечисление',
+        PAID: 'подтвердить оплату',
+        APPROVED_EXPENSE: 'одобрить чек подотчета',
+        PAID_EXPENSE: 'подтвердить выплату подотчета',
+        IN_TRANSIT: 'перевести заявку в статус «В пути»',
+        DELIVERED: 'подтвердить приемку ТМЦ на склад',
+        COMPLETED: 'завершить заявку',
+        REJECTED: 'отклонить заявку',
+      };
+      const actionLabel = statusLabels[status] || `перевести заявку в статус ${status}`;
+      if (!window.confirm(`Подтвердите действие: ${actionLabel} (Заявка #${id})?`)) {
+        return;
+      }
+    }
+
     setLoadingKey(key);
     try {
       const res = await fetch('/api/purchases', {
@@ -555,7 +577,7 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
     e.preventDefault();
     if (!editingPurchase) return;
     try {
-      await fetch('/api/purchases', {
+      const res = await fetch('/api/purchases', {
         method: 'PATCH',
         headers: { 
           'Content-Type': 'application/json', 
@@ -572,13 +594,21 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
           projectId: editingPurchase.projectId || null,
           fileUrl: editingPurchase.fileUrl,
           supplierName: editingPurchase.supplierName,
-          invoiceNumber: editingPurchase.invoiceNumber
+          invoiceNumber: editingPurchase.invoiceNumber,
+          ...(role === 'ADMIN' ? { status: editingPurchase.status, manualStatusOverride: true } : {}),
         })
       });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        showToast(data.error || 'Не удалось сохранить изменения', 'error');
+        return;
+      }
+      showToast('✅ Заявка обновлена', 'success');
       setEditingPurchase(null);
       fetchData();
     } catch (e) {
       console.error(e);
+      showToast('Ошибка сети при сохранении заявки', 'error');
     }
   };
 
@@ -731,6 +761,10 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
   };
 
   const handleMultiInvoiceAction = async (invoiceId: number, action: 'APPROVE' | 'PAY' | 'REJECT', amount: number) => {
+    const actionText =
+      action === 'APPROVE' ? 'утвердить счет к оплате' : action === 'PAY' ? 'подтвердить оплату счета' : 'отклонить счет';
+    if (!window.confirm(`Подтвердите действие: ${actionText} на сумму ${amount.toLocaleString('ru-RU')} ₸?`)) return;
+
     let pinCode: string | undefined;
     if (action === 'APPROVE' && amount >= 500000) {
       const entered = window.prompt(`🔒 Сумма счета ${amount.toLocaleString('ru-RU')} ₸ >= 500 000 ₸. Введите 4-значный ПИН-код:`);
@@ -782,6 +816,7 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
   const handleDeliveryConfirm = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!deliveryModalPurchase) return;
+    if (!window.confirm(`Подтвердите действие: принять поставку на склад по заявке #${deliveryModalPurchase.id}?`)) return;
     const key = `pur_${deliveryModalPurchase.id}_RECEIVE_DELIVERY`;
     if (loadingKey === key) return;
     setLoadingKey(key);
@@ -836,6 +871,7 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
       showToast('Прикрепите скан/фото АВР или отметьте «АВР подписан по ЭДО»', 'error');
       return;
     }
+    if (!window.confirm(`Подтвердите действие: принять услугу по АВР и закрыть заявку #${actModalPurchase.id}?`)) return;
     const k = `pur_${actModalPurchase.id}_ACCEPT_ACT`;
     setLoadingKey(k);
     try {
@@ -3193,6 +3229,44 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
               <input className="form-input" placeholder="Поставщик" value={editingPurchase.supplierName || ''} onChange={e => setEditingPurchase({...editingPurchase, supplierName: e.target.value})} />
               <input className="form-input" placeholder="Номер счета" value={editingPurchase.invoiceNumber || ''} onChange={e => setEditingPurchase({...editingPurchase, invoiceNumber: e.target.value})} />
               <input className="form-input" placeholder="Ссылка на скан" value={editingPurchase.fileUrl || ''} onChange={e => setEditingPurchase({...editingPurchase, fileUrl: e.target.value})} />
+              {role === 'ADMIN' && (
+                <div>
+                  <label style={{ fontSize: '0.78rem', color: '#fbbf24', display: 'block', marginBottom: '5px', fontWeight: 600 }}>
+                    Текущая стадия / Статус заявки (ADMIN)
+                  </label>
+                  <select
+                    className="form-select"
+                    value={editingPurchase.status || 'NEW'}
+                    onChange={e => setEditingPurchase({ ...editingPurchase, status: e.target.value })}
+                  >
+                    <option value="PENDING_DEPARTMENT_HEAD">0. Ожидает рук. направления</option>
+                    <option value="NEW">1. Новая</option>
+                    <option value="IN_SUPPLY">2. В работе у снабжения</option>
+                    <option value="PENDING_PAYMENT_APPROVAL">3. На утверждении Директора</option>
+                    <option value="APPROVED_FOR_PAYMENT">4. Утверждено к оплате</option>
+                    {editingPurchase.isService ? (
+                      <>
+                        <option value="AWAITING_ACT">5. Оплачено / Ожидает АВР</option>
+                        <option value="COMPLETED">6. Принято по АВР</option>
+                      </>
+                    ) : (
+                      <>
+                        <option value="PAID">5. Оплачено</option>
+                        <option value="IN_TRANSIT">6. В пути</option>
+                        <option value="PARTIALLY_DELIVERED">6.5. Принято частично</option>
+                        <option value="DELIVERED">7. Принято на склад</option>
+                        {editingPurchase.isReimbursement && (
+                          <option value="COMPLETED">7. Возмещено сотруднику</option>
+                        )}
+                      </>
+                    )}
+                    <option value="REJECTED">❌ Отклонено</option>
+                  </select>
+                  <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', marginTop: '4px' }}>
+                    При откате стадии назад данные закрытия отменённых этапов (приемка, АВР) сбросятся автоматически.
+                  </div>
+                </div>
+              )}
               <div style={{ display: 'flex', gap: '10px', marginTop: '10px' }}>
                 <button type="button" className="inline-btn" onClick={() => setEditingPurchase(null)}>Отмена</button>
                 <button type="submit" className="btn-submit">Сохранить</button>

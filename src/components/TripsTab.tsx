@@ -272,6 +272,20 @@ export default function TripsTab({ currentUser, projects, users }: any) {
     if (!['ADMIN', 'MANAGER', 'ACCOUNTANT', 'CHIEF_ACCOUNTANT'].includes(currentUser?.role)) return;
     const key = actionKey || `trip_${id}_${status}`;
     if (loadingKey === key) return;
+
+    const tripStatusLabels: Record<string, string> = {
+      PENDING_APPROVAL: 'передать командировку на одобрение Директору',
+      APPROVED_BY_DIRECTOR: 'согласовать / одобрить командировку',
+      DOCS_READY: 'принять командировку в работу и оформить документы',
+      PAID: 'подтвердить оплату командировочных',
+      DOCS_SUBMITTED: 'закрыть авансовый отчет по командировке',
+      REJECTED: 'отклонить командировку',
+    };
+    const actionLabel = tripStatusLabels[status] || `перевести командировку в статус ${status}`;
+    if (!window.confirm(`Подтвердите действие: ${actionLabel} (Командировка #${id})?`)) {
+      return;
+    }
+
     setLoadingKey(key);
     try {
       const res = await fetch('/api/trips', {
@@ -319,6 +333,7 @@ export default function TripsTab({ currentUser, projects, users }: any) {
             ? { totalBudget: Number(editingTrip.manualOverrideBudget) }
             : {}),
           projectId: editingTrip.projectId || null,
+          ...(currentUser?.role === 'ADMIN' ? { status: editingTrip.status, manualStatusOverride: true } : {}),
         }),
       });
       if (!res.ok) {
@@ -1059,6 +1074,27 @@ export default function TripsTab({ currentUser, projects, users }: any) {
                 ))}
               </select>
 
+              {currentUser?.role === 'ADMIN' && (
+                <div>
+                  <label style={{ fontSize: '0.78rem', color: '#fbbf24', display: 'block', marginBottom: '4px', fontWeight: 600 }}>
+                    Текущая стадия / Статус заявки (ADMIN)
+                  </label>
+                  <select
+                    className="form-select"
+                    value={editingTrip.status || 'PENDING_APPROVAL'}
+                    onChange={(e) => setEditingTrip({ ...editingTrip, status: e.target.value })}
+                  >
+                    <option value="PENDING_DEPARTMENT_HEAD">1. Ожидает рук. направления</option>
+                    <option value="PENDING_APPROVAL">1. Ожидает одобрения Директора</option>
+                    <option value="APPROVED_BY_DIRECTOR">2. Одобрено Директором / В бухгалтерии</option>
+                    <option value="DOCS_READY">3. Документы готовы (на оплату)</option>
+                    <option value="PAID">4. Оплачено</option>
+                    <option value="DOCS_SUBMITTED">5. Документы сданы (Закрыто)</option>
+                    <option value="REJECTED">❌ Отклонено</option>
+                  </select>
+                </div>
+              )}
+
               <div style={{ display: 'flex', gap: '10px', marginTop: '10px' }}>
                 <button type="button" className="inline-btn" onClick={() => setEditingTrip(null)}>
                   Отмена
@@ -1085,6 +1121,7 @@ export default function TripsTab({ currentUser, projects, users }: any) {
                 e.preventDefault();
                 const key = `trip_${inWorkTrip.id}_DOCS_READY`;
                 if (loadingKey === key) return;
+                if (!window.confirm(`Подтвердите действие: принять командировку #${inWorkTrip.id} в работу и оформить документы?`)) return;
                 setLoadingKey(key);
                 try {
                   const res = await fetch('/api/trips', {
@@ -1248,6 +1285,7 @@ export default function TripsTab({ currentUser, projects, users }: any) {
                 onSubmit={async (e) => {
                   e.preventDefault();
                   if (!allChecked || loadingKey === key) return;
+                  if (!window.confirm(`Подтвердите действие: закрыть авансовый отчет по командировке #${advanceReportTrip.id}?`)) return;
                   setLoadingKey(key);
                   try {
                     const res = await fetch('/api/trips', {
