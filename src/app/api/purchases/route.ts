@@ -15,13 +15,21 @@ export async function GET(request: Request) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
   try {
+    const { searchParams } = new URL(request.url);
+    const page = Math.max(1, Number(searchParams.get('page')) || 1);
+    const limit = Math.min(500, Math.max(1, Number(searchParams.get('limit')) || 25));
+    const projectIdParam = searchParams.get('projectId');
+    const employeeIdParam = searchParams.get('employeeId');
+    const statusParam = searchParams.get('status');
+    const searchParam = searchParams.get('search')?.trim();
+
     const canSeeAll = ['ADMIN', 'CHIEF_ACCOUNTANT', 'ACCOUNTANT', 'SUPPLY', 'WAREHOUSE'].includes(user.role);
     const userDept = (user as any).department;
-    let whereClause: any = undefined;
+    let accessWhere: any = undefined;
     if (!canSeeAll) {
       if (user.role === 'MANAGER') {
         if (userDept === 'KIPIA' || userDept === 'ELECTRIC') {
-          whereClause = {
+          accessWhere = {
             OR: [
               { department: userDept },
               { requesterId: user.id },
@@ -30,7 +38,7 @@ export async function GET(request: Request) {
           };
         }
       } else {
-        whereClause = {
+        accessWhere = {
           OR: [
             { requesterId: user.id },
             { poaEmployeeId: user.id },
@@ -38,6 +46,53 @@ export async function GET(request: Request) {
         };
       }
     }
+
+    const extraFilters: any[] = [];
+    if (projectIdParam && projectIdParam !== 'ALL' && !isNaN(Number(projectIdParam))) {
+      extraFilters.push({ projectId: Number(projectIdParam) });
+    }
+    const canFilterByEmployee = ['ADMIN', 'CHIEF_ACCOUNTANT', 'ACCOUNTANT', 'SUPPLY', 'WAREHOUSE', 'MANAGER'].includes(user.role);
+    if (canFilterByEmployee && employeeIdParam && employeeIdParam !== 'ALL' && !isNaN(Number(employeeIdParam))) {
+      const empIdNum = Number(employeeIdParam);
+      extraFilters.push({
+        OR: [{ requesterId: empIdNum }, { poaEmployeeId: empIdNum }],
+      });
+    }
+    if (statusParam && statusParam !== 'ALL') {
+      if (statusParam === 'IN_SUPPLY') {
+        extraFilters.push({ status: { in: ['NEW', 'PENDING_APPROVAL', 'PENDING', 'IN_SUPPLY', 'IN_PROCUREMENT'] } });
+      } else if (statusParam === 'IN_TRANSIT') {
+        extraFilters.push({ status: { in: ['IN_TRANSIT', 'POA_ISSUED', 'PAID_AND_ORDERED', 'PAID', 'IN_PRODUCTION', 'ON_ORDER'] } });
+      } else if (statusParam === 'DELIVERED') {
+        extraFilters.push({ status: { in: ['DELIVERED', 'COMPLETED'] } });
+      } else {
+        extraFilters.push({ status: statusParam });
+      }
+    }
+    if (searchParam) {
+      extraFilters.push({
+        OR: [
+          { title: { contains: searchParam, mode: 'insensitive' } },
+          { supplierName: { contains: searchParam, mode: 'insensitive' } },
+          { invoiceNumber: { contains: searchParam, mode: 'insensitive' } },
+          { project: { name: { contains: searchParam, mode: 'insensitive' } } },
+          { requester: { name: { contains: searchParam, mode: 'insensitive' } } },
+        ],
+      });
+    }
+
+    const whereClause =
+      accessWhere && extraFilters.length > 0
+        ? { AND: [accessWhere, ...extraFilters] }
+        : accessWhere
+          ? accessWhere
+          : extraFilters.length > 0
+            ? { AND: extraFilters }
+            : undefined;
+
+    const totalCount = await prisma.purchaseRequest.count({ where: whereClause });
+    const totalPages = Math.max(1, Math.ceil(totalCount / limit));
+    const safePage = Math.min(page, totalPages);
 
     const purchases = await prisma.purchaseRequest.findMany({
       where: whereClause,
@@ -59,8 +114,16 @@ export async function GET(request: Request) {
         },
       },
       orderBy: { createdAt: 'desc' },
+      skip: (safePage - 1) * limit,
+      take: limit,
     });
-    return NextResponse.json(purchases);
+    return NextResponse.json({
+      items: purchases,
+      totalCount,
+      page: safePage,
+      limit,
+      totalPages,
+    });
   } catch (error) {
     console.error('GET /api/purchases error:', error);
     return NextResponse.json({ error: 'Failed to fetch purchases' }, { status: 500 });

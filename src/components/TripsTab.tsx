@@ -8,6 +8,7 @@ import PrintTripOrder from './PrintTripOrder';
 import PrintTripCertificate from './PrintTripCertificate';
 import PrintTripRequest from './PrintTripRequest';
 import FilePreviewModal, { formatTelegramOrFileUrl } from './FilePreviewModal';
+import GmailPaginationBar from './GmailPaginationBar';
 import { uploadFileCompressed } from '@/lib/imageCompression';
 import { PRINT_PAGE_STYLE } from '@/lib/printStyles';
 import {
@@ -164,16 +165,43 @@ export default function TripsTab({ currentUser, projects, users }: any) {
     currentUser?.role === 'ADMIN' ||
     (currentUser?.role === 'MANAGER' && ['KIPIA', 'ELECTRIC'].includes(currentUser?.department || ''));
 
+  const [page, setPage] = useState<number>(1);
+  const [limit, setLimit] = useState<number>(() => {
+    if (typeof window !== 'undefined') {
+      const saved = Number(localStorage.getItem('ae_trips_limit'));
+      if ([15, 25, 50, 100].includes(saved)) return saved;
+      return window.innerWidth < 768 ? 15 : 25;
+    }
+    return 25;
+  });
+  const [totalCount, setTotalCount] = useState<number>(0);
+  const [totalPages, setTotalPages] = useState<number>(1);
+  const [filterProjectId, setFilterProjectId] = useState<string>('ALL');
+  const [filterEmployeeId, setFilterEmployeeId] = useState<string>('ALL');
+
   const fetchData = async () => {
     if (!pass && currentUser?.role !== 'ENGINEER' && currentUser?.role !== 'ASSEMBLER') return;
     try {
       const headers = getAuthHeaders();
+      const params = new URLSearchParams();
+      params.set('page', String(page));
+      params.set('limit', String(limit));
+      if (filterProjectId !== 'ALL') params.set('projectId', filterProjectId);
+      if (filterEmployeeId !== 'ALL') params.set('employeeId', filterEmployeeId);
       const [tripsRes, settingsRes] = await Promise.all([
-        fetch('/api/trips', { headers }),
+        fetch(`/api/trips?${params.toString()}`, { headers }),
         isAccountingOrAdmin ? fetch('/api/trips/settings', { headers }) : Promise.resolve(null),
       ]);
       const tRes = await tripsRes.json();
-      if (Array.isArray(tRes)) setTrips(tRes);
+      if (Array.isArray(tRes)) {
+        setTrips(tRes);
+        setTotalCount(tRes.length);
+        setTotalPages(1);
+      } else if (tRes && Array.isArray(tRes.items)) {
+        setTrips(tRes.items);
+        setTotalCount(Number(tRes.totalCount) || 0);
+        setTotalPages(Number(tRes.totalPages) || 1);
+      }
 
       if (settingsRes && settingsRes.ok) {
         const sData = await settingsRes.json();
@@ -203,7 +231,7 @@ export default function TripsTab({ currentUser, projects, users }: any) {
       window.addEventListener('focus', onFocus);
       return () => window.removeEventListener('focus', onFocus);
     }
-  }, [pass]);
+  }, [pass, page, limit, filterProjectId, filterEmployeeId]);
 
   useEffect(() => {
     if (currentUser?.id && currentUser.id > 0 && currentUser.id !== 999 && !tripEmployee) {
@@ -795,6 +823,40 @@ export default function TripsTab({ currentUser, projects, users }: any) {
           </div>
         )}
 
+        {/* GMAIL PAGINATION & PROJECT/EMPLOYEE FILTERS (TOP) */}
+        <GmailPaginationBar
+          projects={projects}
+          users={users}
+          hideEmployeeFilter={['ENGINEER', 'ASSEMBLER'].includes(currentUser?.role)}
+          projectId={filterProjectId}
+          onProjectChange={(val) => {
+            setFilterProjectId(val);
+            setPage(1);
+          }}
+          employeeId={filterEmployeeId}
+          onEmployeeChange={(val) => {
+            setFilterEmployeeId(val);
+            setPage(1);
+          }}
+          hasActiveFilters={filterProjectId !== 'ALL' || filterEmployeeId !== 'ALL'}
+          onResetFilters={() => {
+            setFilterProjectId('ALL');
+            setFilterEmployeeId('ALL');
+            setPage(1);
+          }}
+          page={page}
+          limit={limit}
+          totalCount={totalCount}
+          totalPages={totalPages}
+          onLimitChange={(nextLim) => {
+            setLimit(nextLim);
+            setPage(1);
+            if (typeof window !== 'undefined') localStorage.setItem('ae_trips_limit', String(nextLim));
+          }}
+          onPageChange={(nextPage) => setPage(nextPage)}
+          showFilters={true}
+        />
+
         {/* УНИФИЦИРОВАННЫЕ КАРТОЧКИ КОМАНДИРОВОК (как в разделе Закупки ТМЦ) */}
         <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
           {trips.map((t) => {
@@ -1221,6 +1283,19 @@ export default function TripsTab({ currentUser, projects, users }: any) {
             </div>
           )}
         </div>
+        <GmailPaginationBar
+          page={page}
+          limit={limit}
+          totalCount={totalCount}
+          totalPages={totalPages}
+          onLimitChange={(nextLim) => {
+            setLimit(nextLim);
+            setPage(1);
+            if (typeof window !== 'undefined') localStorage.setItem('ae_trips_limit', String(nextLim));
+          }}
+          onPageChange={(nextPage) => setPage(nextPage)}
+          showFilters={false}
+        />
       </div>
 
       {/* Модальное окно настройки ставок суточных (ТОЛЬКО ADMIN / Бухгалтерия) */}

@@ -14,13 +14,21 @@ export async function GET(request: Request) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
   try {
+    const { searchParams } = new URL(request.url);
+    const page = Math.max(1, Number(searchParams.get('page')) || 1);
+    const limit = Math.min(500, Math.max(1, Number(searchParams.get('limit')) || 25));
+    const projectIdParam = searchParams.get('projectId');
+    const employeeIdParam = searchParams.get('employeeId');
+    const statusParam = searchParams.get('status');
+    const searchParam = searchParams.get('search')?.trim();
+
     const canSeeAll = ['ADMIN', 'CHIEF_ACCOUNTANT', 'ACCOUNTANT'].includes(user.role);
     const userDept = (user as any).department;
-    let whereClause: any = undefined;
+    let accessWhere: any = undefined;
     if (!canSeeAll) {
       if (user.role === 'MANAGER') {
         if (userDept === 'KIPIA' || userDept === 'ELECTRIC') {
-          whereClause = {
+          accessWhere = {
             OR: [
               { department: userDept },
               { employeeId: user.id },
@@ -29,7 +37,7 @@ export async function GET(request: Request) {
           };
         }
       } else {
-        whereClause = {
+        accessWhere = {
           OR: [
             { employeeId: user.id },
             { participants: { some: { employeeId: user.id } } },
@@ -37,6 +45,47 @@ export async function GET(request: Request) {
         };
       }
     }
+
+    const extraFilters: any[] = [];
+    if (projectIdParam && projectIdParam !== 'ALL' && !isNaN(Number(projectIdParam))) {
+      extraFilters.push({ projectId: Number(projectIdParam) });
+    }
+    const canFilterByEmployee = ['ADMIN', 'CHIEF_ACCOUNTANT', 'ACCOUNTANT', 'MANAGER'].includes(user.role);
+    if (canFilterByEmployee && employeeIdParam && employeeIdParam !== 'ALL' && !isNaN(Number(employeeIdParam))) {
+      const empIdNum = Number(employeeIdParam);
+      extraFilters.push({
+        OR: [
+          { employeeId: empIdNum },
+          { participants: { some: { employeeId: empIdNum } } },
+        ],
+      });
+    }
+    if (statusParam && statusParam !== 'ALL') {
+      extraFilters.push({ status: statusParam });
+    }
+    if (searchParam) {
+      extraFilters.push({
+        OR: [
+          { destination: { contains: searchParam, mode: 'insensitive' } },
+          { purpose: { contains: searchParam, mode: 'insensitive' } },
+          { employee: { name: { contains: searchParam, mode: 'insensitive' } } },
+          { project: { name: { contains: searchParam, mode: 'insensitive' } } },
+        ],
+      });
+    }
+
+    const whereClause =
+      accessWhere && extraFilters.length > 0
+        ? { AND: [accessWhere, ...extraFilters] }
+        : accessWhere
+          ? accessWhere
+          : extraFilters.length > 0
+            ? { AND: extraFilters }
+            : undefined;
+
+    const totalCount = await prisma.businessTrip.count({ where: whereClause });
+    const totalPages = Math.max(1, Math.ceil(totalCount / limit));
+    const safePage = Math.min(page, totalPages);
 
     const canSeeFinance = ['ADMIN', 'CHIEF_ACCOUNTANT', 'ACCOUNTANT'].includes(user.role);
 
@@ -55,6 +104,8 @@ export async function GET(request: Request) {
         },
       },
       orderBy: { createdAt: 'desc' },
+      skip: (safePage - 1) * limit,
+      take: limit,
     });
     const sanitized = canSeeFinance
       ? trips
@@ -69,7 +120,13 @@ export async function GET(request: Request) {
           totalBudget: 0,
           budget: 0,
         }));
-    return NextResponse.json(sanitized);
+    return NextResponse.json({
+      items: sanitized,
+      totalCount,
+      page: safePage,
+      limit,
+      totalPages,
+    });
   } catch (error) {
     console.error('GET /api/trips error:', error);
     return NextResponse.json({ error: 'Failed to fetch trips' }, { status: 500 });

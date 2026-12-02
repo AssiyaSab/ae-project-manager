@@ -10,6 +10,7 @@ import { useToast } from './ToastProvider';
 import { uploadFileCompressed, compressImageIfNeeded } from '@/lib/imageCompression';
 import FilePreviewModal, { formatTelegramOrFileUrl } from './FilePreviewModal';
 import WarehousePurchasesView from './WarehousePurchasesView';
+import GmailPaginationBar from './GmailPaginationBar';
 import { canApproveTripDepartment } from '@/lib/tripRules';
 
 export default function PurchasesTab({ currentUser, projects, users, highlightPurchaseId }: any) {
@@ -163,6 +164,20 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
 
   const pass = typeof window !== 'undefined' ? localStorage.getItem('ae_admin_password') : '';
 
+  const [page, setPage] = useState<number>(1);
+  const [limit, setLimit] = useState<number>(() => {
+    if (typeof window !== 'undefined') {
+      const saved = Number(localStorage.getItem('ae_purchases_limit'));
+      if ([15, 25, 50, 100].includes(saved)) return saved;
+      return window.innerWidth < 768 ? 15 : 25;
+    }
+    return 25;
+  });
+  const [totalCount, setTotalCount] = useState<number>(0);
+  const [totalPages, setTotalPages] = useState<number>(1);
+  const [filterProjectId, setFilterProjectId] = useState<string>('ALL');
+  const [filterEmployeeId, setFilterEmployeeId] = useState<string>('ALL');
+
   const fetchData = async () => {
     if (!pass && !currentUser) return;
     try {
@@ -170,19 +185,44 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
         'x-auth-password': pass || '',
         'x-auth-login': localStorage.getItem('ae_auth_login') || ''
       };
-      
-      const res = await fetch('/api/purchases', { headers });
+      const params = new URLSearchParams();
+      params.set('page', String(page));
+      params.set('limit', String(limit));
+      if (filterProjectId !== 'ALL') params.set('projectId', filterProjectId);
+      if (filterEmployeeId !== 'ALL') params.set('employeeId', filterEmployeeId);
+      if (searchQuery.trim()) params.set('search', searchQuery.trim());
+      if (
+        ['IN_SUPPLY', 'PENDING_PAYMENT_APPROVAL', 'APPROVED_FOR_PAYMENT', 'IN_TRANSIT', 'DELIVERED', 'AWAITING_ACT', 'COMPLETED', 'REJECTED'].includes(
+          statusFilter
+        )
+      ) {
+        params.set('status', statusFilter);
+      }
+
+      const res = await fetch(`/api/purchases?${params.toString()}`, { headers });
       const pRes = await res.json();
-      
-      if (Array.isArray(pRes)) setPurchases(pRes);
+
+      if (Array.isArray(pRes)) {
+        setPurchases(pRes);
+        setTotalCount(pRes.length);
+        setTotalPages(1);
+      } else if (pRes && Array.isArray(pRes.items)) {
+        setPurchases(pRes.items);
+        setTotalCount(Number(pRes.totalCount) || 0);
+        setTotalPages(Number(pRes.totalPages) || 1);
+      }
     } catch (e) {
       console.error(e);
     }
   };
 
   useEffect(() => {
+    setPage(1);
+  }, [statusFilter, searchQuery]);
+
+  useEffect(() => {
     fetchData();
-  }, [pass]);
+  }, [pass, page, limit, filterProjectId, filterEmployeeId, statusFilter, searchQuery]);
 
   const handlePurchaseSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -1992,8 +2032,46 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
           </select>
         </div>
 
+        {/* GMAIL PAGINATION & PROJECT/EMPLOYEE FILTERS (TOP) */}
+        <div style={{ marginTop: '14px' }}>
+          <GmailPaginationBar
+            projects={projects}
+            users={users}
+            hideEmployeeFilter={['ENGINEER', 'ASSEMBLER'].includes(role)}
+            projectId={filterProjectId}
+            onProjectChange={(val) => {
+              setFilterProjectId(val);
+              setPage(1);
+            }}
+            employeeId={filterEmployeeId}
+            onEmployeeChange={(val) => {
+              setFilterEmployeeId(val);
+              setPage(1);
+            }}
+            hasActiveFilters={filterProjectId !== 'ALL' || filterEmployeeId !== 'ALL' || statusFilter !== 'ALL' || searchQuery.trim() !== ''}
+            onResetFilters={() => {
+              setFilterProjectId('ALL');
+              setFilterEmployeeId('ALL');
+              setStatusFilter('ALL');
+              setSearchQuery('');
+              setPage(1);
+            }}
+            page={page}
+            limit={limit}
+            totalCount={totalCount}
+            totalPages={totalPages}
+            onLimitChange={(nextLim) => {
+              setLimit(nextLim);
+              setPage(1);
+              if (typeof window !== 'undefined') localStorage.setItem('ae_purchases_limit', String(nextLim));
+            }}
+            onPageChange={(nextPage) => setPage(nextPage)}
+            showFilters={true}
+          />
+        </div>
+
         {/* PURCHASES TABLE */}
-        <div style={{ overflowX: 'auto', marginTop: '20px' }}>
+        <div style={{ overflowX: 'auto', marginTop: '10px' }}>
           <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.88rem' }}>
             <thead>
               <tr style={{ borderBottom: '1px solid var(--border-color)', color: 'var(--text-muted)' }}>
@@ -3037,6 +3115,19 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
             </tbody>
           </table>
         </div>
+        <GmailPaginationBar
+          page={page}
+          limit={limit}
+          totalCount={totalCount}
+          totalPages={totalPages}
+          onLimitChange={(nextLim) => {
+            setLimit(nextLim);
+            setPage(1);
+            if (typeof window !== 'undefined') localStorage.setItem('ae_purchases_limit', String(nextLim));
+          }}
+          onPageChange={(nextPage) => setPage(nextPage)}
+          showFilters={false}
+        />
       </div>
 
       {/* SUPPLY PROCESSING MODAL */}

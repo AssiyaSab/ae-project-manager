@@ -236,14 +236,15 @@ export default function Home() {
 
         if (currentUser.role === 'CHIEF_ACCOUNTANT') {
           const [purRes, tripRes] = await Promise.all([
-            fetch('/api/purchases', { headers, cache: 'no-store' }),
-            fetch('/api/trips', { headers, cache: 'no-store' }),
+            fetch('/api/purchases?limit=200', { headers, cache: 'no-store' }),
+            fetch('/api/trips?limit=200', { headers, cache: 'no-store' }),
           ]);
           const paymentItems: { key: string; label: string }[] = [];
 
           if (purRes.ok) {
-            const purchases: any[] = await purRes.json();
-            if (Array.isArray(purchases)) {
+            const purData: any = await purRes.json();
+            const purchases: any[] = Array.isArray(purData) ? purData : (Array.isArray(purData?.items) ? purData.items : []);
+            if (purchases.length > 0) {
               for (const p of purchases) {
                 if (p.status === 'APPROVED_FOR_PAYMENT') {
                   paymentItems.push({
@@ -266,8 +267,9 @@ export default function Home() {
           }
 
           if (tripRes.ok) {
-            const trips: any[] = await tripRes.json();
-            if (Array.isArray(trips)) {
+            const tripData: any = await tripRes.json();
+            const trips: any[] = Array.isArray(tripData) ? tripData : (Array.isArray(tripData?.items) ? tripData.items : []);
+            if (trips.length > 0) {
               for (const t of trips) {
                 if (t.status === 'DOCS_READY') {
                   paymentItems.push({
@@ -302,11 +304,12 @@ export default function Home() {
 
           setActiveNotificationCount(Math.max(activeTasks.length, paymentItems.length));
         } else if (currentUser.role === 'WAREHOUSE') {
-          const purRes = await fetch('/api/purchases', { headers, cache: 'no-store' });
+          const purRes = await fetch('/api/purchases?limit=200', { headers, cache: 'no-store' });
           const warehouseItems: { key: string; label: string }[] = [];
           if (purRes.ok) {
-            const purchases: any[] = await purRes.json();
-            if (Array.isArray(purchases)) {
+            const purData: any = await purRes.json();
+            const purchases: any[] = Array.isArray(purData) ? purData : (Array.isArray(purData?.items) ? purData.items : []);
+            if (purchases.length > 0) {
               for (const p of purchases) {
                 if (p.isService) continue;
                 const hasRemainingItems =
@@ -347,13 +350,14 @@ export default function Home() {
         } else if (currentUser.role === 'MANAGER') {
           const userDept = (currentUser as any).department;
           const [purRes, tripRes] = await Promise.all([
-            fetch('/api/purchases', { headers, cache: 'no-store' }),
-            fetch('/api/trips', { headers, cache: 'no-store' }),
+            fetch('/api/purchases?limit=200', { headers, cache: 'no-store' }),
+            fetch('/api/trips?limit=200', { headers, cache: 'no-store' }),
           ]);
           let pendingApprovalsCount = 0;
           if (purRes.ok) {
-            const purchases: any[] = await purRes.json();
-            if (Array.isArray(purchases)) {
+            const purData: any = await purRes.json();
+            const purchases: any[] = Array.isArray(purData) ? purData : (Array.isArray(purData?.items) ? purData.items : []);
+            if (purchases.length > 0) {
               pendingApprovalsCount += purchases.filter(
                 (p) =>
                   p.status === 'PENDING_DEPARTMENT_HEAD' &&
@@ -363,8 +367,9 @@ export default function Home() {
             }
           }
           if (tripRes.ok) {
-            const trips: any[] = await tripRes.json();
-            if (Array.isArray(trips)) {
+            const tripData: any = await tripRes.json();
+            const trips: any[] = Array.isArray(tripData) ? tripData : (Array.isArray(tripData?.items) ? tripData.items : []);
+            if (trips.length > 0) {
               pendingApprovalsCount += trips.filter(
                 (t) =>
                   t.status === 'PENDING_DEPARTMENT_HEAD' &&
@@ -404,7 +409,7 @@ export default function Home() {
       const requests: Promise<any>[] = [
         fetch('/api/projects', { headers, cache: 'no-store' }).then(r => r.json()),
         fetch('/api/users', { headers, cache: 'no-store' }).then(r => r.json()),
-        fetch('/api/purchases', { headers, cache: 'no-store' }).then(r => r.json()).catch(() => [])
+        fetch('/api/purchases?limit=200', { headers, cache: 'no-store' }).then(r => r.json()).catch(() => [])
       ];
 
       if (isAdmin) {
@@ -419,7 +424,8 @@ export default function Home() {
 
       if (Array.isArray(pRes)) setProjects(pRes);
       if (Array.isArray(uRes)) setUsers(uRes);
-      if (Array.isArray(purRes)) setSupplyPurchases(purRes);
+      const purList = Array.isArray(purRes) ? purRes : (Array.isArray(purRes?.items) ? purRes.items : null);
+      if (purList) setSupplyPurchases(purList);
       if (isAdmin) {
         if (Array.isArray(aRes)) setAlerts(aRes);
         if (Array.isArray(auditRes)) setAuditLogs(auditRes);

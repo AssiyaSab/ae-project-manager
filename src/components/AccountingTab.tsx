@@ -199,14 +199,16 @@ export default function AccountingTab({ currentUser, projects, users }: any) {
         'x-auth-login': typeof window !== 'undefined' ? localStorage.getItem('ae_auth_login') || '' : ''
       };
       const [pRes, tRes, tlRes, sRes, tasksRes] = await Promise.all([
-        fetch('/api/purchases', { headers }).then(r => r.json()),
-        fetch('/api/trips', { headers }).then(r => r.json()),
+        fetch('/api/purchases?limit=500', { headers }).then(r => r.json()),
+        fetch('/api/trips?limit=500', { headers }).then(r => r.json()),
         fetch('/api/tools', { headers }).then(r => r.json()),
         fetch('/api/sales', { headers }).then(r => r.json()).catch(() => []),
         fetch('/api/tasks?department=accounting', { headers }).then(r => r.json()).catch(() => [])
       ]);
-      if (Array.isArray(pRes)) setPurchases(pRes);
-      if (Array.isArray(tRes)) setTrips(tRes);
+      const pList = Array.isArray(pRes) ? pRes : (Array.isArray(pRes?.items) ? pRes.items : null);
+      const tList = Array.isArray(tRes) ? tRes : (Array.isArray(tRes?.items) ? tRes.items : null);
+      if (pList) setPurchases(pList);
+      if (tList) setTrips(tList);
       if (Array.isArray(tlRes)) setTools(tlRes);
       if (Array.isArray(sRes)) setSales(sRes);
       if (Array.isArray(tasksRes)) setAccountingTasks(tasksRes);
