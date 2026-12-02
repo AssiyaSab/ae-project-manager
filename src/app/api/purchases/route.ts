@@ -263,10 +263,13 @@ export async function POST(request: Request) {
         supplierName: supplierName || null,
         isFirstTimeSupplier: Boolean(isFirstTimeSupplier),
         supplierEdoAddress: isService ? null : (supplierEdoAddress ? String(supplierEdoAddress).trim() : null),
-        edoEmail: edoEmail ? String(edoEmail).trim() : null,
+        edoEmail: isService ? null : (edoEmail ? String(edoEmail).trim() : null),
         poaEmployeeId: isService ? null : (poaEmployeeId ? Number(poaEmployeeId) : null),
         poaEmployeeName: isService ? null : (poaEmployeeName ? String(poaEmployeeName).trim() : null),
-        poaDeliveryMethod: poaDeliveryMethod === 'EDO' ? 'EDO' : 'STANDARD',
+        poaNumber: null,
+        poaDate: null,
+        poaDeliveryMethod: isService ? 'STANDARD' : (poaDeliveryMethod === 'EDO' ? 'EDO' : 'STANDARD'),
+        poaIsEdo: false,
         isService: isReimb ? false : Boolean(isService),
         readinessType: ['IN_STOCK', 'IN_PRODUCTION', 'ON_ORDER'].includes(readinessType) ? readinessType : 'IN_STOCK',
         department: purDept,
@@ -908,17 +911,22 @@ export async function PATCH(request: Request) {
         data.poaIsEdo = poaDeliveryMethod === 'EDO';
       }
     }
+    const effectiveIsService = isService !== undefined ? Boolean(isService) : Boolean(currentPurchase.isService);
     if (isService !== undefined) {
       data.isService = Boolean(isService);
+    }
+    if (effectiveIsService) {
+      data.poaEmployeeId = null;
+      data.poaEmployeeName = null;
+      data.poaNumber = null;
+      data.poaDate = null;
+      data.poaFileUrl = null;
+      data.poaIssuedTo = null;
+      data.poaIsEdo = false;
+      data.poaDeliveryMethod = 'STANDARD';
+      data.supplierEdoAddress = null;
+      data.edoEmail = null;
       if (Boolean(isService)) {
-        data.poaEmployeeId = null;
-        data.poaEmployeeName = null;
-        data.poaNumber = null;
-        data.poaDate = null;
-        data.poaFileUrl = null;
-        data.poaIssuedTo = null;
-        data.poaIsEdo = false;
-        data.supplierEdoAddress = null;
         data.inTransitAt = null;
         data.deliveredAt = null;
         const isAlreadyPaid =

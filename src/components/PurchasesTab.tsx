@@ -1438,7 +1438,14 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
               </button>
               <button
                 type="button"
-                onClick={() => setIsService(true)}
+                onClick={() => {
+                  setIsService(true);
+                  setPoaEmployeeName('');
+                  setPoaDeliveryMethod('STANDARD');
+                  setSupplierEdoAddress('');
+                  setEdoEmail('');
+                  setIsFirstTimeSupplier(false);
+                }}
                 style={{
                   flex: 1,
                   height: '100%',
@@ -1679,7 +1686,7 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
             )}
           </div>
 
-          {!isReimbursement && (
+          {!isReimbursement && !isService && (
             <div style={{ flex: '1 1 280px', padding: '8px 12px', borderRadius: '8px', background: 'rgba(139, 92, 246, 0.08)', border: '1px solid rgba(139, 92, 246, 0.25)', display: 'flex', flexDirection: 'column', gap: '6px' }}>
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', flexWrap: 'wrap' }}>
                 <span style={{ fontSize: '0.78rem', color: '#ddd6fe', fontWeight: 600 }}>📄 Формат закрытия (ЭДО / Бумага):</span>
@@ -1968,7 +1975,14 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
                     </button>
                     <button
                       type="button"
-                      onClick={() => setIsService(true)}
+                      onClick={() => {
+                        setIsService(true);
+                        setPoaEmployeeName('');
+                        setPoaDeliveryMethod('STANDARD');
+                        setSupplierEdoAddress('');
+                        setEdoEmail('');
+                        setIsFirstTimeSupplier(false);
+                      }}
                       className="inline-btn"
                       style={{ background: isService ? '#f59e0b' : 'rgba(255,255,255,0.06)', color: '#fff', fontSize: '0.76rem' }}
                     >
@@ -2410,8 +2424,9 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
                     </div>
 
                     {/* POA (ДОВЕРЕННОСТЬ Д-1) / EDO INFO */}
-                    {((!p.isService && ['APPROVED_FOR_PAYMENT', 'PAID_AND_ORDERED', 'PAID', 'IN_PRODUCTION', 'ON_ORDER', 'POA_ISSUED', 'IN_TRANSIT', 'PARTIALLY_DELIVERED', 'DELIVERED'].includes(p.status) &&
-                      Boolean(p.poaEmployeeName || p.poaDeliveryMethod)) || (p.poaDeliveryMethod === 'EDO' && Boolean(p.edoEmail))) && (
+                    {!p.isService &&
+                      ['APPROVED_FOR_PAYMENT', 'PAID_AND_ORDERED', 'PAID', 'IN_PRODUCTION', 'ON_ORDER', 'POA_ISSUED', 'IN_TRANSIT', 'PARTIALLY_DELIVERED', 'DELIVERED'].includes(p.status) &&
+                      Boolean(p.poaEmployeeName || p.poaDeliveryMethod) && (
                       <div style={{
                         marginTop: '8px',
                         padding: '8px 12px',
@@ -2449,9 +2464,10 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
                       </div>
                     )}
 
-                    {/* УТОЧНЕНИЕ ФОРМАТА ЭДО / ПОЧТЫ ЭДО И ПОЛУЧАТЕЛЯ Д-1 (ДЛЯ ВСЕХ УЧАСТНИКОВ ЗАЯВКИ) */}
-                    {(['MANAGER', 'SUPPLY', 'ADMIN', 'ACCOUNTANT', 'CHIEF_ACCOUNTANT'].includes(role) ||
-                      (currentUser?.id && (p.requesterId === currentUser.id || p.poaEmployeeId === currentUser.id))) &&
+                    {/* УТОЧНЕНИЕ ФОРМАТА ЭДО / ПОЧТЫ ЭДО И ПОЛУЧАТЕЛЯ Д-1 (ТОЛЬКО ДЛЯ ТМЦ) */}
+                    {!p.isService &&
+                      (['MANAGER', 'SUPPLY', 'ADMIN', 'ACCOUNTANT', 'CHIEF_ACCOUNTANT'].includes(role) ||
+                        (currentUser?.id && (p.requesterId === currentUser.id || p.poaEmployeeId === currentUser.id))) &&
                       !p.poaNumber &&
                       !['COMPLETED', 'REJECTED'].includes(p.status) && (
                       <div style={{
@@ -2663,7 +2679,7 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
                       </div>
                     )}
 
-                    {p.poaNumber && (
+                    {!p.isService && p.poaNumber && (
                       <div style={{ 
                         marginTop: '8px', 
                         padding: '8px 12px', 
@@ -2682,7 +2698,7 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
                         </div>
                         <div style={{ display: 'flex', gap: '15px', marginTop: '3px', color: 'var(--text-muted)', flexWrap: 'wrap' }}>
                           {p.poaIssuedTo && <span>Выдана на: <strong>{p.poaIssuedTo}</strong></span>}
-                          {p.poaFileUrl && (
+                          {!p.isService && p.poaFileUrl && (
                             <a href={p.poaFileUrl} target="_blank" rel="noreferrer" style={{ color: '#93c5fd', textDecoration: 'underline' }}>
                               📥 Скан доверенности
                             </a>
@@ -2801,7 +2817,7 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
                         );
                       })()}
 
-                      {p.poaFileUrl && (
+                      {!p.isService && p.poaFileUrl && (
                         <button
                           type="button"
                           onClick={() => setPreviewFile({ url: formatTelegramOrFileUrl(p.poaFileUrl), title: `📑 Доверенность Д-1 (Заявка #${p.id})` })}
@@ -3612,7 +3628,20 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
                   </button>
                   <button
                     type="button"
-                    onClick={() => setEditingPurchase({ ...editingPurchase, isService: true })}
+                    onClick={() =>
+                      setEditingPurchase({
+                        ...editingPurchase,
+                        isService: true,
+                        poaEmployeeId: null,
+                        poaEmployeeName: '',
+                        poaNumber: '',
+                        poaDate: null,
+                        poaDeliveryMethod: 'STANDARD',
+                        poaIsEdo: false,
+                        supplierEdoAddress: '',
+                        edoEmail: '',
+                      })
+                    }
                     className="inline-btn"
                     style={{
                       flex: 1,
@@ -3643,9 +3672,10 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
               {canCommentInvoice && (
                 <input className="form-input" placeholder="💬 Комментарий к счету" value={editingPurchase.invoiceComment || ''} onChange={e => setEditingPurchase({...editingPurchase, invoiceComment: e.target.value})} />
               )}
+              {!editingPurchase.isService && (
               <div style={{ padding: '10px', borderRadius: '8px', background: 'rgba(139, 92, 246, 0.1)', border: '1px solid rgba(139, 92, 246, 0.3)', display: 'flex', flexDirection: 'column', gap: '8px' }}>
                 <div style={{ fontSize: '0.76rem', fontWeight: 600, color: '#ddd6fe' }}>
-                  {editingPurchase.isService ? '📡 Формат закрытия (ЭДО / Бумага):' : '📜 Доверенность Д-1 (получатель и формат):'}
+                  📜 Доверенность Д-1 (получатель и формат):
                 </div>
                 {!editingPurchase.isService && (
                   <select
@@ -3701,6 +3731,7 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
                   </>
                 )}
               </div>
+              )}
               {Array.isArray(editingPurchase.items) && (
                 <div style={{ padding: '8px', borderRadius: '8px', border: '1px solid var(--border-color)', display: 'flex', flexDirection: 'column', gap: '6px', maxHeight: '170px', overflowY: 'auto' }}>
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
