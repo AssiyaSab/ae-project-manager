@@ -71,7 +71,10 @@ export default function TripsTab({ currentUser, projects, users }: any) {
   const [accomDays, setAccomDays] = useState('');
   const [accomComment, setAccomComment] = useState('');
   const [accomReceiptUrl, setAccomReceiptUrl] = useState('');
+  const [accomPaymentMode, setAccomPaymentMode] = useState<'ADVANCE' | 'REIMBURSEMENT'>('ADVANCE');
+  const [accomVerifyError, setAccomVerifyError] = useState('');
   const [isUploadingAccom, setIsUploadingAccom] = useState(false);
+  const [uploadingClosingAccomId, setUploadingClosingAccomId] = useState<number | null>(null);
 
   const [editingTrip, setEditingTrip] = useState<any>(null);
 
@@ -328,6 +331,10 @@ export default function TripsTab({ currentUser, projects, users }: any) {
       showToast('Укажите сумму за проживание', 'error');
       return;
     }
+    if (accomPaymentMode === 'REIMBURSEMENT' && !accomReceiptUrl.trim()) {
+      showToast('Для возмещения по чеку обязательно прикрепите проверенное фото или PDF чека/АВР', 'error');
+      return;
+    }
     const k = `accom_create_${accomModalTrip.id}`;
     if (loadingKey === k) return;
     setLoadingKey(k);
@@ -340,6 +347,7 @@ export default function TripsTab({ currentUser, projects, users }: any) {
           amount: Number(accomAmount),
           days: accomDays ? Number(accomDays) : null,
           comment: accomComment.trim() || null,
+          paymentMode: accomPaymentMode,
           receiptFileUrl: accomReceiptUrl.trim() || null,
         }),
       });
@@ -354,12 +362,55 @@ export default function TripsTab({ currentUser, projects, users }: any) {
       setAccomDays('');
       setAccomComment('');
       setAccomReceiptUrl('');
+      setAccomPaymentMode('ADVANCE');
+      setAccomVerifyError('');
       fetchData();
     } catch (err) {
       console.error(err);
       showToast('Ошибка сети при отправке заявки на проживание', 'error');
     } finally {
       setLoadingKey(null);
+    }
+  };
+
+  const handleUploadClosingReceipt = async (accomId: number, file: File) => {
+    setUploadingClosingAccomId(accomId);
+    try {
+      const fd = new FormData();
+      fd.append('file', file);
+      const authHeaders = getAuthHeaders();
+      const verifyRes = await fetch('/api/receipts/verify', {
+        method: 'POST',
+        headers: {
+          'x-auth-password': authHeaders['x-auth-password'] || '',
+          'x-auth-login': authHeaders['x-auth-login'] || '',
+        },
+        body: fd,
+      });
+      const verifyData = await verifyRes.json().catch(() => ({}));
+      if (!verifyRes.ok || !verifyData.isValidReceipt) {
+        const reason = verifyData.rejectionReason || verifyData.error || 'Файл не распознан как читаемый чек или АВР';
+        showToast(`❌ Файл отклонен: ${reason}`, 'error');
+        return;
+      }
+      const url = await uploadFileCompressed(file, 'trip-accom', getAuthHeaders());
+      const res = await fetch('/api/trips/accommodation', {
+        method: 'PATCH',
+        headers: getAuthHeaders(),
+        body: JSON.stringify({ id: accomId, action: 'UPLOAD_CLOSING_RECEIPT', closingReceiptUrl: url }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        showToast(data.error || 'Не удалось сохранить закрывающий чек', 'error');
+        return;
+      }
+      showToast('✅ Закрывающий чек/АВР подтвержден ИИ и сохранен', 'success');
+      fetchData();
+    } catch (err) {
+      console.error(err);
+      showToast('Ошибка при проверке или загрузке чека', 'error');
+    } finally {
+      setUploadingClosingAccomId(null);
     }
   };
 
@@ -986,6 +1037,8 @@ export default function TripsTab({ currentUser, projects, users }: any) {
                           setAccomDays('');
                           setAccomComment('');
                           setAccomReceiptUrl('');
+                          setAccomPaymentMode('ADVANCE');
+                          setAccomVerifyError('');
                         }}
                         className="inline-btn"
                         style={{ background: 'rgba(245, 158, 11, 0.18)', color: '#fbbf24', border: '1px solid rgba(245, 158, 11, 0.35)', fontSize: '0.76rem', fontWeight: 600 }}
@@ -1180,6 +1233,8 @@ export default function TripsTab({ currentUser, projects, users }: any) {
                           setAccomDays('');
                           setAccomComment('');
                           setAccomReceiptUrl('');
+                          setAccomPaymentMode('ADVANCE');
+                          setAccomVerifyError('');
                         }}
                         className="inline-btn"
                         style={{ background: 'rgba(245, 158, 11, 0.18)', color: '#fbbf24', border: '1px solid rgba(245, 158, 11, 0.35)', fontSize: '0.76rem', fontWeight: 600 }}
@@ -1231,9 +1286,19 @@ export default function TripsTab({ currentUser, projects, users }: any) {
                     </div>
                     {t.accommodationRequests.map((ar: any) => {
                       const canSeeAccomSum = isAccountingOrAdmin || ar.employeeId === currentUser?.id;
+                      const isAdvance = ar.paymentMode !== 'REIMBURSEMENT';
+                      const canUploadClosing =
+                        ar.status === 'AWAITING_RECEIPT' &&
+                        (isAccountingOrAdmin ||
+                          ar.employeeId === currentUser?.id ||
+                          t.employeeId === currentUser?.id ||
+                          (Array.isArray(t.participants) && t.participants.some((pt: any) => pt.employeeId === currentUser?.id)));
                       return (
                         <div key={ar.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px', fontSize: '0.78rem', padding: '6px 8px', borderRadius: '6px', background: 'rgba(255,255,255,0.03)' }}>
                           <div>
+                            <span style={{ fontSize: '0.68rem', padding: '1px 6px', borderRadius: '4px', marginRight: '6px', background: isAdvance ? 'rgba(56,189,248,0.16)' : 'rgba(16,185,129,0.16)', color: isAdvance ? '#38bdf8' : '#34d399', fontWeight: 700 }}>
+                              {isAdvance ? '💸 Аванс' : '🧾 Возмещение'}
+                            </span>
                             <strong>{ar.employee?.name || 'Сотрудник'}</strong>
                             {canSeeAccomSum && <> — <strong className="tabular-nums">{formatMoney(ar.amount || 0)}</strong></>}
                             {ar.days ? ` (${ar.days} сут.)` : ''}
@@ -1241,11 +1306,21 @@ export default function TripsTab({ currentUser, projects, users }: any) {
                             {ar.receiptFileUrl && (
                               <button
                                 type="button"
-                                onClick={() => setPreviewFile({ url: formatTelegramOrFileUrl(ar.receiptFileUrl), title: `🧾 Чек проживания #${ar.id}` })}
+                                onClick={() => setPreviewFile({ url: formatTelegramOrFileUrl(ar.receiptFileUrl), title: `🧾 Чек / документ проживания #${ar.id}` })}
                                 className="inline-btn"
                                 style={{ marginLeft: '8px', background: 'rgba(56, 189, 248, 0.14)', color: '#38bdf8', fontSize: '0.71rem', padding: '2px 7px' }}
                               >
                                 🧾 Чек
+                              </button>
+                            )}
+                            {ar.closingReceiptUrl && ar.closingReceiptUrl !== ar.receiptFileUrl && (
+                              <button
+                                type="button"
+                                onClick={() => setPreviewFile({ url: formatTelegramOrFileUrl(ar.closingReceiptUrl), title: `🧾 Закрывающий чек/АВР #${ar.id}` })}
+                                className="inline-btn"
+                                style={{ marginLeft: '6px', background: 'rgba(16, 185, 129, 0.16)', color: '#34d399', fontSize: '0.71rem', padding: '2px 7px' }}
+                              >
+                                📎 Закр. чек/АВР
                               </button>
                             )}
                           </div>
@@ -1255,11 +1330,48 @@ export default function TripsTab({ currentUser, projects, users }: any) {
                               fontWeight: 700,
                               padding: '2px 7px',
                               borderRadius: '6px',
-                              background: ar.status === 'PAID' ? 'rgba(16,185,129,0.2)' : ar.status === 'APPROVED_BY_DIRECTOR' ? 'rgba(16,185,129,0.14)' : ar.status === 'REJECTED' ? 'rgba(239,68,68,0.2)' : 'rgba(245,158,11,0.2)',
-                              color: ar.status === 'PAID' ? '#10b981' : ar.status === 'APPROVED_BY_DIRECTOR' ? '#34d399' : ar.status === 'REJECTED' ? '#ef4444' : '#fbbf24',
+                              background: ar.status === 'PAID' ? 'rgba(16,185,129,0.2)' : ar.status === 'AWAITING_RECEIPT' ? 'rgba(56,189,248,0.2)' : ar.status === 'APPROVED_BY_DIRECTOR' ? 'rgba(16,185,129,0.14)' : ar.status === 'REJECTED' ? 'rgba(239,68,68,0.2)' : 'rgba(245,158,11,0.2)',
+                              color: ar.status === 'PAID' ? '#10b981' : ar.status === 'AWAITING_RECEIPT' ? '#38bdf8' : ar.status === 'APPROVED_BY_DIRECTOR' ? '#34d399' : ar.status === 'REJECTED' ? '#ef4444' : '#fbbf24',
                             }}>
-                              {ar.status === 'PAID' ? '💳 ОПЛАЧЕНО' : ar.status === 'APPROVED_BY_DIRECTOR' ? '🟢 ОДОБРЕНО ДИРЕКТОРОМ' : ar.status === 'REJECTED' ? '❌ ОТКЛОНЕНО' : '⏳ ЖДЕТ ДИРЕКТОРА'}
+                              {ar.status === 'PAID'
+                                ? (isAdvance ? '✅ ЗАКРЫТО (ЧЕК/АВР СДАН)' : '✅ ВОЗМЕЩЕНО И ЗАКРЫТО')
+                                : ar.status === 'AWAITING_RECEIPT'
+                                  ? '💳 ДЕНЬГИ ВЫДАНЫ (ЖДЕМ ЧЕК/АВР)'
+                                  : ar.status === 'APPROVED_BY_DIRECTOR'
+                                    ? '🟢 ОДОБРЕНО ДИРЕКТОРОМ'
+                                    : ar.status === 'REJECTED'
+                                      ? '❌ ОТКЛОНЕНО'
+                                      : '⏳ ЖДЕТ ДИРЕКТОРА'}
                             </span>
+                            {canUploadClosing && (
+                              <label
+                                style={{
+                                  display: 'inline-flex',
+                                  alignItems: 'center',
+                                  gap: '5px',
+                                  cursor: uploadingClosingAccomId === ar.id ? 'wait' : 'pointer',
+                                  background: '#0ea5e9',
+                                  color: '#fff',
+                                  fontSize: '0.71rem',
+                                  fontWeight: 600,
+                                  padding: '3px 9px',
+                                  borderRadius: '6px',
+                                }}
+                              >
+                                {uploadingClosingAccomId === ar.id ? '🤖 Проверка чека...' : '📎 Загрузить чек или АВР'}
+                                <input
+                                  type="file"
+                                  accept=".pdf,image/*"
+                                  style={{ display: 'none' }}
+                                  disabled={uploadingClosingAccomId === ar.id}
+                                  onChange={(e) => {
+                                    const f = e.target.files?.[0];
+                                    if (f) handleUploadClosingReceipt(ar.id, f);
+                                    e.target.value = '';
+                                  }}
+                                />
+                              </label>
+                            )}
                             {ar.status === 'PENDING_DIRECTOR' && currentUser?.role === 'ADMIN' && (
                               <>
                                 <button
@@ -1290,7 +1402,7 @@ export default function TripsTab({ currentUser, projects, users }: any) {
                                 className="inline-btn"
                                 style={{ background: '#10b981', color: '#fff', fontSize: '0.71rem', padding: '3px 8px', fontWeight: 600 }}
                               >
-                                💳 Оплачено на счет сотрудника
+                                {ar.paymentMode !== 'REIMBURSEMENT' ? '💳 Деньги выданы (Ждем чек/АВР)' : '💳 Возместить и закрыть'}
                               </button>
                             )}
                           </div>
@@ -1753,10 +1865,14 @@ export default function TripsTab({ currentUser, projects, users }: any) {
         const reqCert = advanceReportTrip.requireCertificate !== false;
         const reqTickets = Boolean(advanceReportTrip.requireTickets);
         const reqAccom = Boolean(advanceReportTrip.requireAccommodation);
+        const hasAwaitingReceipt =
+          Array.isArray(advanceReportTrip.accommodationRequests) &&
+          advanceReportTrip.accommodationRequests.some((ar: any) => ar.status === 'AWAITING_RECEIPT');
         const allChecked =
           (!reqCert || advSubCert) &&
           (!reqTickets || advSubTickets) &&
-          (!reqAccom || advSubAccom);
+          (!reqAccom || advSubAccom) &&
+          !hasAwaitingReceipt;
         const key = `trip_${advanceReportTrip.id}_DOCS_SUBMITTED`;
         return (
           <div style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, background: 'rgba(0,0,0,0.82)', display: 'flex', justifyContent: 'center', alignItems: 'center', zIndex: 1000 }}>
@@ -1765,6 +1881,11 @@ export default function TripsTab({ currentUser, projects, users }: any) {
               <p style={{ fontSize: '0.82rem', color: 'var(--text-muted)', marginTop: 0, marginBottom: '14px' }}>
                 {advanceReportTrip.employee?.name} • {advanceReportTrip.destination}
               </p>
+              {hasAwaitingReceipt && (
+                <div style={{ marginBottom: '12px', padding: '8px 10px', borderRadius: '6px', background: 'rgba(239, 68, 68, 0.14)', border: '1px solid rgba(239, 68, 68, 0.45)', color: '#fca5a5', fontSize: '0.78rem' }}>
+                  ⛔ <strong>Нельзя закрыть авансовый отчёт:</strong> по выданному авансу на проживание сотрудник ещё не загрузил закрывающий чек или АВР.
+                </div>
+              )}
               <form
                 onSubmit={async (e) => {
                   e.preventDefault();
@@ -1873,12 +1994,56 @@ export default function TripsTab({ currentUser, projects, users }: any) {
 
       {accomModalTrip && (
         <div style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, background: 'rgba(0,0,0,0.8)', display: 'flex', justifyContent: 'center', alignItems: 'center', zIndex: 1000, padding: '16px' }}>
-          <div className="form-card" style={{ width: '460px', maxWidth: '100%', background: '#151b26' }}>
-            <h3 style={{ marginTop: 0, marginBottom: '6px' }}>🏠 Заявка на проживание (по факту)</h3>
-            <p style={{ fontSize: '0.82rem', color: 'var(--text-muted)', marginTop: 0, marginBottom: '14px' }}>
+          <div className="form-card" style={{ width: '500px', maxWidth: '100%', maxHeight: '92vh', overflowY: 'auto', background: '#151b26' }}>
+            <h3 style={{ marginTop: 0, marginBottom: '6px' }}>🏠 Проживание и расходы в командировке</h3>
+            <p style={{ fontSize: '0.82rem', color: 'var(--text-muted)', marginTop: 0, marginBottom: '12px' }}>
               Командировка #{accomModalTrip.id} • {accomModalTrip.destination}
             </p>
             <form onSubmit={handleAccommodationSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAccomPaymentMode('ADVANCE');
+                    setAccomVerifyError('');
+                  }}
+                  style={{
+                    textAlign: 'left',
+                    padding: '10px 12px',
+                    borderRadius: '8px',
+                    cursor: 'pointer',
+                    border: accomPaymentMode === 'ADVANCE' ? '2px solid #38bdf8' : '1px solid var(--border-color)',
+                    background: accomPaymentMode === 'ADVANCE' ? 'rgba(56, 189, 248, 0.14)' : 'rgba(255,255,255,0.03)',
+                    color: '#fff',
+                  }}
+                >
+                  <div style={{ fontWeight: 700, fontSize: '0.84rem' }}>💸 Нужны деньги ДО оплаты (Аванс на карту)</div>
+                  <div style={{ fontSize: '0.73rem', color: '#cbd5e1', marginTop: '3px' }}>
+                    Если своих денег нет: запросите сумму заранее (чек не нужен), а после получения денег и оплаты прикрепите чек или АВР.
+                  </div>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAccomPaymentMode('REIMBURSEMENT');
+                    setAccomVerifyError('');
+                  }}
+                  style={{
+                    textAlign: 'left',
+                    padding: '10px 12px',
+                    borderRadius: '8px',
+                    cursor: 'pointer',
+                    border: accomPaymentMode === 'REIMBURSEMENT' ? '2px solid #10b981' : '1px solid var(--border-color)',
+                    background: accomPaymentMode === 'REIMBURSEMENT' ? 'rgba(16, 185, 129, 0.14)' : 'rgba(255,255,255,0.03)',
+                    color: '#fff',
+                  }}
+                >
+                  <div style={{ fontWeight: 700, fontSize: '0.84rem' }}>🧾 Уже оплатил сам (Возмещение по чеку)</div>
+                  <div style={{ fontSize: '0.73rem', color: '#cbd5e1', marginTop: '3px' }}>
+                    Если вы уже оплатили жилье/расходы из своих средств — прикрепите чек для возврата на карту.
+                  </div>
+                </button>
+              </div>
               <div style={{ display: 'flex', gap: '8px' }}>
                 <div style={{ flex: 2 }}>
                   <label style={{ display: 'block', fontSize: '0.76rem', color: 'var(--text-muted)', marginBottom: '4px' }}>Сумма за жилье (₸) *</label>
@@ -1913,37 +2078,87 @@ export default function TripsTab({ currentUser, projects, users }: any) {
                 required
               />
               <div>
-                <label style={{ display: 'block', fontSize: '0.76rem', color: 'var(--text-muted)', marginBottom: '4px' }}>Фото чека / квитанции / счета</label>
-                <div style={{ display: 'flex', gap: '6px', alignItems: 'center' }}>
-                  <input
-                    className="form-input"
-                    placeholder="https://..."
-                    value={accomReceiptUrl}
-                    onChange={(e) => setAccomReceiptUrl(e.target.value)}
-                  />
-                  <input
-                    type="file"
-                    accept=".pdf,image/*"
-                    style={{ maxWidth: '145px', fontSize: '0.75rem' }}
-                    disabled={isUploadingAccom}
-                    onChange={async (e) => {
-                      const f = e.target.files?.[0];
-                      if (!f) return;
-                      setIsUploadingAccom(true);
-                      try {
-                        const url = await uploadFileCompressed(f, 'trip-accom', getAuthHeaders());
-                        setAccomReceiptUrl(url);
-                        showToast('📎 Чек загружен', 'info');
-                      } finally {
-                        setIsUploadingAccom(false);
+                <label style={{ display: 'block', fontSize: '0.76rem', color: accomPaymentMode === 'REIMBURSEMENT' ? '#34d399' : 'var(--text-muted)', fontWeight: accomPaymentMode === 'REIMBURSEMENT' ? 600 : 400, marginBottom: '4px' }}>
+                  {accomPaymentMode === 'REIMBURSEMENT'
+                    ? '📎 Фото или PDF чека / АВР * (обязательно, проверяется ИИ)'
+                    : '📎 Скрин переписки / брони / счета от арендодателя (необязательно)'}
+                </label>
+                <input
+                  type="file"
+                  accept=".pdf,image/*"
+                  style={{ fontSize: '0.78rem' }}
+                  disabled={isUploadingAccom}
+                  onChange={async (e) => {
+                    const f = e.target.files?.[0];
+                    if (!f) return;
+                    setIsUploadingAccom(true);
+                    setAccomVerifyError('');
+                    try {
+                      if (accomPaymentMode === 'REIMBURSEMENT') {
+                        const fd = new FormData();
+                        fd.append('file', f);
+                        const authHeaders = getAuthHeaders();
+                        const verifyRes = await fetch('/api/receipts/verify', {
+                          method: 'POST',
+                          headers: {
+                            'x-auth-password': authHeaders['x-auth-password'] || '',
+                            'x-auth-login': authHeaders['x-auth-login'] || '',
+                          },
+                          body: fd,
+                        });
+                        const verifyData = await verifyRes.json().catch(() => ({}));
+                        if (!verifyRes.ok || !verifyData.isValidReceipt) {
+                          const reason = verifyData.rejectionReason || verifyData.error || 'Файл не распознан как читаемый чек или квитанция';
+                          setAccomVerifyError(reason);
+                          showToast(`❌ Файл отклонен: ${reason}`, 'error');
+                          e.target.value = '';
+                          return;
+                        }
+                        if (verifyData.amount && Number(verifyData.amount) > 0 && !accomAmount) {
+                          setAccomAmount(String(verifyData.amount));
+                        }
                       }
-                    }}
-                  />
-                </div>
+                      const url = await uploadFileCompressed(f, 'trip-accom', getAuthHeaders());
+                      setAccomReceiptUrl(url);
+                      showToast(accomPaymentMode === 'REIMBURSEMENT' ? '✅ Чек проверен ИИ и загружен' : '📎 Файл загружен', 'success');
+                    } catch {
+                      setAccomVerifyError('Ошибка при проверке или загрузке файла');
+                      showToast('Ошибка загрузки файла', 'error');
+                    } finally {
+                      setIsUploadingAccom(false);
+                    }
+                  }}
+                />
+                {isUploadingAccom && (
+                  <div style={{ fontSize: '0.74rem', color: '#38bdf8', marginTop: '4px' }}>
+                    {accomPaymentMode === 'REIMBURSEMENT' ? '🤖 Проверка чека через Gemini ИИ и загрузка...' : '⏳ Загрузка файла...'}
+                  </div>
+                )}
+                {accomVerifyError && (
+                  <div style={{ marginTop: '6px', padding: '7px 9px', borderRadius: '6px', background: 'rgba(239,68,68,0.14)', border: '1px solid rgba(239,68,68,0.45)', color: '#fca5a5', fontSize: '0.76rem' }}>
+                    ❌ {accomVerifyError}
+                  </div>
+                )}
+                {accomReceiptUrl && !accomVerifyError && (
+                  <div style={{ fontSize: '0.75rem', color: '#34d399', marginTop: '4px' }}>✅ Файл прикреплен</div>
+                )}
               </div>
               <div style={{ display: 'flex', gap: '10px', marginTop: '6px' }}>
                 <button type="button" className="inline-btn" onClick={() => setAccomModalTrip(null)}>Отмена</button>
-                <button type="submit" disabled={isUploadingAccom || loadingKey === `accom_create_${accomModalTrip.id}`} className="btn-submit" style={{ background: '#f59e0b', color: '#fff' }}>
+                <button
+                  type="submit"
+                  disabled={
+                    isUploadingAccom ||
+                    loadingKey === `accom_create_${accomModalTrip.id}` ||
+                    (accomPaymentMode === 'REIMBURSEMENT' && !accomReceiptUrl.trim())
+                  }
+                  className="btn-submit"
+                  style={{
+                    background: (isUploadingAccom || (accomPaymentMode === 'REIMBURSEMENT' && !accomReceiptUrl.trim())) ? '#475569' : '#f59e0b',
+                    color: '#fff',
+                    cursor: (isUploadingAccom || (accomPaymentMode === 'REIMBURSEMENT' && !accomReceiptUrl.trim())) ? 'not-allowed' : 'pointer',
+                  }}
+                >
                   {loadingKey === `accom_create_${accomModalTrip.id}` ? '⏳ Отправка...' : '🏠 Отправить Директору'}
                 </button>
               </div>

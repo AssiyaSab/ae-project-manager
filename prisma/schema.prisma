@@ -297,8 +297,10 @@ model TripAccommodationRequest {
   amount             Float        @default(0)
   days               Int?
   comment            String?
+  paymentMode        String       @default("ADVANCE") // "ADVANCE" | "REIMBURSEMENT"
   receiptFileUrl     String?
-  status             String       @default("PENDING_DIRECTOR") // PENDING_DIRECTOR | APPROVED_BY_DIRECTOR | PAID | REJECTED
+  closingReceiptUrl  String?
+  status             String       @default("PENDING_DIRECTOR") // PENDING_DIRECTOR | APPROVED_BY_DIRECTOR | AWAITING_RECEIPT | PAID | REJECTED
   directorApprovedAt DateTime?
   paidAt             DateTime?
   createdAt          DateTime     @default(now())

@@ -241,9 +241,11 @@ export const FSM_ACTIONS = [
   'TRIP_WIZ_DEST',
   'TRIP_WIZ_DATES',
   'TRIP_WIZ_BUDGET',
+  'TRIP_ACCOM_WIZ_MODE',
   'TRIP_ACCOM_WIZ_AMOUNT',
   'TRIP_ACCOM_WIZ_COMMENT',
   'TRIP_ACCOM_WIZ_PHOTO',
+  'TRIP_ACCOM_CLOSING_PHOTO',
   'AWAITING_PURCHASE_SPEC',
   'SERVICE_ACT_FILE',
 ];
@@ -887,10 +889,114 @@ export async function handleIncomingBotMessage(
       where: { userId: user.id, action: 'SERVICE_ACT_FILE', createdAt: { gte: new Date(Date.now() - 30 * 60 * 1000) } },
       orderBy: { createdAt: 'desc' }
     });
+    // 1.5.0-accom-closing Trip Accommodation Closing Receipt Upload (TRIP_ACCOM_CLOSING_PHOTO)
+    const pendingTripAccomClosing = await prisma.auditLog.findFirst({
+      where: { userId: user.id, action: 'TRIP_ACCOM_CLOSING_PHOTO', createdAt: { gte: new Date(Date.now() - 30 * 60 * 1000) } },
+      orderBy: { createdAt: 'desc' }
+    });
+    if (pendingTripAccomClosing && pendingTripAccomClosing.details) {
+      try {
+        const clData = JSON.parse(pendingTripAccomClosing.details);
+        const tgUrl = await getTelegramFileUrl(fileContext.fileId);
+        if (!tgUrl) {
+          return { replyText: '⚠️ Не удалось получить файл из Telegram. Пожалуйста, отправьте фото или PDF ещё раз.' };
+        }
+        const fileRes = await fetch(tgUrl);
+        if (!fileRes.ok) {
+          return { replyText: '⚠️ Не удалось скачать файл из Telegram. Пожалуйста, отправьте ещё раз.' };
+        }
+        const buffer = Buffer.from(await fileRes.arrayBuffer());
+        const mimeType = fileRes.headers.get('content-type') || (fileContext.type === 'photo' ? 'image/jpeg' : '');
+        const filename = fileContext.fileName || (fileContext.type === 'photo' ? 'receipt.jpg' : 'receipt.pdf');
+        const verify = await verifyReceiptBuffer(buffer, mimeType, filename);
+        if (!verify.isValidReceipt) {
+          return {
+            replyText:
+              `❌ Файл отклонен: ${verify.rejectionReason || 'не обнаружен читаемый чек или АВР'}.\n\n` +
+              `Пожалуйста, отправьте четкое фото чека об оплате или АВР.`,
+          };
+        }
+
+        const savedUrl = await uploadTelegramFileToBlob(fileContext.fileId, 'trip-accom', fileContext.fileName);
+        const accom = await prisma.tripAccommodationRequest.findUnique({
+          where: { id: Number(clData.accomId) },
+          include: { trip: true, employee: true },
+        });
+        if (accom) {
+          await prisma.tripAccommodationRequest.update({
+            where: { id: accom.id },
+            data: {
+              closingReceiptUrl: savedUrl,
+              receiptFileUrl: accom.receiptFileUrl || savedUrl,
+              status: 'PAID',
+            },
+          });
+          const remaining = await prisma.tripAccommodationRequest.count({
+            where: { tripId: accom.tripId, status: 'AWAITING_RECEIPT' },
+          });
+          if (remaining === 0) {
+            await prisma.businessTrip.update({
+              where: { id: accom.tripId },
+              data: { submittedAccommodation: true },
+            });
+          }
+          const accountants = await prisma.user.findMany({
+            where: { role: { in: ['ACCOUNTANT', 'CHIEF_ACCOUNTANT'] }, telegramId: { not: null } },
+          });
+          for (const acc of accountants) {
+            if (acc.telegramId) {
+              await sendTelegramMessage(
+                acc.telegramId,
+                `🧾✅ *Загружен закрывающий чек/АВР по авансу #${accom.id}*\n• Командировка: #${accom.tripId} (${accom.trip.destination})\n• Сотрудник: ${accom.employee?.name || user.name}\n• Сумма: ${accom.amount.toLocaleString('ru-RU')} ₸\n📎 [Открыть чек / АВР](${savedUrl})`,
+                { parse_mode: 'Markdown' }
+              ).catch(() => {});
+            }
+          }
+        }
+        await prisma.auditLog.delete({ where: { id: pendingTripAccomClosing.id } }).catch(() => {});
+        return {
+          replyText: `✅ *Закрывающий чек/АВР принят и проверен ИИ!* Расход по проживанию закрыт.`,
+          keyboard: getMenuKeyboard(user.role),
+        };
+      } catch (err) {
+        console.error('Error handling TRIP_ACCOM_CLOSING_PHOTO:', err);
+        return { replyText: '⚠️ Не удалось проверить чек. Пожалуйста, отправьте фото или PDF ещё раз.' };
+      }
+    }
+
     const pendingTripAccomPhoto = await prisma.auditLog.findFirst({
       where: { userId: user.id, action: 'TRIP_ACCOM_WIZ_PHOTO', createdAt: { gte: new Date(Date.now() - 30 * 60 * 1000) } },
       orderBy: { createdAt: 'desc' }
     });
+    if (pendingTripAccomPhoto && pendingTripAccomPhoto.details) {
+      try {
+        const acData = JSON.parse(pendingTripAccomPhoto.details);
+        const isReimbMode = acData.paymentMode === 'REIMBURSEMENT';
+        if (isReimbMode) {
+          const tgUrl = await getTelegramFileUrl(fileContext.fileId);
+          if (!tgUrl) {
+            return { replyText: '⚠️ Не удалось получить файл из Telegram. Отправьте чек ещё раз.' };
+          }
+          const fileRes = await fetch(tgUrl);
+          if (!fileRes.ok) {
+            return { replyText: '⚠️ Не удалось скачать файл из Telegram. Попробуйте ещё раз.' };
+          }
+          const buffer = Buffer.from(await fileRes.arrayBuffer());
+          const mimeType = fileRes.headers.get('content-type') || (fileContext.type === 'photo' ? 'image/jpeg' : '');
+          const filename = fileContext.fileName || (fileContext.type === 'photo' ? 'receipt.jpg' : 'receipt.pdf');
+          const verify = await verifyReceiptBuffer(buffer, mimeType, filename);
+          if (!verify.isValidReceipt) {
+            return {
+              replyText:
+                `❌ Файл отклонен: ${verify.rejectionReason || 'не обнаружен читаемый чек об оплате'}.\n\n` +
+                `Для режима возмещения отправьте четкое фото фискального чека или квитанции об оплате.`,
+            };
+          }
+        }
+      } catch (err) {
+        console.error('Error pre-verifying TRIP_ACCOM_WIZ_PHOTO:', err);
+      }
+    }
     const blobFolder = pendingWaybillLog
       ? 'waybills'
       : pendingTripAccomPhoto
@@ -910,12 +1016,14 @@ export async function handleIncomingBotMessage(
         const acData = JSON.parse(pendingTripAccomPhoto.details);
         const trip = await prisma.businessTrip.findUnique({ where: { id: Number(acData.tripId) } });
         if (trip) {
+          const accomMode = acData.paymentMode === 'REIMBURSEMENT' ? 'REIMBURSEMENT' : 'ADVANCE';
           const accomReq = await prisma.tripAccommodationRequest.create({
             data: {
               tripId: trip.id,
               employeeId: user.id,
               amount: Number(acData.amount) || 0,
               comment: acData.comment || null,
+              paymentMode: accomMode,
               receiptFileUrl: fileUrl,
               status: 'PENDING_DIRECTOR',
             },
@@ -923,8 +1031,10 @@ export async function handleIncomingBotMessage(
           await prisma.auditLog.delete({ where: { id: pendingTripAccomPhoto.id } }).catch(() => {});
 
           const directors = await prisma.user.findMany({ where: { role: 'ADMIN', telegramId: { not: null } } });
+          const modeLabel = accomMode === 'REIMBURSEMENT' ? '🧾 Уже оплатил сам (Возмещение)' : '💸 Нужны деньги ДО оплаты (Аванс)';
           const dirMsg =
-            `🏠 *Заявка на проживание (по факту) #${accomReq.id}*\n\n` +
+            `🏠 *Заявка на проживание / расходы #${accomReq.id}*\n\n` +
+            `• *Режим:* ${modeLabel}\n` +
             `• *Командировка:* #${trip.id} (${trip.destination})\n` +
             `• *Сотрудник:* ${user.name}\n` +
             `• *Сумма:* ${accomReq.amount.toLocaleString('ru-RU')} ₸\n` +
@@ -2598,13 +2708,59 @@ export async function handleIncomingBotMessage(
     const trip = await prisma.businessTrip.findUnique({ where: { id: tripId } });
     if (!trip) return { replyText: '⚠️ Командировка не найдена.' };
     await prisma.auditLog.deleteMany({
-      where: { userId: user.id, action: { in: ['TRIP_ACCOM_WIZ_AMOUNT', 'TRIP_ACCOM_WIZ_COMMENT', 'TRIP_ACCOM_WIZ_PHOTO'] } },
+      where: { userId: user.id, action: { in: ['TRIP_ACCOM_WIZ_MODE', 'TRIP_ACCOM_WIZ_AMOUNT', 'TRIP_ACCOM_WIZ_COMMENT', 'TRIP_ACCOM_WIZ_PHOTO'] } },
     }).catch(() => {});
     await prisma.auditLog.create({
-      data: { userId: user.id, action: 'TRIP_ACCOM_WIZ_AMOUNT', details: JSON.stringify({ tripId: trip.id }) },
+      data: { userId: user.id, action: 'TRIP_ACCOM_WIZ_MODE', details: JSON.stringify({ tripId: trip.id }) },
     });
     return {
-      replyText: `🏠 *Заявка на проживание (по факту) по командировке #${trip.id}* (${trip.destination})\n\nШаг 1 из 3: Введите сумму за жилье в тенге (например: \`65000\`):`,
+      replyText:
+        `🏠 *Проживание и расходы по командировке #${trip.id}* (${trip.destination})\n\n` +
+        `Выберите подходящий режим:\n` +
+        `• *💸 Нужны деньги ДО оплаты* — если своих денег нет (чек на старте не нужен, прикрепите после оплаты).\n` +
+        `• *🧾 Уже оплатил сам* — если уже оплатили из своих средств (потребуется фото/PDF чека).`,
+      keyboard: {
+        inline_keyboard: [
+          [{ text: '💸 Нужны деньги ДО оплаты (Аванс на карту)', callback_data: 'trip_accom_mode_adv' }],
+          [{ text: '🧾 Уже оплатил сам (Возмещение по чеку)', callback_data: 'trip_accom_mode_reimb' }],
+        ],
+      },
+    };
+  }
+
+  if (cleanText === 'trip_accom_mode_adv' || cleanText === 'trip_accom_mode_reimb') {
+    const modeLog = await prisma.auditLog.findFirst({
+      where: { userId: user.id, action: 'TRIP_ACCOM_WIZ_MODE', createdAt: { gte: new Date(Date.now() - 30 * 60 * 1000) } },
+      orderBy: { createdAt: 'desc' },
+    });
+    if (modeLog && modeLog.details) {
+      const d = JSON.parse(modeLog.details);
+      const paymentMode = cleanText === 'trip_accom_mode_reimb' ? 'REIMBURSEMENT' : 'ADVANCE';
+      await prisma.auditLog.delete({ where: { id: modeLog.id } }).catch(() => {});
+      await prisma.auditLog.create({
+        data: { userId: user.id, action: 'TRIP_ACCOM_WIZ_AMOUNT', details: JSON.stringify({ ...d, paymentMode }) },
+      });
+      return {
+        replyText:
+          `${paymentMode === 'REIMBURSEMENT' ? '🧾 Выбрано: *Уже оплатил сам (Возмещение по чеку)*' : '💸 Выбрано: *Нужны деньги ДО оплаты (Аванс на карту)*'}\n\n` +
+          `Шаг 1 из 3: Введите сумму за жилье/расходы в тенге (например: \`65000\`):`,
+      };
+    }
+  }
+
+  const tripAccomUploadClosingMatch = cleanText.match(/^trip_accom_upload_closing_(\d+)$/);
+  if (tripAccomUploadClosingMatch) {
+    const accomId = Number(tripAccomUploadClosingMatch[1]);
+    const accom = await prisma.tripAccommodationRequest.findUnique({ where: { id: accomId }, include: { trip: true } });
+    if (!accom) return { replyText: '⚠️ Заявка на проживание не найдена.' };
+    await prisma.auditLog.deleteMany({
+      where: { userId: user.id, action: 'TRIP_ACCOM_CLOSING_PHOTO' },
+    }).catch(() => {});
+    await prisma.auditLog.create({
+      data: { userId: user.id, action: 'TRIP_ACCOM_CLOSING_PHOTO', details: JSON.stringify({ accomId: accom.id }) },
+    });
+    return {
+      replyText: `📎 Отправьте *фото или PDF закрывающего чека / АВР* по авансу #${accom.id} (${accom.amount.toLocaleString('ru-RU')} ₸) в этот чат:`,
     };
   }
 
@@ -2655,13 +2811,18 @@ export async function handleIncomingBotMessage(
 
     if (tripAccomPayMatch) {
       if (!isChiefAccountantUser(user)) return { replyText: '', alertText: '⛔ Только Главный бухгалтер может подтвердить оплату.' };
-      if (accom.status !== 'PAID') {
+      const isAdvanceMode = accom.paymentMode !== 'REIMBURSEMENT' && !accom.closingReceiptUrl;
+      const targetStatus = isAdvanceMode ? 'AWAITING_RECEIPT' : 'PAID';
+      if (accom.status !== 'PAID' && accom.status !== 'AWAITING_RECEIPT') {
         await prisma.tripAccommodationRequest.update({
           where: { id: accom.id },
-          data: { status: 'PAID', paidAt: new Date() },
+          data: { status: targetStatus, paidAt: new Date() },
         });
         const nextAccCost = (Number(accom.trip.accommodationCost) || 0) + (Number(accom.amount) || 0);
         const nextTotal = (Number(accom.trip.totalBudget) || Number(accom.trip.budget) || 0) + (Number(accom.amount) || 0);
+        const openAwaitingCount = await prisma.tripAccommodationRequest.count({
+          where: { tripId: accom.tripId, status: 'AWAITING_RECEIPT' },
+        });
         await prisma.businessTrip.update({
           where: { id: accom.tripId },
           data: {
@@ -2669,7 +2830,7 @@ export async function handleIncomingBotMessage(
             totalBudget: nextTotal,
             budget: nextTotal,
             requireAccommodation: true,
-            ...(accom.receiptFileUrl ? { submittedAccommodation: true } : {}),
+            submittedAccommodation: openAwaitingCount === 0 && Boolean(accom.receiptFileUrl || accom.closingReceiptUrl),
           },
         });
       }
@@ -2677,15 +2838,28 @@ export async function handleIncomingBotMessage(
         await editTelegramMessageText(
           chatId,
           messageId,
-          `💳✅ *Проживание #${accom.id} ОПЛАЧЕНО (${accom.amount.toLocaleString('ru-RU')} ₸)*\n• Командировка: #${accom.tripId} (${accom.trip.destination})\n• Сотрудник: ${accom.employee?.name}${formatCompletedStamp(user)}`
+          `${isAdvanceMode ? '💳⏳ *Аванс на проживание #' + accom.id + ' ВЫДАН (Ждем чек/АВР)*' : '✅ *Возмещение #' + accom.id + ' ОПЛАЧЕНО И ЗАКРЫТО*'} (${accom.amount.toLocaleString('ru-RU')} ₸)\n• Командировка: #${accom.tripId} (${accom.trip.destination})\n• Сотрудник: ${accom.employee?.name}${formatCompletedStamp(user)}`
         );
       }
       if (accom.employee?.telegramId) {
-        await sendTelegramMessage(
-          accom.employee.telegramId,
-          `💳 *Проживание #${accom.id} (${accom.amount.toLocaleString('ru-RU')} ₸) по командировке #${accom.tripId} оплачено на ваш счет!*`,
-          { parse_mode: 'Markdown' }
-        );
+        if (isAdvanceMode) {
+          await sendTelegramMessage(
+            accom.employee.telegramId,
+            `💳 *Деньги на проживание #${accom.id} (${accom.amount.toLocaleString('ru-RU')} ₸) по командировке #${accom.tripId} выданы на вашу карту!*\n\nПосле оплаты жилья обязательно нажмите кнопку ниже и прикрепите чек или АВР:`,
+            {
+              parse_mode: 'Markdown',
+              reply_markup: {
+                inline_keyboard: [[{ text: '📎 Загрузить чек или АВР', callback_data: `trip_accom_upload_closing_${accom.id}` }]],
+              },
+            }
+          );
+        } else {
+          await sendTelegramMessage(
+            accom.employee.telegramId,
+            `✅ *Возмещение #${accom.id} (${accom.amount.toLocaleString('ru-RU')} ₸) по командировке #${accom.tripId} перечислено и закрыто!*`,
+            { parse_mode: 'Markdown' }
+          );
+        }
       }
       return { replyText: `💳 Оплата проживания #${accom.id} подтверждена.`, keyboard: getMenuKeyboard(user.role) };
     }
@@ -2732,8 +2906,16 @@ export async function handleIncomingBotMessage(
     await prisma.auditLog.create({
       data: { userId: user.id, action: 'TRIP_ACCOM_WIZ_PHOTO', details: JSON.stringify({ ...d, comment: cleanText }) },
     });
+    if (d.paymentMode === 'REIMBURSEMENT') {
+      return {
+        replyText: `Шаг 3 из 3: 📎 Обязательно отправьте *фото или PDF чека об оплате* в этот чат (проверяется ИИ):`,
+      };
+    }
     return {
-      replyText: `Шаг 3 из 3: 📎 Отправьте *фото чека / квитанции* за проживание в этот чат (или напишите \`без чека\`):`,
+      replyText: `Шаг 3 из 3: 📎 При желании отправьте скрин брони/счёта от арендодателя, либо нажмите кнопку *«⏭️ Отправить без файла»*:`,
+      keyboard: {
+        inline_keyboard: [[{ text: '⏭️ Отправить без файла', callback_data: 'trip_accom_nofile' }]],
+      },
     };
   }
 
@@ -2741,8 +2923,13 @@ export async function handleIncomingBotMessage(
     where: { userId: user.id, action: 'TRIP_ACCOM_WIZ_PHOTO', createdAt: { gte: new Date(Date.now() - 30 * 60 * 1000) } },
     orderBy: { createdAt: 'desc' },
   });
-  if (accomPhotoTextLog && accomPhotoTextLog.details && cleanText.toLowerCase() === 'без чека') {
+  if (accomPhotoTextLog && accomPhotoTextLog.details && (cleanText === 'trip_accom_nofile' || cleanText.toLowerCase() === 'без чека')) {
     const d = JSON.parse(accomPhotoTextLog.details);
+    if (d.paymentMode === 'REIMBURSEMENT') {
+      return {
+        replyText: '❌ В режиме «Уже оплатил сам (Возмещение по чеку)» фото или PDF чека об оплате строго обязателен! Отправьте чек в этот чат.',
+      };
+    }
     const trip = await prisma.businessTrip.findUnique({ where: { id: Number(d.tripId) } });
     if (trip) {
       const accomReq = await prisma.tripAccommodationRequest.create({
@@ -2751,6 +2938,7 @@ export async function handleIncomingBotMessage(
           employeeId: user.id,
           amount: Number(d.amount) || 0,
           comment: d.comment || null,
+          paymentMode: 'ADVANCE',
           receiptFileUrl: null,
           status: 'PENDING_DIRECTOR',
         },
@@ -2758,7 +2946,8 @@ export async function handleIncomingBotMessage(
       await prisma.auditLog.delete({ where: { id: accomPhotoTextLog.id } }).catch(() => {});
       const directors = await prisma.user.findMany({ where: { role: 'ADMIN', telegramId: { not: null } } });
       const dirMsg =
-        `🏠 *Заявка на проживание (по факту) #${accomReq.id}*\n\n` +
+        `🏠 *Заявка на проживание / расходы #${accomReq.id}*\n\n` +
+        `• *Режим:* 💸 Нужны деньги ДО оплаты (Аванс)\n` +
         `• *Командировка:* #${trip.id} (${trip.destination})\n` +
         `• *Сотрудник:* ${user.name}\n` +
         `• *Сумма:* ${accomReq.amount.toLocaleString('ru-RU')} ₸\n` +

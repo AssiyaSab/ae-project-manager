@@ -14,10 +14,18 @@ export async function POST(request: Request) {
 
   try {
     const body = await request.json();
-    const { tripId, amount, days, comment, receiptFileUrl } = body;
+    const { tripId, amount, days, comment, receiptFileUrl, paymentMode } = body;
 
     if (!tripId || !amount || Number(amount) <= 0) {
       return NextResponse.json({ error: 'Укажите командировку и положительную сумму за жилье' }, { status: 400 });
+    }
+
+    const mode = paymentMode === 'REIMBURSEMENT' ? 'REIMBURSEMENT' : 'ADVANCE';
+    if (mode === 'REIMBURSEMENT' && (!receiptFileUrl || !String(receiptFileUrl).trim())) {
+      return NextResponse.json(
+        { error: 'Для возмещения по чеку необходимо прикрепить проверенное фото или PDF чека/АВР' },
+        { status: 400 }
+      );
     }
 
     const trip = await prisma.businessTrip.findUnique({
@@ -42,6 +50,7 @@ export async function POST(request: Request) {
         amount: parseMoney(amount),
         days: days ? Number(days) : null,
         comment: comment ? String(comment).trim() : null,
+        paymentMode: mode,
         receiptFileUrl: receiptFileUrl ? String(receiptFileUrl).trim() : null,
         status: 'PENDING_DIRECTOR',
       },
@@ -52,8 +61,10 @@ export async function POST(request: Request) {
       const directors = await prisma.user.findMany({
         where: { role: 'ADMIN', telegramId: { not: null } },
       });
+      const modeLabel = mode === 'REIMBURSEMENT' ? '🧾 Уже оплатил сам (Возмещение)' : '💸 Нужны деньги ДО оплаты (Аванс)';
       const msg =
-        `🏠 *Заявка на проживание (по факту) #${req.id}*\n\n` +
+        `🏠 *Заявка на проживание / расходы #${req.id}*\n\n` +
+        `• *Режим:* ${modeLabel}\n` +
         `• *Командировка:* #${trip.id} (${trip.destination})\n` +
         `• *Сотрудник:* ${req.employee?.name || (user as any).name || 'Сотрудник'}\n` +
         `• *Сумма:* ${req.amount.toLocaleString('ru-RU')} ₸\n` +
@@ -155,17 +166,23 @@ export async function PATCH(request: Request) {
       if (!isChiefAccountantUser(user)) {
         return NextResponse.json({ error: 'Только Главный бухгалтер или Директор может подтвердить оплату проживания' }, { status: 403 });
       }
-      if (req.status === 'PAID') {
+      if (req.status === 'PAID' || req.status === 'AWAITING_RECEIPT') {
         return NextResponse.json(req);
       }
+      const isAdvanceMode = req.paymentMode !== 'REIMBURSEMENT' && !req.closingReceiptUrl;
+      const targetStatus = isAdvanceMode ? 'AWAITING_RECEIPT' : 'PAID';
+
       const updated = await prisma.tripAccommodationRequest.update({
         where: { id: req.id },
-        data: { status: 'PAID', paidAt: new Date() },
+        data: { status: targetStatus, paidAt: new Date() },
         include: { employee: { select: { id: true, name: true } } },
       });
 
       const nextAccCost = (Number(req.trip.accommodationCost) || 0) + (Number(req.amount) || 0);
       const nextTotal = (Number(req.trip.totalBudget) || Number(req.trip.budget) || 0) + (Number(req.amount) || 0);
+      const openAwaitingCount = await prisma.tripAccommodationRequest.count({
+        where: { tripId: req.tripId, status: 'AWAITING_RECEIPT' },
+      });
       await prisma.businessTrip.update({
         where: { id: req.tripId },
         data: {
@@ -173,21 +190,92 @@ export async function PATCH(request: Request) {
           totalBudget: nextTotal,
           budget: nextTotal,
           requireAccommodation: true,
-          ...(req.receiptFileUrl ? { submittedAccommodation: true } : {}),
+          submittedAccommodation: openAwaitingCount === 0 && Boolean(req.receiptFileUrl || req.closingReceiptUrl),
         },
       });
 
       if (req.employee?.telegramId) {
-        await sendTelegramMessage(
-          req.employee.telegramId,
-          `💳 *Проживание по командировке #${req.tripId} (${req.trip.destination}) оплачено на ваш счет!*\n\n` +
-          `• *Сумма:* ${req.amount.toLocaleString('ru-RU')} ₸\n` +
-          (req.receiptFileUrl ? `• Чек автоматически прикреплен к вашему авансовому отчету.` : ''),
-          { parse_mode: 'Markdown' }
-        ).catch(() => {});
+        if (isAdvanceMode) {
+          await sendTelegramMessage(
+            req.employee.telegramId,
+            `💳 *Деньги за проживание / расходы #${req.id} по командировке #${req.tripId} (${req.trip.destination}) выданы на вашу карту!*\n\n` +
+            `• *Сумма:* ${req.amount.toLocaleString('ru-RU')} ₸\n` +
+            `• *Следующий шаг:* после оплаты жилья обязательно прикрепите чек или АВР (без этого бухгалтерия не сможет закрыть авансовый отчёт).`,
+            {
+              parse_mode: 'Markdown',
+              reply_markup: {
+                inline_keyboard: [[{ text: '📎 Загрузить чек или АВР', callback_data: `trip_accom_upload_closing_${req.id}` }]],
+              },
+            }
+          ).catch(() => {});
+        } else {
+          await sendTelegramMessage(
+            req.employee.telegramId,
+            `✅ *Возмещение по чеку #${req.id} (${req.amount.toLocaleString('ru-RU')} ₸) по командировке #${req.tripId} (${req.trip.destination}) перечислено и закрыто!*`,
+            { parse_mode: 'Markdown' }
+          ).catch(() => {});
+        }
       }
 
-      await createAuditLog(user.id || null, 'PAY_TRIP_ACCOMMODATION', `Оплачено проживание #${req.id} (${req.amount} ₸) по командировке #${req.tripId}`);
+      await createAuditLog(user.id || null, 'PAY_TRIP_ACCOMMODATION', `Оплачено проживание #${req.id} (${req.amount} ₸, статус ${targetStatus}) по командировке #${req.tripId}`);
+      return NextResponse.json(updated);
+    }
+
+    if (action === 'UPLOAD_CLOSING_RECEIPT') {
+      const closingUrl = String(body.closingReceiptUrl || body.receiptFileUrl || '').trim();
+      if (!closingUrl) {
+        return NextResponse.json({ error: 'Прикрепите проверенный файл чека или АВР' }, { status: 400 });
+      }
+      const tripWithParticipants = await prisma.businessTrip.findUnique({
+        where: { id: req.tripId },
+        include: { participants: true },
+      });
+      const isParticipant =
+        req.employeeId === user.id ||
+        tripWithParticipants?.employeeId === user.id ||
+        tripWithParticipants?.participants.some((p) => p.employeeId === user.id);
+      if (!isParticipant && !['ADMIN', 'ACCOUNTANT', 'CHIEF_ACCOUNTANT'].includes(user.role)) {
+        return NextResponse.json({ error: 'Недостаточно прав для загрузки закрывающего чека' }, { status: 403 });
+      }
+
+      const updated = await prisma.tripAccommodationRequest.update({
+        where: { id: req.id },
+        data: {
+          closingReceiptUrl: closingUrl,
+          receiptFileUrl: req.receiptFileUrl || closingUrl,
+          status: 'PAID',
+        },
+        include: { employee: { select: { id: true, name: true } } },
+      });
+
+      const remainingAwaiting = await prisma.tripAccommodationRequest.count({
+        where: { tripId: req.tripId, status: 'AWAITING_RECEIPT' },
+      });
+      if (remainingAwaiting === 0) {
+        await prisma.businessTrip.update({
+          where: { id: req.tripId },
+          data: { submittedAccommodation: true },
+        });
+      }
+
+      const accountants = await prisma.user.findMany({
+        where: { role: { in: ['ACCOUNTANT', 'CHIEF_ACCOUNTANT'] }, telegramId: { not: null } },
+      });
+      for (const acc of accountants) {
+        if (acc.telegramId) {
+          await sendTelegramMessage(
+            acc.telegramId,
+            `🧾✅ *Загружен закрывающий чек/АВР по авансу на проживание #${req.id}*\n\n` +
+            `• *Командировка:* #${req.tripId} (${req.trip.destination})\n` +
+            `• *Сотрудник:* ${req.employee?.name || 'Сотрудник'}\n` +
+            `• *Сумма:* ${req.amount.toLocaleString('ru-RU')} ₸\n` +
+            `📎 [Открыть чек / АВР](${closingUrl})`,
+            { parse_mode: 'Markdown' }
+          ).catch(() => {});
+        }
+      }
+
+      await createAuditLog(user.id || null, 'UPLOAD_TRIP_ACCOM_CLOSING', `Загружен закрывающий чек по проживанию #${req.id} (командировка #${req.tripId})`);
       return NextResponse.json(updated);
     }
 

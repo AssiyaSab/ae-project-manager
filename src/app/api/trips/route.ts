@@ -617,6 +617,17 @@ export async function PATCH(request: Request) {
     }
 
     if (status === 'DOCS_SUBMITTED' && !isAdminManualOverride) {
+      const awaitingAccom = await prisma.tripAccommodationRequest.findFirst({
+        where: { tripId: existing.id, status: 'AWAITING_RECEIPT' },
+        select: { id: true },
+      });
+      if (awaitingAccom) {
+        return NextResponse.json(
+          { error: 'Нельзя закрыть авансовый отчёт: по выданному авансу за проживание сотрудник ещё не загрузил чек или АВР.' },
+          { status: 400 }
+        );
+      }
+
       const reqCert = data.requireCertificate ?? existing.requireCertificate;
       const reqTickets = data.requireTickets ?? existing.requireTickets;
       const reqAccom = data.requireAccommodation ?? existing.requireAccommodation;
