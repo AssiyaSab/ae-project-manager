@@ -123,21 +123,26 @@ async function notifyAfterPurchaseCreated(
     }
     const isDeptHead = user.role === 'MANAGER' && ['KIPIA', 'ELECTRIC'].includes(user.department || '');
     const supplyUsers = await prisma.user.findMany({
-      where: { role: isDeptHead || purchase.status === 'NEW' ? 'SUPPLY' : { in: ['SUPPLY', 'ADMIN'] }, telegramId: { not: null } }
+      where: { role: 'SUPPLY', telegramId: { not: null } }
     });
     const deptLabel = user.department === 'KIPIA' ? 'КИПиА' : user.department === 'ELECTRIC' ? 'Электрика' : 'Руководитель';
     const supplyMsg =
-      (isDeptHead
-        ? `📥 *Поступила заявка №${purchase.id} от руководителя (${deptLabel}: ${user.name}) — сразу в работу на подбор счетов*\n\n`
-        : `📦 *Заявка #${purchase.id} сразу передана в снабжение*\n\n`) +
+      (purchase.status === 'NEW'
+        ? `🆕 *Новая заявка #${purchase.id} ожидает взятия в работу снабжением*\n\n`
+        : isDeptHead
+          ? `📥 *Поступила заявка №${purchase.id} от руководителя (${deptLabel}: ${user.name}) — сразу в работу на подбор счетов*\n\n`
+          : `📦 *Заявка #${purchase.id} сразу передана в снабжение*\n\n`) +
       `• *Проект:* ${purchase.project?.name || 'Не указан'}\n` +
       `• *Потребность:* ${purchase.title}\n` +
       `• *Инициатор:* ${user.name} (${user.role})\n` +
       (purchase.amount > 0 ? `• *Ориент. сумма:* ${purchase.amount.toLocaleString('ru-RU')} ₸\n` : '') +
       (fileUrl ? `📎 [Открыть файл / спецификацию](${fileUrl})\n\n` : '\n') +
-      `👉 Запросите счет у поставщика и прикрепите его:`;
+      (purchase.status === 'NEW' ? `👉 Возьмите заявку в работу или прикрепите счет:` : `👉 Запросите счет у поставщика и прикрепите его:`);
     const supplyKeyboard = {
-      inline_keyboard: [[{ text: '📎 Прикрепить счет поставщика', callback_data: `attach_invoice_${purchase.id}` }]]
+      inline_keyboard: [[
+        ...(purchase.status === 'NEW' ? [{ text: '⚙️ Взять в работу', callback_data: `pur_take_${purchase.id}` }] : []),
+        { text: '📎 Прикрепить счет поставщика', callback_data: `attach_invoice_${purchase.id}` }
+      ]]
     };
     for (const sUser of supplyUsers) {
       if (sUser.telegramId) {
@@ -203,6 +208,173 @@ export const FSM_ACTIONS = [
   'AWAITING_PURCHASE_SPEC',
   'SERVICE_ACT_FILE',
 ];
+
+function formatRoleName(role: string): string {
+  const map: Record<string, string> = {
+    ADMIN: 'Директор',
+    MANAGER: 'Руководитель',
+    CHIEF_ACCOUNTANT: 'Главный бухгалтер',
+    ACCOUNTANT: 'Бухгалтер',
+    SUPPLY: 'Снабжение',
+    WAREHOUSE: 'Кладовщик',
+    ENGINEER: 'Инженер',
+    ASSEMBLER: 'Сборщик',
+  };
+  return map[role] || role;
+}
+
+function formatCompletedStamp(user: { name: string; role: string }): string {
+  const now = new Date();
+  const dd = String(now.getDate()).padStart(2, '0');
+  const mm = String(now.getMonth() + 1).padStart(2, '0');
+  const yyyy = now.getFullYear();
+  const hh = String(now.getHours()).padStart(2, '0');
+  const min = String(now.getMinutes()).padStart(2, '0');
+  return `\n\n✅ Выполнено: ${user.name} (${formatRoleName(user.role)}) — ${dd}.${mm}.${yyyy} ${hh}:${min}`;
+}
+
+function isStrictChiefAccountant(user: { role: string; title?: string | null }): boolean {
+  return (
+    user.role === 'CHIEF_ACCOUNTANT' ||
+    (user.role === 'ACCOUNTANT' && Boolean(user.title?.toLowerCase().includes('главн')))
+  );
+}
+
+async function checkCallbackPermissionAndStatus(
+  actionText: string,
+  user: { id: number; name: string; role: string; department?: string | null; title?: string | null },
+  chatId: string | null,
+  messageId: string | null
+): Promise<string | null> {
+  const m = actionText.match(
+    /^(pur_take|pur_dept_approve|pur_dept_reject|pur_approve_need|pur_approve_inv|pur_reject|pur_pay_inv|pur_delivered|pur_partial|pur_act|pur_act_edo|attach_invoice|pur_intransit|attach_poa|trip_dept_approve|trip_dept_reject|trip_approve|trip_reject|trip_accom_approve|trip_accom_reject|trip_accom_pay)_(\d+)$/
+  );
+  if (!m) return null;
+  const [, action, idStr] = m;
+  const itemId = Number(idStr);
+
+  const clearButtons = async () => {
+    if (chatId && messageId) {
+      await editTelegramMessageReplyMarkup(chatId, messageId, { inline_keyboard: [] }).catch(() => {});
+    }
+  };
+
+  if (action.startsWith('pur_') || action === 'attach_invoice' || action === 'attach_poa') {
+    const pur = await prisma.purchaseRequest.findUnique({ where: { id: itemId } });
+    if (!pur) return '⚠️ Заявка не найдена.';
+
+    if (action === 'pur_take') {
+      if (user.role !== 'SUPPLY') return '⛔ Доступ запрещен: это действие выполняет только Снабжение.';
+      if (pur.status !== 'NEW') {
+        await clearButtons();
+        return 'ℹ️ Эта заявка уже переведена на следующий этап.';
+      }
+    } else if (action === 'pur_dept_approve' || action === 'pur_dept_reject') {
+      const deptLabel = pur.department === 'KIPIA' ? 'КИПиА' : pur.department === 'ELECTRIC' ? 'Электрика' : 'Отдел';
+      if (user.role !== 'MANAGER' || !canApproveTripDepartment(user as any, pur.department)) {
+        return `⛔ Доступ запрещен: это действие выполняет только Руководитель направления (${deptLabel}).`;
+      }
+      if (pur.status !== 'PENDING_DEPARTMENT_HEAD') {
+        await clearButtons();
+        return 'ℹ️ Эта заявка уже переведена на следующий этап.';
+      }
+    } else if (action === 'pur_approve_need' || action === 'pur_approve_inv' || action === 'pur_reject') {
+      if (user.role !== 'ADMIN') {
+        return '⛔ Доступ запрещен: это действие выполняет только Директор.';
+      }
+      const allowedStatuses =
+        action === 'pur_approve_inv'
+          ? ['PENDING_PAYMENT_APPROVAL']
+          : action === 'pur_approve_need'
+            ? ['NEW', 'PENDING_APPROVAL', 'PENDING']
+            : ['PENDING_PAYMENT_APPROVAL', 'PENDING_APPROVAL', 'PENDING', 'PENDING_EXPENSE', 'NEW'];
+      if (!allowedStatuses.includes(pur.status)) {
+        await clearButtons();
+        return 'ℹ️ Эта заявка уже переведена на следующий этап.';
+      }
+    } else if (action === 'pur_pay_inv') {
+      if (!isStrictChiefAccountant(user)) {
+        return '⛔ Доступ запрещен: это действие выполняет только Главный бухгалтер.';
+      }
+      if (pur.status !== 'APPROVED_FOR_PAYMENT') {
+        await clearButtons();
+        return 'ℹ️ Эта заявка уже переведена на следующий этап.';
+      }
+    } else if (action === 'pur_delivered' || action === 'pur_partial') {
+      const isPoaAssignee = Boolean(pur.poaEmployeeId && pur.poaEmployeeId === user.id);
+      if (user.role !== 'WAREHOUSE' && !isPoaAssignee) {
+        return '⛔ Доступ запрещен: это действие выполняет только Кладовщик или получатель по доверенности Д-1.';
+      }
+      if (!['IN_TRANSIT', 'PARTIALLY_DELIVERED'].includes(pur.status)) {
+        await clearButtons();
+        return 'ℹ️ Эта заявка уже переведена на следующий этап.';
+      }
+    } else if (action === 'pur_act' || action === 'pur_act_edo') {
+      if (pur.requesterId !== user.id) {
+        return '⛔ Доступ запрещен: это действие выполняет только автор заявки.';
+      }
+      if (pur.status !== 'AWAITING_ACT') {
+        await clearButtons();
+        return 'ℹ️ Эта заявка уже переведена на следующий этап.';
+      }
+    } else if (action === 'attach_invoice') {
+      if (user.role !== 'SUPPLY') {
+        return '⛔ Доступ запрещен: это действие выполняет только Снабжение.';
+      }
+    } else if (action === 'pur_intransit') {
+      const allowed = pur.isDirectByManager ? user.role === 'MANAGER' : user.role === 'SUPPLY';
+      if (!allowed) {
+        return `⛔ Доступ запрещен: это действие выполняет только ${pur.isDirectByManager ? 'Руководитель' : 'Снабжение'}.`;
+      }
+    } else if (action === 'attach_poa') {
+      if (!['ACCOUNTANT', 'CHIEF_ACCOUNTANT'].includes(user.role) || pur.requesterId === user.id) {
+        return '⛔ Доступ запрещен: это действие выполняет только Бухгалтерия.';
+      }
+    }
+  } else if (action.startsWith('trip_accom_')) {
+    const accom = await prisma.tripAccommodationRequest.findUnique({ where: { id: itemId } });
+    if (!accom) return '⚠️ Заявка на проживание не найдена.';
+    if (action === 'trip_accom_approve' || action === 'trip_accom_reject') {
+      if (user.role !== 'ADMIN') {
+        return '⛔ Доступ запрещен: это действие выполняет только Директор.';
+      }
+      if (accom.status !== 'PENDING_DIRECTOR') {
+        await clearButtons();
+        return 'ℹ️ Эта заявка на проживание уже обработана.';
+      }
+    } else if (action === 'trip_accom_pay') {
+      if (!isStrictChiefAccountant(user)) {
+        return '⛔ Доступ запрещен: это действие выполняет только Главный бухгалтер.';
+      }
+      if (accom.status !== 'APPROVED_BY_DIRECTOR') {
+        await clearButtons();
+        return 'ℹ️ Эта заявка на проживание уже обработана.';
+      }
+    }
+  } else if (action.startsWith('trip_')) {
+    const trip = await prisma.businessTrip.findUnique({ where: { id: itemId } });
+    if (!trip) return '⚠️ Командировка не найдена.';
+    if (action === 'trip_dept_approve' || action === 'trip_dept_reject') {
+      const deptLabel = trip.department === 'KIPIA' ? 'КИПиА' : trip.department === 'ELECTRIC' ? 'Электрика' : 'Отдел';
+      if (user.role !== 'MANAGER' || !canApproveTripDepartment(user as any, trip.department)) {
+        return `⛔ Доступ запрещен: это действие выполняет только Руководитель направления (${deptLabel}).`;
+      }
+      if (trip.status !== 'PENDING_DEPARTMENT_HEAD') {
+        await clearButtons();
+        return 'ℹ️ Эта командировка уже переведена на следующий этап.';
+      }
+    } else if (action === 'trip_approve' || action === 'trip_reject') {
+      if (user.role !== 'ADMIN') {
+        return '⛔ Доступ запрещен: это действие выполняет только Директор.';
+      }
+      if (!['PENDING_APPROVAL', 'PENDING', 'PENDING_BUDGET'].includes(trip.status)) {
+        await clearButtons();
+        return 'ℹ️ Эта командировка уже переведена на следующий этап.';
+      }
+    }
+  }
+  return null;
+}
 
 function formatPoaBadgeLine(pur: { poaEmployeeName?: string | null; poaIssuedTo?: string | null; poaDeliveryMethod?: string | null; supplierEdoAddress?: string | null }) {
   const emp = pur.poaEmployeeName || pur.poaIssuedTo || 'Не указано';
@@ -382,28 +554,34 @@ export async function handleIncomingBotMessage(
   }
 
   // =========================================================================
-  // 1.4 Two-step confirmation for critical inline actions (Принято, Оплачено, Утвердить)
+  // 1.4 Two-step confirmation for critical inline actions + strict role/status check
   // =========================================================================
   if (cleanText.startsWith('cancel_confirm_') && chatId && messageId) {
     const orig = cleanText.slice('cancel_confirm_'.length);
     const idMatch = orig.match(/_(\d+)$/);
     const itemId = idMatch ? idMatch[1] : '';
     let restoreKeyboard: any[][] = [];
-    if (orig.startsWith('trip_dept_approve_')) {
+    if (orig.startsWith('pur_take_')) {
+      restoreKeyboard = [[{ text: '⚙️ Взять в работу', callback_data: `pur_take_${itemId}` }, { text: '📎 Прикрепить счет поставщика', callback_data: `attach_invoice_${itemId}` }]];
+    } else if (orig.startsWith('trip_dept_approve_') || orig.startsWith('trip_dept_reject_')) {
       restoreKeyboard = [[{ text: '✅ Согласовать', callback_data: `trip_dept_approve_${itemId}` }, { text: '❌ Отклонить', callback_data: `trip_dept_reject_${itemId}` }]];
-    } else if (orig.startsWith('trip_approve_')) {
+    } else if (orig.startsWith('trip_approve_') || orig.startsWith('trip_reject_')) {
       restoreKeyboard = [[{ text: '✅ Одобрить', callback_data: `trip_approve_${itemId}` }, { text: '❌ Отклонить', callback_data: `trip_reject_${itemId}` }]];
-    } else if (orig.startsWith('pur_dept_approve_')) {
+    } else if (orig.startsWith('trip_accom_approve_') || orig.startsWith('trip_accom_reject_')) {
+      restoreKeyboard = [[{ text: '✅ Одобрить проживание', callback_data: `trip_accom_approve_${itemId}` }, { text: '❌ Отклонить', callback_data: `trip_accom_reject_${itemId}` }]];
+    } else if (orig.startsWith('trip_accom_pay_')) {
+      restoreKeyboard = [[{ text: '💳 Оплачено на счет сотрудника', callback_data: `trip_accom_pay_${itemId}` }]];
+    } else if (orig.startsWith('pur_dept_approve_') || orig.startsWith('pur_dept_reject_')) {
       restoreKeyboard = [[{ text: '✅ Согласовать', callback_data: `pur_dept_approve_${itemId}` }, { text: '❌ Отклонить', callback_data: `pur_dept_reject_${itemId}` }]];
     } else if (orig.startsWith('pur_approve_need_')) {
       restoreKeyboard = [[{ text: 'Одобрить ✅', callback_data: `pur_approve_need_${itemId}` }, { text: 'Отклонить ❌', callback_data: `pur_reject_${itemId}` }]];
-    } else if (orig.startsWith('pur_approve_inv_')) {
+    } else if (orig.startsWith('pur_approve_inv_') || orig.startsWith('pur_reject_')) {
       restoreKeyboard = [[{ text: '✅ Утвердить счет', callback_data: `pur_approve_inv_${itemId}` }, { text: '❌ Отклонить', callback_data: `pur_reject_${itemId}` }]];
     } else if (orig.startsWith('pur_pay_inv_')) {
       restoreKeyboard = [[{ text: '💳 Подтвердить оплату', callback_data: `pur_pay_inv_${itemId}` }]];
     } else if (orig.startsWith('pur_delivered_') || orig.startsWith('pur_partial_')) {
       restoreKeyboard = [
-        [{ text: '📥 Принять на склад (+ фото накладной)', callback_data: `pur_delivered_${itemId}` }],
+        [{ text: '📥 Принять на склад', callback_data: `pur_delivered_${itemId}` }],
         [{ text: '📦 Принято частично', callback_data: `pur_partial_${itemId}` }],
       ];
     } else if (orig.startsWith('pur_act_edo_')) {
@@ -416,22 +594,38 @@ export async function handleIncomingBotMessage(
   }
 
   const criticalConfirmMatch = cleanText.match(
-    /^(trip_dept_approve|trip_approve|pur_dept_approve|pur_approve_need|pur_approve_inv|pur_pay_inv|pur_delivered|pur_partial|pur_act_edo)_(\d+)$/
+    /^(pur_take|trip_dept_approve|trip_dept_reject|trip_approve|trip_reject|trip_accom_approve|trip_accom_reject|trip_accom_pay|pur_dept_approve|pur_dept_reject|pur_approve_need|pur_approve_inv|pur_reject|pur_pay_inv|pur_delivered|pur_partial|pur_act_edo)_(\d+)$/
   );
   if (criticalConfirmMatch && chatId && messageId) {
+    const denyReason = await checkCallbackPermissionAndStatus(cleanText, user, chatId, messageId);
+    if (denyReason) {
+      return { replyText: '', alertText: denyReason };
+    }
     await editTelegramMessageReplyMarkup(chatId, messageId, {
       inline_keyboard: [
         [
-          { text: '✅ Да, подтверждаю', callback_data: `confirm_${cleanText}` },
+          { text: '✅ Да, подтвердить действие', callback_data: `confirm_${cleanText}` },
           { text: '↩️ Отмена', callback_data: `cancel_confirm_${cleanText}` },
         ],
       ],
     }).catch(() => {});
-    return { replyText: '', alertText: 'Нажмите «✅ Да, подтверждаю» для выполнения' };
+    return { replyText: '', alertText: 'Подтвердите действие: нажмите «✅ Да, подтвердить действие»' };
   }
 
   if (cleanText.startsWith('confirm_')) {
     cleanText = cleanText.slice('confirm_'.length);
+    const denyReason = await checkCallbackPermissionAndStatus(cleanText, user, chatId, messageId);
+    if (denyReason) {
+      return { replyText: '', alertText: denyReason };
+    }
+    if (chatId && messageId) {
+      await editTelegramMessageReplyMarkup(chatId, messageId, { inline_keyboard: [] }).catch(() => {});
+    }
+  } else {
+    const denyReason = await checkCallbackPermissionAndStatus(cleanText, user, chatId, messageId);
+    if (denyReason) {
+      return { replyText: '', alertText: denyReason };
+    }
   }
 
   // =========================================================================
@@ -1089,14 +1283,13 @@ export async function handleIncomingBotMessage(
               OR: [
                 { role: 'CHIEF_ACCOUNTANT' },
                 { role: 'ACCOUNTANT', title: { contains: 'главн', mode: 'insensitive' } },
-                { role: 'ADMIN' }
               ],
               telegramId: { not: null }
             }
           });
           const targetAccountants = chiefAccountants.length > 0 
             ? chiefAccountants 
-            : await prisma.user.findMany({ where: { role: { in: ['ACCOUNTANT', 'ADMIN'] }, telegramId: { not: null } } });
+            : await prisma.user.findMany({ where: { role: 'ACCOUNTANT', telegramId: { not: null } } });
 
           const accMsg = `💳 *Крупный счет утвержден к оплате!*\n\n` +
             `*Проект:* ${pur.project?.name || 'Без проекта'}\n` +
@@ -1665,7 +1858,7 @@ export async function handleIncomingBotMessage(
     }
 
     const warehouseUsers = await prisma.user.findMany({
-      where: { role: { in: ['WAREHOUSE', 'ADMIN'] }, telegramId: { not: null } }
+      where: { role: 'WAREHOUSE', telegramId: { not: null } }
     });
     const poaAssignee = pur.poaEmployeeId
       ? await prisma.user.findUnique({ where: { id: pur.poaEmployeeId } })
@@ -1893,7 +2086,7 @@ export async function handleIncomingBotMessage(
         await editTelegramMessageText(
           chatId,
           messageId,
-          `🏠✅ *Проживание #${accom.id} ОДОБРЕНО ДИРЕКТОРОМ*\n• Командировка: #${accom.tripId} (${accom.trip.destination})\n• Сотрудник: ${accom.employee?.name}\n• Сумма: ${accom.amount.toLocaleString('ru-RU')} ₸`
+          `🏠✅ *Проживание #${accom.id} ОДОБРЕНО ДИРЕКТОРОМ*\n• Командировка: #${accom.tripId} (${accom.trip.destination})\n• Сотрудник: ${accom.employee?.name}\n• Сумма: ${accom.amount.toLocaleString('ru-RU')} ₸${formatCompletedStamp(user)}`
         );
       }
       const chiefAccs = await prisma.user.findMany({
@@ -1941,7 +2134,7 @@ export async function handleIncomingBotMessage(
         await editTelegramMessageText(
           chatId,
           messageId,
-          `💳✅ *Проживание #${accom.id} ОПЛАЧЕНО (${accom.amount.toLocaleString('ru-RU')} ₸)*\n• Командировка: #${accom.tripId} (${accom.trip.destination})\n• Сотрудник: ${accom.employee?.name}`
+          `💳✅ *Проживание #${accom.id} ОПЛАЧЕНО (${accom.amount.toLocaleString('ru-RU')} ₸)*\n• Командировка: #${accom.tripId} (${accom.trip.destination})\n• Сотрудник: ${accom.employee?.name}${formatCompletedStamp(user)}`
         );
       }
       if (accom.employee?.telegramId) {
@@ -2465,7 +2658,7 @@ export async function handleIncomingBotMessage(
 
     if (messageId && chatId) {
       await editTelegramMessageReplyMarkup(chatId, messageId, {
-        inline_keyboard: [[{ text: '✅ Обработано', callback_data: 'noop' }]]
+        inline_keyboard: []
       }).catch(() => {});
     }
 
@@ -2492,7 +2685,7 @@ export async function handleIncomingBotMessage(
         `✈️ *Командировка #${trip.id} ${statusText}*\n\n` +
         `• *Сотрудник:* ${trip.employee.name}\n` +
         `• *Город:* ${trip.destination}\n` +
-        `• *Даты:* с ${formatDate(trip.startDate)} по ${formatDate(trip.endDate)}`
+        `• *Даты:* с ${formatDate(trip.startDate)} по ${formatDate(trip.endDate)}${formatCompletedStamp(user)}`
       );
     }
 
@@ -2548,7 +2741,7 @@ export async function handleIncomingBotMessage(
     }
     if (messageId && chatId) {
       await editTelegramMessageReplyMarkup(chatId, messageId, {
-        inline_keyboard: [[{ text: '✅ Обработано', callback_data: 'noop' }]]
+        inline_keyboard: []
       }).catch(() => {});
     }
 
@@ -2572,7 +2765,7 @@ export async function handleIncomingBotMessage(
         `✈️ *Командировка #${trip.id} ${statusText}*\n\n` +
         `• *Сотрудник:* ${trip.employee.name}\n` +
         `• *Город:* ${trip.destination}\n` +
-        `• *Даты:* с ${formatDate(trip.startDate)} по ${formatDate(trip.endDate)}`
+        `• *Даты:* с ${formatDate(trip.startDate)} по ${formatDate(trip.endDate)}${formatCompletedStamp(user)}`
       );
     }
 
@@ -2729,6 +2922,7 @@ export async function handleIncomingBotMessage(
   // =========================================================================
   // 1.13 Procurement & Logistics Callbacks (pur_approve_need_, pur_reject_, pur_intransit_, pur_delivered_, attach_invoice_, attach_poa_, pur_renegotiate_)
   // =========================================================================
+  const purTakeMatch = cleanText.match(/^pur_take_(\d+)$/);
   const purDeptApproveMatch = cleanText.match(/^pur_dept_approve_(\d+)$/);
   const purDeptRejectMatch = cleanText.match(/^pur_dept_reject_(\d+)$/);
   const purApproveNeedMatch = cleanText.match(/^pur_approve_need_(\d+)$/);
@@ -2746,6 +2940,7 @@ export async function handleIncomingBotMessage(
   const purActEdoMatch = cleanText.match(/^pur_act_edo_(\d+)$/);
 
   if (
+    purTakeMatch ||
     purDeptApproveMatch ||
     purDeptRejectMatch ||
     purApproveNeedMatch || 
@@ -2762,11 +2957,12 @@ export async function handleIncomingBotMessage(
     purActMatch ||
     purActEdoMatch
   ) {
-    // Защита от дублей: сразу убираем/блокируем inline-кнопки при нажатии
+    // Защита от дублей: сразу убираем все inline-кнопки при нажатии
     if (
       messageId &&
       chatId &&
-      (purApproveNeedMatch ||
+      (purTakeMatch ||
+        purApproveNeedMatch ||
         purRejectMatch ||
         purApproveInvMatch ||
         purPayInvMatch ||
@@ -2776,9 +2972,31 @@ export async function handleIncomingBotMessage(
         purRenegotiateMatch)
     ) {
       await editTelegramMessageReplyMarkup(chatId, messageId, {
-        inline_keyboard: [[{ text: '✅ Обработано', callback_data: 'noop' }]]
+        inline_keyboard: []
       }).catch(() => {});
     }
+    // 0-take. SUPPLY TAKES NEW PURCHASE INTO WORK (pur_take_)
+    if (purTakeMatch) {
+      const purId = Number(purTakeMatch[1]);
+      const updated = await prisma.purchaseRequest.update({
+        where: { id: purId },
+        data: { status: 'IN_SUPPLY', supplyUserId: user.id, inWorkAt: new Date() },
+        include: { project: true },
+      });
+      await createOrUpdateSupplyTask(updated.id);
+      if (messageId && chatId) {
+        await editTelegramMessageText(
+          chatId,
+          messageId,
+          `⚙️ *Заявка #${updated.id} взята в работу снабжением*\n\n• Проект: ${updated.project?.name || 'Не указан'}\n• Позиция: ${updated.title}${formatCompletedStamp(user)}`
+        );
+      }
+      return {
+        replyText: `⚙️ Заявка *#${updated.id}* переведена в работу снабжения (\`IN_SUPPLY\`).`,
+        keyboard: getMenuKeyboard(user.role),
+      };
+    }
+
     // 0. DEPARTMENT HEAD PURCHASE APPROVAL (KIPIA / ELECTRIC)
     if (purDeptApproveMatch || purDeptRejectMatch) {
       const purId = Number((purDeptApproveMatch || purDeptRejectMatch)![1]);
@@ -2790,7 +3008,7 @@ export async function handleIncomingBotMessage(
 
       if (messageId && chatId) {
         await editTelegramMessageReplyMarkup(chatId, messageId, {
-          inline_keyboard: [[{ text: '✅ Обработано', callback_data: 'noop' }]]
+          inline_keyboard: []
         }).catch(() => {});
       }
 
@@ -2821,7 +3039,7 @@ export async function handleIncomingBotMessage(
           messageId,
           `🛒 *Заявка #${pur.id} ${isApprove ? 'СОГЛАСОВАНА ✅' : 'ОТКЛОНЕНА ❌'}*\n\n` +
           `• *Проект:* ${pur.project?.name || 'Не указан'}\n` +
-          `• *Позиция:* ${pur.title}`
+          `• *Позиция:* ${pur.title}${formatCompletedStamp(user)}`
         );
       }
 
@@ -3057,7 +3275,7 @@ export async function handleIncomingBotMessage(
         await editTelegramMessageText(
           chatId,
           messageId,
-          `❌ *Заявка #${pur.id} ОТКЛОНЕНА*\n\n• ТМЦ: ${pur.title}\n• Проект: ${pur.project.name}`
+          `❌ *Заявка #${pur.id} ОТКЛОНЕНА*\n\n• ТМЦ: ${pur.title}\n• Проект: ${pur.project.name}${formatCompletedStamp(user)}`
         );
       }
 
@@ -3119,7 +3337,7 @@ export async function handleIncomingBotMessage(
           messageId,
           `💳 *Счет по заявке #${pur.id} согласован к оплате!*\n\n` +
           `• Поставщик: ${pur.supplierName || 'Поставщик'}\n` +
-          `• Сумма: ${pur.amount.toLocaleString('ru-RU')} ₸`
+          `• Сумма: ${pur.amount.toLocaleString('ru-RU')} ₸${formatCompletedStamp(user)}`
         );
       }
 
@@ -3128,14 +3346,13 @@ export async function handleIncomingBotMessage(
           OR: [
             { role: 'CHIEF_ACCOUNTANT' },
             { role: 'ACCOUNTANT', title: { contains: 'главн', mode: 'insensitive' } },
-            { role: 'ADMIN' }
           ],
           telegramId: { not: null }
         }
       });
       const targetAccountants = chiefAccountants.length > 0 
         ? chiefAccountants 
-        : await prisma.user.findMany({ where: { role: { in: ['ACCOUNTANT', 'ADMIN'] }, telegramId: { not: null } } });
+        : await prisma.user.findMany({ where: { role: 'ACCOUNTANT', telegramId: { not: null } } });
 
       const accMsg = `💳 *Счет утвержден к оплате!*\n\n` +
         `*Проект:* ${pur.project?.name || 'Без проекта'}\n` +
@@ -3198,7 +3415,7 @@ export async function handleIncomingBotMessage(
           await editTelegramMessageText(
             chatId,
             messageId,
-            `✅ *Возмещение по заявке #${pur.id} ПЕРЕЧИСЛЕНО*\n\n• Сотрудник: ${pur.requester?.name || 'Сотрудник'}\n• Сумма: ${pur.amount.toLocaleString('ru-RU')} ₸`
+            `✅ *Возмещение по заявке #${pur.id} ПЕРЕЧИСЛЕНО*\n\n• Сотрудник: ${pur.requester?.name || 'Сотрудник'}\n• Сумма: ${pur.amount.toLocaleString('ru-RU')} ₸${formatCompletedStamp(user)}`
           );
         }
         if (pur.requester?.telegramId) {
@@ -3229,7 +3446,7 @@ export async function handleIncomingBotMessage(
           `✅ *Счет по заявке #${pur.id} ОПЛАЧЕН*\n\n` +
           `• Поставщик: ${pur.supplierName || 'Поставщик'}\n` +
           `• Сумма: ${pur.amount.toLocaleString('ru-RU')} ₸\n` +
-          `• Статус: ${statusBadgeText}`
+          `• Статус: ${statusBadgeText}${formatCompletedStamp(user)}`
         );
       }
 
@@ -3279,7 +3496,7 @@ export async function handleIncomingBotMessage(
           await createOrUpdateWarehouseTask(pur.id);
         }
         const warehouseUsers = await prisma.user.findMany({
-          where: { role: { in: ['WAREHOUSE', 'ADMIN'] }, telegramId: { not: null } }
+          where: { role: 'WAREHOUSE', telegramId: { not: null } }
         });
         const poaAssignee = pur.poaEmployeeId
           ? await prisma.user.findUnique({ where: { id: pur.poaEmployeeId } })
@@ -3591,7 +3808,7 @@ export async function handleIncomingBotMessage(
           `📦 *Заявка #${pur.id} ПРИНЯТА НА СКЛАД*\n\n` +
           `• Проект: ${pur.project?.name || 'Складской запас'}\n` +
           `• ТМЦ: ${pur.title}\n` +
-          `• Принял: ${user.name}`
+          `• Принял: ${user.name}${formatCompletedStamp(user)}`
         );
       }
 

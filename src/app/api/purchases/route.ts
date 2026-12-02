@@ -312,15 +312,23 @@ export async function POST(request: Request) {
           where: { role: 'SUPPLY', telegramId: { not: null } }
         });
         const deptLabel = (user as any).department === 'KIPIA' ? 'КИПиА' : 'Электрика';
-        const authorName = purchase.requester?.name || (user as any).name || 'Руководитель';
-        const msg = `📥 *Поступила заявка №${purchase.id} от руководителя (${deptLabel}: ${authorName}) — сразу в работу на подбор счетов*\n\n` +
+        const authorName = purchase.requester?.name || (user as any).name || 'Сотрудник';
+        const msg =
+          (initialStatus === 'NEW'
+            ? `🆕 *Новая заявка на закупку №${purchase.id}*\n\n`
+            : `📥 *Поступила заявка №${purchase.id} от руководителя (${deptLabel}: ${authorName}) — сразу в работу на подбор счетов*\n\n`) +
           `*Проект:* ${purchase.project?.name || 'Не указан'}\n` +
-          `*Потребность:* ${purchase.title}\n\n` +
-          `👉 Запросите счет у поставщика и прикрепите его:`;
+          `*Потребность:* ${purchase.title}\n` +
+          (numAmount > 0 ? `*Ориент. сумма:* ${numAmount.toLocaleString('ru-RU')} ₸\n` : '') +
+          `*Инициатор:* ${authorName}\n\n` +
+          (initialStatus === 'NEW'
+            ? `👉 Возьмите заявку в работу снабжения:`
+            : `👉 Запросите счет у поставщика и прикрепите его:`);
 
         const keyboard = {
           inline_keyboard: [
             [
+              ...(initialStatus === 'NEW' ? [{ text: '⚙️ Взять в работу', callback_data: `pur_take_${purchase.id}` }] : []),
               { text: '📎 Прикрепить счет поставщика', callback_data: `attach_invoice_${purchase.id}` }
             ]
           ]
@@ -998,7 +1006,7 @@ export async function PATCH(request: Request) {
           await createOrUpdateSupplyTask(updated.id);
 
           const supplyUsers = await prisma.user.findMany({
-            where: { role: { in: ['SUPPLY', 'ADMIN'] }, telegramId: { not: null } }
+            where: { role: 'SUPPLY', telegramId: { not: null } }
           });
           const msg = `📦 *Заявка #${updated.id} передана в снабжение*\n\n` +
             `*Проект:* ${updated.project?.name}\n` +
@@ -1073,16 +1081,15 @@ export async function PATCH(request: Request) {
               OR: [
                 { role: 'CHIEF_ACCOUNTANT' },
                 { role: 'ACCOUNTANT', title: { contains: 'главн', mode: 'insensitive' } },
-                { role: 'ADMIN' }
               ],
               telegramId: { not: null }
             }
           });
 
-          // Если отдельный Главный бухгалтер не назначен, уведомляем всех бухгалтеров
+          // Если отдельный Главный бухгалтер не назначен, уведомляем бухгалтеров (без ADMIN)
           const notifyAccountants = chiefAccountants.length > 0 
             ? chiefAccountants 
-            : await prisma.user.findMany({ where: { role: { in: ['ACCOUNTANT', 'ADMIN'] }, telegramId: { not: null } } });
+            : await prisma.user.findMany({ where: { role: 'ACCOUNTANT', telegramId: { not: null } } });
 
           const publicBaseUrl = process.env.NEXT_PUBLIC_APP_URL || 'https://ae-project-manager-nu.vercel.app';
           const tgInvoiceLink = updated.invoiceFileUrl
@@ -1195,7 +1202,7 @@ export async function PATCH(request: Request) {
         // 4.5 Доверенность выдана (POA_ISSUED) -> Уведомляем Снабженца
         if (status === 'POA_ISSUED') {
           const supplyUsers = await prisma.user.findMany({
-            where: { role: { in: ['SUPPLY', 'ADMIN'] }, telegramId: { not: null } }
+            where: { role: 'SUPPLY', telegramId: { not: null } }
           });
           const poaDateStr = updated.poaDate ? new Date(updated.poaDate).toLocaleDateString('ru-RU') : '';
           const msg = `📜 *Выдана доверенность на получение ТМЦ!*\n\n` +
@@ -1228,7 +1235,7 @@ export async function PATCH(request: Request) {
             await createOrUpdateWarehouseTask(updated.id);
           }
           const warehouseUsers = await prisma.user.findMany({
-            where: { role: { in: ['WAREHOUSE', 'ADMIN'] }, telegramId: { not: null } }
+            where: { role: 'WAREHOUSE', telegramId: { not: null } }
           });
           const poaAssignee = updated.poaEmployeeId
             ? await prisma.user.findUnique({ where: { id: updated.poaEmployeeId } })
