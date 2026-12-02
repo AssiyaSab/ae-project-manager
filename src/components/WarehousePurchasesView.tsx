@@ -95,6 +95,11 @@ export default function WarehousePurchasesView({
   const handleConfirmReceive = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!receivingPurchase || isSubmitting) return;
+    const isEdoPoa = Boolean(receivingPurchase.poaIsEdo || receivingPurchase.poaDeliveryMethod === 'EDO');
+    if (!isEdoPoa && !waybillFileUrl.trim()) {
+      showToast('При бумажной доверенности Д-1 обязательно прикрепите фото или скан накладной', 'error');
+      return;
+    }
     setIsSubmitting(true);
     try {
       const receivedItems = (receivingPurchase.items || []).map((it: any) => ({
@@ -450,6 +455,23 @@ export default function WarehousePurchasesView({
             <p style={{ fontSize: '0.82rem', color: 'var(--text-muted)', marginTop: 0, marginBottom: '14px' }}>
               {receivingPurchase.title} {receivingPurchase.project?.name ? `• ${receivingPurchase.project.name}` : ''}
             </p>
+            {receivingPurchase.invoiceFileUrl && (
+              <div style={{ marginBottom: '12px' }}>
+                <button
+                  type="button"
+                  className="inline-btn"
+                  style={{ fontSize: '0.78rem', padding: '5px 10px' }}
+                  onClick={() =>
+                    setPreviewFile({
+                      url: formatTelegramOrFileUrl(receivingPurchase.invoiceFileUrl!),
+                      title: `Счёт по заявке #${receivingPurchase.id}`,
+                    })
+                  }
+                >
+                  📄 Открыть счёт поставщика
+                </button>
+              </div>
+            )}
             <form onSubmit={handleConfirmReceive} style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
               {receivingPurchase.items && receivingPurchase.items.length > 0 && (
                 <div>
@@ -497,7 +519,10 @@ export default function WarehousePurchasesView({
 
               <div>
                 <label style={{ display: 'block', fontSize: '0.78rem', color: 'var(--text-muted)', marginBottom: '4px' }}>
-                  Фото / PDF накладной (авто-сжатие и загрузка в облако) *
+                  📎 Прикрепить фото / скан накладной{' '}
+                  {receivingPurchase.poaIsEdo || receivingPurchase.poaDeliveryMethod === 'EDO'
+                    ? '(необязательно для ЭДО)'
+                    : '(обязательно для бумажной Д-1) *'}
                 </label>
                 <input
                   type="file"
@@ -513,11 +538,24 @@ export default function WarehousePurchasesView({
                 {waybillFileUrl && (
                   <div style={{ fontSize: '0.75rem', color: '#34d399', marginTop: '4px' }}>✅ Файл накладной прикреплен</div>
                 )}
+                {!(receivingPurchase.poaIsEdo || receivingPurchase.poaDeliveryMethod === 'EDO') && !waybillFileUrl.trim() && (
+                  <div style={{ fontSize: '0.75rem', color: '#f59e0b', marginTop: '4px' }}>
+                    ⚠️ При бумажной Д-1 прикрепите фото или скан накладной для подтверждения приёмки
+                  </div>
+                )}
               </div>
 
               <div style={{ display: 'flex', gap: '10px', marginTop: '8px' }}>
                 <button type="button" className="inline-btn" onClick={() => setReceivingPurchase(null)}>Отмена</button>
-                <button type="submit" disabled={isSubmitting} className="btn-submit" style={{ background: '#14b8a6' }}>
+                <button
+                  type="submit"
+                  disabled={
+                    isSubmitting ||
+                    (!(receivingPurchase.poaIsEdo || receivingPurchase.poaDeliveryMethod === 'EDO') && !waybillFileUrl.trim())
+                  }
+                  className="btn-submit"
+                  style={{ background: '#14b8a6' }}
+                >
                   {isSubmitting ? '⏳ Сохранение...' : '📥 Подтвердить приёмку'}
                 </button>
               </div>
