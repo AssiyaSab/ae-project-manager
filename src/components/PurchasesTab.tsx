@@ -2,7 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import DatePicker from 'react-datepicker';
 import 'react-datepicker/dist/react-datepicker.css';
 import { ru } from 'date-fns/locale';
-import { formatDate, formatDateTime, formatMoney, parseMoney, parseReceiptFileUrls } from '@/lib/formatters';
+import { formatDate, formatDateTime, formatMoney, parseMoney, parseReceiptFileUrls, buildPurchaseTimelineSteps } from '@/lib/formatters';
 import { useReactToPrint } from 'react-to-print';
 import { PRINT_PAGE_STYLE } from '@/lib/printStyles';
 import PrintPurchaseRequest from './PrintPurchaseRequest';
@@ -2691,36 +2691,13 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
                       </div>
                     )}
 
-                    {/* ХРОНОЛОГИЧЕСКАЯ ЛЕНТА ЭТАПОВ (ТАЙМЛАЙН) */}
+                    {/* ХРОНОЛОГИЧЕСКАЯ ЛЕНТА ЭТАПОВ (ТАЙМЛАЙН — ДЛЯ ВСЕХ РОЛЕЙ) */}
                     {(() => {
-                      const steps: string[] = [];
-                      const fmtShort = (d: any) => {
-                        const dt = new Date(d);
-                        if (isNaN(dt.getTime())) return '';
-                        return `${String(dt.getDate()).padStart(2, '0')}.${String(dt.getMonth() + 1).padStart(2, '0')} ${String(dt.getHours()).padStart(2, '0')}:${String(dt.getMinutes()).padStart(2, '0')}`;
-                      };
-                      const isImmediateInWork =
-                        p.createdAt &&
-                        p.inWorkAt &&
-                        Math.abs(new Date(p.inWorkAt).getTime() - new Date(p.createdAt).getTime()) < 10_000;
-                      if (isImmediateInWork) {
-                        steps.push(`Создана и передана в работу: ${fmtShort(p.inWorkAt)}`);
-                      } else {
-                        if (p.createdAt) steps.push(`Создана ${fmtShort(p.createdAt)}`);
-                        if (p.inWorkAt) steps.push(`В работе ${fmtShort(p.inWorkAt)}`);
-                      }
-                      if (p.approvedAt) steps.push(`Утверждена ${fmtShort(p.approvedAt)}`);
-                      if (p.paidAt) steps.push(`Оплачена ${fmtShort(p.paidAt)}`);
-                      if (p.inTransitAt) steps.push(`В пути ${fmtShort(p.inTransitAt)}`);
-                      if (p.actAcceptedAt) {
-                        steps.push(`Принято (АВР) ${fmtShort(p.actAcceptedAt)}`);
-                      } else if (p.deliveredAt) {
-                        steps.push(`Принята ${fmtShort(p.deliveredAt)}`);
-                      }
+                      const steps = buildPurchaseTimelineSteps(p);
                       if (steps.length === 0) return null;
                       return (
                         <div style={{ marginTop: '7px', fontSize: '0.71rem', color: '#94a3b8', lineHeight: 1.4 }}>
-                          ⏱ {steps.join(' → ')}
+                          ⏱️ {steps.join(' → ')}
                           {p.expectedDeliveryDate && (
                             <span style={{ marginLeft: '8px', color: '#fbbf24' }}>
                               (Ожид. доставка: {formatDate(p.expectedDeliveryDate)})

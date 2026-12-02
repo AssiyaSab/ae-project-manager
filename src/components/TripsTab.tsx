@@ -2,7 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import DatePicker from 'react-datepicker';
 import 'react-datepicker/dist/react-datepicker.css';
 import { ru } from 'date-fns/locale';
-import { formatDate, formatMoney, parseMoney } from '@/lib/formatters';
+import { formatDate, formatMoney, parseMoney, formatShortDateTime } from '@/lib/formatters';
 import { useReactToPrint } from 'react-to-print';
 import PrintTripOrder from './PrintTripOrder';
 import PrintTripCertificate from './PrintTripCertificate';
@@ -1005,12 +1005,13 @@ export default function TripsTab({ currentUser, projects, users }: any) {
                   </div>
                 </div>
 
-                {/* Хронологический таймлайн */}
+                {/* Хронологический таймлайн (для всех ролей) */}
                 <div style={{ fontSize: '0.73rem', color: 'var(--text-muted)', display: 'flex', gap: '6px', flexWrap: 'wrap', alignItems: 'center' }}>
+                  <span>⏱️</span>
                   {timelineStages.map((st, idx) => (
                     <React.Fragment key={st.label}>
                       <span style={{ color: st.done ? '#38bdf8' : 'var(--text-muted)', fontWeight: st.done ? 600 : 400, opacity: st.done ? 1 : 0.55 }}>
-                        {st.done ? '✓ ' : ''}{st.label}{st.date ? ` (${formatDate(st.date)})` : ''}
+                        {st.done ? '✓ ' : ''}{st.label}{st.date ? ` (${formatShortDateTime(st.date)})` : ''}
                       </span>
                       {idx < timelineStages.length - 1 && <span style={{ opacity: 0.4 }}>→</span>}
                     </React.Fragment>

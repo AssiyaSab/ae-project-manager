@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useState } from 'react';
-import { formatDate } from '@/lib/formatters';
+import { formatDate, buildPurchaseTimelineSteps } from '@/lib/formatters';
 import { uploadFileCompressed } from '@/lib/imageCompression';
 import { useToast } from './ToastProvider';
 import FilePreviewModal, { formatTelegramOrFileUrl } from './FilePreviewModal';
@@ -310,6 +310,15 @@ export default function WarehousePurchasesView({
                                 Ожидаемая дата: {formatDate(p.expectedDeliveryDate || p.plannedDeliveryDate)}
                               </span>
                             )}
+                            {(() => {
+                              const steps = buildPurchaseTimelineSteps(p);
+                              if (steps.length === 0) return null;
+                              return (
+                                <div style={{ marginTop: '4px', fontSize: '0.72rem', color: '#94a3b8', lineHeight: 1.35 }}>
+                                  ⏱️ {steps.join(' → ')}
+                                </div>
+                              );
+                            })()}
                           </div>
                           <button
                             type="button"

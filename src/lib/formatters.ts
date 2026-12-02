@@ -72,4 +72,47 @@ export function serializeReceiptFileUrls(urls: string[]): string | null {
   return JSON.stringify(clean);
 }
 
+export function formatShortDateTime(d: string | Date | null | undefined): string {
+  if (!d) return '';
+  const dt = new Date(d);
+  if (isNaN(dt.getTime())) return '';
+  return `${String(dt.getDate()).padStart(2, '0')}.${String(dt.getMonth() + 1).padStart(2, '0')} ${String(dt.getHours()).padStart(2, '0')}:${String(dt.getMinutes()).padStart(2, '0')}`;
+}
+
+export function buildPurchaseTimelineSteps(p: {
+  createdAt?: string | Date | null;
+  deptHeadApprovedAt?: string | Date | null;
+  inWorkAt?: string | Date | null;
+  approvedAt?: string | Date | null;
+  paidAt?: string | Date | null;
+  inTransitAt?: string | Date | null;
+  actAcceptedAt?: string | Date | null;
+  deliveredAt?: string | Date | null;
+}): string[] {
+  const steps: string[] = [];
+  const isImmediateInWork =
+    Boolean(p.createdAt) &&
+    Boolean(p.inWorkAt) &&
+    !p.deptHeadApprovedAt &&
+    Math.abs(new Date(p.inWorkAt!).getTime() - new Date(p.createdAt!).getTime()) < 10_000;
+
+  if (isImmediateInWork) {
+    steps.push(`Создана и передана в работу ${formatShortDateTime(p.inWorkAt)}`);
+  } else {
+    if (p.createdAt) steps.push(`Создана ${formatShortDateTime(p.createdAt)}`);
+    if (p.deptHeadApprovedAt) steps.push(`Согласована ${formatShortDateTime(p.deptHeadApprovedAt)}`);
+    if (p.inWorkAt) steps.push(`В работе ${formatShortDateTime(p.inWorkAt)}`);
+  }
+  if (p.approvedAt) steps.push(`Утверждена ${formatShortDateTime(p.approvedAt)}`);
+  if (p.paidAt) steps.push(`Оплачена ${formatShortDateTime(p.paidAt)}`);
+  if (p.inTransitAt) steps.push(`В пути ${formatShortDateTime(p.inTransitAt)}`);
+  if (p.actAcceptedAt) {
+    steps.push(`Принята (АВР) ${formatShortDateTime(p.actAcceptedAt)}`);
+  } else if (p.deliveredAt) {
+    steps.push(`Принята ${formatShortDateTime(p.deliveredAt)}`);
+  }
+  return steps;
+}
+
+
 
