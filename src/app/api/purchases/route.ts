@@ -154,6 +154,7 @@ export async function POST(request: Request) {
       directToDirector,
       isFirstTimeSupplier,
       supplierEdoAddress,
+      edoEmail,
       poaEmployeeId,
       poaEmployeeName,
       poaDeliveryMethod,
@@ -262,6 +263,7 @@ export async function POST(request: Request) {
         supplierName: supplierName || null,
         isFirstTimeSupplier: Boolean(isFirstTimeSupplier),
         supplierEdoAddress: isService ? null : (supplierEdoAddress ? String(supplierEdoAddress).trim() : null),
+        edoEmail: edoEmail ? String(edoEmail).trim() : null,
         poaEmployeeId: isService ? null : (poaEmployeeId ? Number(poaEmployeeId) : null),
         poaEmployeeName: isService ? null : (poaEmployeeName ? String(poaEmployeeName).trim() : null),
         poaDeliveryMethod: poaDeliveryMethod === 'EDO' ? 'EDO' : 'STANDARD',
@@ -581,6 +583,7 @@ export async function PATCH(request: Request) {
       deliveryNoteUrl,
       isFirstTimeSupplier,
       supplierEdoAddress,
+      edoEmail,
       poaEmployeeId,
       poaEmployeeName,
       poaDeliveryMethod,
@@ -891,6 +894,12 @@ export async function PATCH(request: Request) {
     if (supplierName !== undefined) data.supplierName = supplierName;
     if (isFirstTimeSupplier !== undefined) data.isFirstTimeSupplier = Boolean(isFirstTimeSupplier);
     if (supplierEdoAddress !== undefined) data.supplierEdoAddress = supplierEdoAddress ? String(supplierEdoAddress).trim() : null;
+    if (edoEmail !== undefined) {
+      if (['ENGINEER', 'ASSEMBLER'].includes(user.role) && currentPurchase.requesterId !== user.id && currentPurchase.poaEmployeeId !== user.id) {
+        return NextResponse.json({ error: 'Вы можете редактировать почту ЭДО только в своих заявках' }, { status: 403 });
+      }
+      data.edoEmail = edoEmail ? String(edoEmail).trim() : null;
+    }
     if (poaEmployeeId !== undefined) data.poaEmployeeId = poaEmployeeId ? Number(poaEmployeeId) : null;
     if (poaEmployeeName !== undefined) data.poaEmployeeName = poaEmployeeName ? String(poaEmployeeName).trim() : null;
     if (poaDeliveryMethod !== undefined) {
@@ -1133,7 +1142,7 @@ export async function PATCH(request: Request) {
           where: { role: { in: ['ACCOUNTANT', 'CHIEF_ACCOUNTANT'] }, telegramId: { not: null } },
         });
         const poaFmt = (updated.poaIsEdo || updated.poaDeliveryMethod === 'EDO')
-          ? `По ЭДО${updated.supplierEdoAddress ? ` (${updated.supplierEdoAddress})` : ''}`
+          ? `По ЭДО${(updated.edoEmail || updated.supplierEdoAddress) ? ` (${updated.edoEmail || updated.supplierEdoAddress})` : ''}`
           : 'Общепринятый вариант (бумажный)';
         const poaUpdMsg =
           `📑 *Уточнены данные по доверенности Д-1 (Заявка #${updated.id})*\n\n` +
@@ -1290,7 +1299,7 @@ export async function PATCH(request: Request) {
               }
             });
             const poaMethodLabel = updated.poaDeliveryMethod === 'EDO'
-              ? `По ЭДО${updated.supplierEdoAddress ? ` (${updated.supplierEdoAddress})` : ''}`
+              ? `По ЭДО${(updated.edoEmail || updated.supplierEdoAddress) ? ` (${updated.edoEmail || updated.supplierEdoAddress})` : ''}`
               : 'Общепринятый вариант';
             const accMsg = `✅ *Счет по заявке #${updated.id} оплачен!*\n\n` +
               `*Проект:* ${updated.project?.name || 'Без проекта'}\n` +

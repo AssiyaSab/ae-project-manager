@@ -50,6 +50,7 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
   const [directReadinessType, setDirectReadinessType] = useState<'IN_STOCK' | 'IN_PRODUCTION' | 'ON_ORDER'>('IN_STOCK');
   const [isFirstTimeSupplier, setIsFirstTimeSupplier] = useState(false);
   const [supplierEdoAddress, setSupplierEdoAddress] = useState('');
+  const [edoEmail, setEdoEmail] = useState('');
   const [poaEmployeeName, setPoaEmployeeName] = useState('');
   const [poaDeliveryMethod, setPoaDeliveryMethod] = useState<'STANDARD' | 'EDO'>('STANDARD');
   const [isService, setIsService] = useState(false);
@@ -89,6 +90,7 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
   const [supplyInvoiceFile, setSupplyInvoiceFile] = useState<File | null>(null);
   const [supplyFirstTime, setSupplyFirstTime] = useState(false);
   const [supplyEdoAddress, setSupplyEdoAddress] = useState('');
+  const [supplyEdoEmail, setSupplyEdoEmail] = useState('');
   const [supplyPoaEmployee, setSupplyPoaEmployee] = useState('');
   const [supplyPoaMethod, setSupplyPoaMethod] = useState<'STANDARD' | 'EDO'>('STANDARD');
   const [supplyReadinessType, setSupplyReadinessType] = useState<'IN_STOCK' | 'IN_PRODUCTION' | 'ON_ORDER'>('IN_STOCK');
@@ -116,6 +118,7 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
   const [multiInvItemIds, setMultiInvItemIds] = useState<number[]>([]);
   const [multiInvFirstTime, setMultiInvFirstTime] = useState(false);
   const [multiInvEdoAddress, setMultiInvEdoAddress] = useState('');
+  const [multiInvEdoEmail, setMultiInvEdoEmail] = useState('');
   const [multiInvPoaEmployee, setMultiInvPoaEmployee] = useState('');
   const [multiInvPoaMethod, setMultiInvPoaMethod] = useState<'STANDARD' | 'EDO'>('STANDARD');
   const [multiInvDeliveryDate, setMultiInvDeliveryDate] = useState('');
@@ -262,6 +265,7 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
           readinessType: ['MANAGER', 'SUPPLY', 'ADMIN'].includes(role) && purchaseType === 'INVOICE' && directToDirector ? directReadinessType : undefined,
           isFirstTimeSupplier: isService ? false : isFirstTimeSupplier,
           supplierEdoAddress: !isService && (isFirstTimeSupplier || poaDeliveryMethod === 'EDO') ? (supplierEdoAddress.trim() || undefined) : undefined,
+          edoEmail: poaDeliveryMethod === 'EDO' ? (edoEmail.trim() || undefined) : undefined,
           poaEmployeeId: isService ? undefined : (users.find((u: any) => u.name === poaEmployeeName)?.id || undefined),
           poaEmployeeName: isService ? undefined : (poaEmployeeName || undefined),
           poaDeliveryMethod,
@@ -292,6 +296,7 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
       setDirectReadinessType('IN_STOCK');
       setIsFirstTimeSupplier(false);
       setSupplierEdoAddress('');
+      setEdoEmail('');
       setPoaEmployeeName('');
       setPoaDeliveryMethod('STANDARD');
       setIsService(false);
@@ -518,6 +523,7 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
     setSupplySupplierName(p.supplierName || '');
     setSupplyFirstTime(Boolean(p.isFirstTimeSupplier));
     setSupplyEdoAddress(p.supplierEdoAddress || '');
+    setSupplyEdoEmail(p.edoEmail || '');
     setSupplyPoaEmployee(p.poaEmployeeName || '');
     setSupplyPoaMethod(p.poaDeliveryMethod === 'EDO' ? 'EDO' : 'STANDARD');
     setSupplyReadinessType((['IN_STOCK', 'IN_PRODUCTION', 'ON_ORDER'].includes(p.readinessType) ? p.readinessType : 'IN_STOCK') as any);
@@ -604,6 +610,7 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
         supplierName: supplySupplierName,
         isFirstTimeSupplier: supplyModalPurchase.isService ? false : supplyFirstTime,
         supplierEdoAddress: !supplyModalPurchase.isService && (supplyFirstTime || supplyPoaMethod === 'EDO') ? (supplyEdoAddress.trim() || null) : null,
+        edoEmail: supplyPoaMethod === 'EDO' ? (supplyEdoEmail.trim() || null) : null,
         poaEmployeeId: supplyModalPurchase.isService ? null : (users.find((u: any) => u.name === supplyPoaEmployee)?.id || null),
         poaEmployeeName: supplyModalPurchase.isService ? null : (supplyPoaEmployee || null),
         poaDeliveryMethod: supplyPoaMethod,
@@ -649,12 +656,13 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
           invoiceNumber: editingPurchase.invoiceNumber,
           supplyComment: editingPurchase.supplyComment ?? null,
           invoiceComment: editingPurchase.invoiceComment ?? null,
+          poaDeliveryMethod: poaMethod,
+          edoEmail: poaMethod === 'EDO' ? (editingPurchase.edoEmail ? String(editingPurchase.edoEmail).trim() : null) : null,
           ...(editingPurchase.isService
             ? {}
             : {
                 poaEmployeeId: poaEmpId,
                 poaEmployeeName: poaEmpName,
-                poaDeliveryMethod: poaMethod,
                 poaIsEdo: poaMethod === 'EDO',
                 supplierEdoAddress: poaMethod === 'EDO' ? (editingPurchase.supplierEdoAddress || null) : null,
               }),
@@ -766,6 +774,7 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
     setMultiInvFileUrl('');
     setMultiInvFirstTime(Boolean(p.isFirstTimeSupplier));
     setMultiInvEdoAddress(p.supplierEdoAddress || '');
+    setMultiInvEdoEmail(p.edoEmail || '');
     setMultiInvPoaEmployee(p.poaEmployeeName || '');
     setMultiInvPoaMethod(p.poaDeliveryMethod === 'EDO' ? 'EDO' : 'STANDARD');
     setMultiInvReadinessType((['IN_STOCK', 'IN_PRODUCTION', 'ON_ORDER'].includes(p.readinessType) ? p.readinessType : 'IN_STOCK') as any);
@@ -803,6 +812,7 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
           itemIds: multiInvItemIds,
           isFirstTimeSupplier: multiInvoiceModalPurchase.isService ? false : multiInvFirstTime,
           supplierEdoAddress: !multiInvoiceModalPurchase.isService && (multiInvFirstTime || multiInvPoaMethod === 'EDO') ? (multiInvEdoAddress.trim() || null) : null,
+        edoEmail: multiInvPoaMethod === 'EDO' ? (multiInvEdoEmail.trim() || null) : null,
           poaEmployeeId: multiInvoiceModalPurchase.isService ? null : (users.find((u: any) => u.name === multiInvPoaEmployee)?.id || null),
           poaEmployeeName: multiInvoiceModalPurchase.isService ? null : (multiInvPoaEmployee || null),
           poaDeliveryMethod: multiInvPoaMethod,
@@ -1669,6 +1679,47 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
             )}
           </div>
 
+          {!isReimbursement && (
+            <div style={{ flex: '1 1 280px', padding: '8px 12px', borderRadius: '8px', background: 'rgba(139, 92, 246, 0.08)', border: '1px solid rgba(139, 92, 246, 0.25)', display: 'flex', flexDirection: 'column', gap: '6px' }}>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', flexWrap: 'wrap' }}>
+                <span style={{ fontSize: '0.78rem', color: '#ddd6fe', fontWeight: 600 }}>📄 Формат закрытия (ЭДО / Бумага):</span>
+                <div style={{ display: 'flex', gap: '6px' }}>
+                  <button
+                    type="button"
+                    onClick={() => setPoaDeliveryMethod('STANDARD')}
+                    className="inline-btn"
+                    style={{ background: poaDeliveryMethod === 'STANDARD' ? '#8b5cf6' : 'rgba(255,255,255,0.06)', color: '#fff', fontSize: '0.73rem', padding: '4px 8px' }}
+                  >
+                    Общепринятый вариант
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPoaDeliveryMethod('EDO')}
+                    className="inline-btn"
+                    style={{ background: poaDeliveryMethod === 'EDO' ? '#0ea5e9' : 'rgba(255,255,255,0.06)', color: '#fff', fontSize: '0.73rem', padding: '4px 8px' }}
+                  >
+                    📡 ЭДО
+                  </button>
+                </div>
+              </div>
+              {poaDeliveryMethod === 'EDO' && (
+                <div>
+                  <label style={{ display: 'block', fontSize: '0.74rem', color: '#7dd3fc', marginBottom: '3px', fontWeight: 600 }}>
+                    📧 Адрес почты ЭДО
+                  </label>
+                  <input
+                    className="form-input"
+                    type="email"
+                    placeholder="Например: edo@company.kz"
+                    value={edoEmail}
+                    onChange={(e) => setEdoEmail(e.target.value)}
+                    style={{ width: '100%', fontSize: '0.8rem', padding: '6px 10px' }}
+                  />
+                </div>
+              )}
+            </div>
+          )}
+
           <div style={{ flex: '0 1 220px', display: 'flex', alignItems: 'flex-start', marginTop: '22px' }}>
             <button 
               className="btn-submit" 
@@ -1937,6 +1988,16 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
                         value={supplierEdoAddress}
                         onChange={(e) => setSupplierEdoAddress(e.target.value)}
                         style={{ flex: '1 1 200px' }}
+                      />
+                    )}
+                    {poaDeliveryMethod === 'EDO' && (
+                      <input
+                        className="form-input"
+                        type="email"
+                        placeholder="📧 Почта ЭДО (например: edo@company.kz)"
+                        value={edoEmail}
+                        onChange={(e) => setEdoEmail(e.target.value)}
+                        style={{ flex: '1 1 220px' }}
                       />
                     )}
                     <select className="form-select" value={poaEmployeeName} onChange={(e) => setPoaEmployeeName(e.target.value)} style={{ flex: '1 1 180px' }}>
@@ -2348,9 +2409,9 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
                       ) : null}
                     </div>
 
-                    {/* POA (ДОВЕРЕННОСТЬ Д-1) INFO */}
-                    {!p.isService && ['APPROVED_FOR_PAYMENT', 'PAID_AND_ORDERED', 'PAID', 'IN_PRODUCTION', 'ON_ORDER', 'POA_ISSUED', 'IN_TRANSIT', 'PARTIALLY_DELIVERED', 'DELIVERED'].includes(p.status) &&
-                      Boolean(p.poaEmployeeName || p.poaDeliveryMethod) && (
+                    {/* POA (ДОВЕРЕННОСТЬ Д-1) / EDO INFO */}
+                    {((!p.isService && ['APPROVED_FOR_PAYMENT', 'PAID_AND_ORDERED', 'PAID', 'IN_PRODUCTION', 'ON_ORDER', 'POA_ISSUED', 'IN_TRANSIT', 'PARTIALLY_DELIVERED', 'DELIVERED'].includes(p.status) &&
+                      Boolean(p.poaEmployeeName || p.poaDeliveryMethod)) || (p.poaDeliveryMethod === 'EDO' && Boolean(p.edoEmail))) && (
                       <div style={{
                         marginTop: '8px',
                         padding: '8px 12px',
@@ -2360,17 +2421,37 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
                         fontSize: '0.78rem',
                         color: '#f3e8ff',
                         fontWeight: 600,
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        gap: '8px',
+                        flexWrap: 'wrap',
                       }}>
-                        🟣 {p.poaEmployeeName ? `Доверенность на: ${p.poaEmployeeName}` : 'Доверенность Д-1'} |{' '}
-                        {p.poaDeliveryMethod === 'EDO'
-                          ? `По ЭДО (${p.supplierEdoAddress || 'адрес ЭДО не указан'})`
-                          : 'Общепринятый вариант (бумажный)'}
+                        <span>
+                          {p.poaDeliveryMethod === 'EDO'
+                            ? `🟣 Закрытие: ЭДО${p.edoEmail ? ` | Почта ЭДО: ${p.edoEmail}` : ''}${!p.isService && p.poaEmployeeName ? ` | Получатель Д-1: ${p.poaEmployeeName}` : ''}${p.supplierEdoAddress ? ` | ИД ЭДО: ${p.supplierEdoAddress}` : ''}`
+                            : `🟣 ${p.poaEmployeeName ? `Доверенность на: ${p.poaEmployeeName}` : 'Доверенность Д-1'} | Общепринятый вариант (бумажный)`}
+                        </span>
+                        {p.poaDeliveryMethod === 'EDO' && p.edoEmail && (
+                          <button
+                            type="button"
+                            className="inline-btn"
+                            title="Скопировать почту ЭДО"
+                            style={{ fontSize: '0.72rem', padding: '2px 8px', background: 'rgba(14, 165, 233, 0.28)', color: '#e0f2fe', border: '1px solid rgba(56, 189, 248, 0.45)' }}
+                            onClick={() => {
+                              navigator.clipboard?.writeText(p.edoEmail);
+                              showToast(`📋 Почта ЭДО скопирована: ${p.edoEmail}`, 'info');
+                            }}
+                          >
+                            📋 Копировать
+                          </button>
+                        )}
                       </div>
                     )}
 
-                    {/* SUPPLY / MANAGER / ACCOUNTING / ADMIN: УТОЧНЕНИЕ ВИДА ДОВЕРЕННОСТИ И ПОЛУЧАТЕЛЯ Д-1 (ДО ЗАКРЫТИЯ Д-1) */}
-                    {['MANAGER', 'SUPPLY', 'ADMIN', 'ACCOUNTANT', 'CHIEF_ACCOUNTANT'].includes(role) &&
-                      !p.isService &&
+                    {/* УТОЧНЕНИЕ ФОРМАТА ЭДО / ПОЧТЫ ЭДО И ПОЛУЧАТЕЛЯ Д-1 (ДЛЯ ВСЕХ УЧАСТНИКОВ ЗАЯВКИ) */}
+                    {(['MANAGER', 'SUPPLY', 'ADMIN', 'ACCOUNTANT', 'CHIEF_ACCOUNTANT'].includes(role) ||
+                      (currentUser?.id && (p.requesterId === currentUser.id || p.poaEmployeeId === currentUser.id))) &&
                       !p.poaNumber &&
                       !['COMPLETED', 'REJECTED'].includes(p.status) && (
                       <div style={{
@@ -2385,7 +2466,9 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
                         gap: '6px',
                       }}>
                         <>
-                            <div style={{ fontWeight: 600, color: '#ddd6fe' }}>📜 Доверенность Д-1 (уточнение формата и получателя):</div>
+                            <div style={{ fontWeight: 600, color: '#ddd6fe' }}>
+                              {p.isService ? '📡 Формат закрытия документов (ЭДО / Бумага):' : '📜 Доверенность Д-1 и ЭДО (формат и получатель):'}
+                            </div>
                             <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', alignItems: 'center' }}>
                               <button
                                 type="button"
@@ -2413,49 +2496,85 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
                               >
                                 По ЭДО
                               </button>
-                              <select
-                                className="form-select"
-                                style={{ flex: '1 1 150px', fontSize: '0.72rem', padding: '3px 6px', height: '26px' }}
-                                value={p.poaEmployeeName || ''}
-                                onChange={(e) => {
-                                  const empName = e.target.value || null;
-                                  const empId = users.find((u: any) => u.name === empName)?.id || null;
-                                  updatePurchaseStatus(p.id, p.status, { poaEmployeeName: empName, poaEmployeeId: empId }, `poa_emp_${p.id}`);
-                                }}
-                              >
-                                <option value="">-- На кого Д-1 --</option>
-                                {users.map((u: any) => (
-                                  <option key={u.id} value={u.name}>{u.name}</option>
-                                ))}
-                              </select>
+                                {!p.isService && (
+                                  <select
+                                    className="form-select"
+                                    style={{ flex: '1 1 150px', fontSize: '0.72rem', padding: '3px 6px', height: '26px' }}
+                                    value={p.poaEmployeeName || ''}
+                                    onChange={(e) => {
+                                      const empName = e.target.value || null;
+                                      const empId = users.find((u: any) => u.name === empName)?.id || null;
+                                      updatePurchaseStatus(p.id, p.status, { poaEmployeeName: empName, poaEmployeeId: empId }, `poa_emp_${p.id}`);
+                                    }}
+                                  >
+                                    <option value="">-- На кого Д-1 --</option>
+                                    {users.map((u: any) => (
+                                      <option key={u.id} value={u.name}>{u.name}</option>
+                                    ))}
+                                  </select>
+                                )}
                             </div>
                             {(p.poaDeliveryMethod === 'EDO' || p.isFirstTimeSupplier) && (
-                              <div style={{ display: 'flex', gap: '6px', alignItems: 'center' }}>
-                                <input
-                                  id={`edo-input-${p.id}`}
-                                  className="form-input"
-                                  placeholder="Адрес ЭДО поставщика (БИН/ИИН или ID)"
-                                  defaultValue={p.supplierEdoAddress || ''}
-                                  style={{ flex: 1, fontSize: '0.72rem', padding: '3px 8px', height: '26px' }}
-                                  onBlur={(e) => {
-                                    const val = e.target.value.trim() || null;
-                                    if (val !== (p.supplierEdoAddress || null)) {
-                                      updatePurchaseStatus(p.id, p.status, { supplierEdoAddress: val }, `edo_addr_${p.id}`);
-                                    }
-                                  }}
-                                />
-                                <button
-                                  type="button"
-                                  className="inline-btn"
-                                  style={{ fontSize: '0.7rem', padding: '3px 8px', background: '#0ea5e9', color: '#fff' }}
-                                  onClick={() => {
-                                    const el = document.getElementById(`edo-input-${p.id}`) as HTMLInputElement | null;
-                                    const val = el?.value.trim() || null;
-                                    updatePurchaseStatus(p.id, p.status, { supplierEdoAddress: val }, `edo_addr_${p.id}`);
-                                  }}
-                                >
-                                  💾 ЭДО
-                                </button>
+                              <div style={{ display: 'flex', gap: '6px', alignItems: 'center', flexWrap: 'wrap' }}>
+                                {p.poaDeliveryMethod === 'EDO' && (
+                                  <div style={{ display: 'flex', gap: '4px', alignItems: 'center', flex: '1 1 220px' }}>
+                                    <input
+                                      id={`edo-email-input-${p.id}`}
+                                      className="form-input"
+                                      type="email"
+                                      placeholder="📧 Почта ЭДО (например: edo@company.kz)"
+                                      defaultValue={p.edoEmail || ''}
+                                      style={{ flex: 1, fontSize: '0.72rem', padding: '3px 8px', height: '26px' }}
+                                      onBlur={(e) => {
+                                        const val = e.target.value.trim() || null;
+                                        if (val !== (p.edoEmail || null)) {
+                                          updatePurchaseStatus(p.id, p.status, { edoEmail: val }, `edo_email_${p.id}`);
+                                        }
+                                      }}
+                                    />
+                                    <button
+                                      type="button"
+                                      className="inline-btn"
+                                      style={{ fontSize: '0.7rem', padding: '3px 8px', background: '#0284c7', color: '#fff' }}
+                                      onClick={() => {
+                                        const el = document.getElementById(`edo-email-input-${p.id}`) as HTMLInputElement | null;
+                                        const val = el?.value.trim() || null;
+                                        updatePurchaseStatus(p.id, p.status, { edoEmail: val }, `edo_email_${p.id}`);
+                                      }}
+                                    >
+                                      💾 Почта
+                                    </button>
+                                  </div>
+                                )}
+                                {!p.isService && (
+                                  <div style={{ display: 'flex', gap: '4px', alignItems: 'center', flex: '1 1 220px' }}>
+                                    <input
+                                      id={`edo-input-${p.id}`}
+                                      className="form-input"
+                                      placeholder="Адрес ЭДО поставщика (БИН/ИИН или ID)"
+                                      defaultValue={p.supplierEdoAddress || ''}
+                                      style={{ flex: 1, fontSize: '0.72rem', padding: '3px 8px', height: '26px' }}
+                                      onBlur={(e) => {
+                                        const val = e.target.value.trim() || null;
+                                        if (val !== (p.supplierEdoAddress || null)) {
+                                          updatePurchaseStatus(p.id, p.status, { supplierEdoAddress: val }, `edo_addr_${p.id}`);
+                                        }
+                                      }}
+                                    />
+                                    <button
+                                      type="button"
+                                      className="inline-btn"
+                                      style={{ fontSize: '0.7rem', padding: '3px 8px', background: '#0ea5e9', color: '#fff' }}
+                                      onClick={() => {
+                                        const el = document.getElementById(`edo-input-${p.id}`) as HTMLInputElement | null;
+                                        const val = el?.value.trim() || null;
+                                        updatePurchaseStatus(p.id, p.status, { supplierEdoAddress: val }, `edo_addr_${p.id}`);
+                                      }}
+                                    >
+                                      💾 ЭДО
+                                    </button>
+                                  </div>
+                                )}
                               </div>
                             )}
                           </>
@@ -3412,6 +3531,15 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
                     onChange={(e) => setSupplyEdoAddress(e.target.value)}
                   />
                 ) : null}
+                {supplyPoaMethod === 'EDO' && (
+                  <input
+                    className="form-input"
+                    type="email"
+                    placeholder="📧 Почта ЭДО (например: edo@company.kz)"
+                    value={supplyEdoEmail}
+                    onChange={(e) => setSupplyEdoEmail(e.target.value)}
+                  />
+                )}
                 <select className="form-select" value={supplyPoaEmployee} onChange={(e) => setSupplyPoaEmployee(e.target.value)}>
                   <option value="">-- На кого выписывать доверенность Д-1 --</option>
                   {users.map((u: any) => (
@@ -3538,9 +3666,11 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
               {canCommentInvoice && (
                 <input className="form-input" placeholder="💬 Комментарий к счету" value={editingPurchase.invoiceComment || ''} onChange={e => setEditingPurchase({...editingPurchase, invoiceComment: e.target.value})} />
               )}
-              {!editingPurchase.isService && (
-                <div style={{ padding: '10px', borderRadius: '8px', background: 'rgba(139, 92, 246, 0.1)', border: '1px solid rgba(139, 92, 246, 0.3)', display: 'flex', flexDirection: 'column', gap: '8px' }}>
-                  <div style={{ fontSize: '0.76rem', fontWeight: 600, color: '#ddd6fe' }}>📜 Доверенность Д-1 (получатель и формат):</div>
+              <div style={{ padding: '10px', borderRadius: '8px', background: 'rgba(139, 92, 246, 0.1)', border: '1px solid rgba(139, 92, 246, 0.3)', display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                <div style={{ fontSize: '0.76rem', fontWeight: 600, color: '#ddd6fe' }}>
+                  {editingPurchase.isService ? '📡 Формат закрытия (ЭДО / Бумага):' : '📜 Доверенность Д-1 (получатель и формат):'}
+                </div>
+                {!editingPurchase.isService && (
                   <select
                     className="form-select"
                     value={editingPurchase.poaEmployeeName || ''}
@@ -3555,34 +3685,45 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
                       <option key={u.id} value={u.name}>{u.name}</option>
                     ))}
                   </select>
-                  <div style={{ display: 'flex', gap: '6px' }}>
-                    <button
-                      type="button"
-                      onClick={() => setEditingPurchase({ ...editingPurchase, poaDeliveryMethod: 'STANDARD', poaIsEdo: false })}
-                      className="inline-btn"
-                      style={{ flex: 1, fontSize: '0.73rem', background: (editingPurchase.poaDeliveryMethod || 'STANDARD') === 'STANDARD' ? '#8b5cf6' : 'rgba(255,255,255,0.06)', color: '#fff' }}
-                    >
-                      Общепринятый (бумажный)
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setEditingPurchase({ ...editingPurchase, poaDeliveryMethod: 'EDO', poaIsEdo: true })}
-                      className="inline-btn"
-                      style={{ flex: 1, fontSize: '0.73rem', background: editingPurchase.poaDeliveryMethod === 'EDO' ? '#0ea5e9' : 'rgba(255,255,255,0.06)', color: '#fff' }}
-                    >
-                      По ЭДО
-                    </button>
-                  </div>
-                  {editingPurchase.poaDeliveryMethod === 'EDO' && (
+                )}
+                <div style={{ display: 'flex', gap: '6px' }}>
+                  <button
+                    type="button"
+                    onClick={() => setEditingPurchase({ ...editingPurchase, poaDeliveryMethod: 'STANDARD', poaIsEdo: false })}
+                    className="inline-btn"
+                    style={{ flex: 1, fontSize: '0.73rem', background: (editingPurchase.poaDeliveryMethod || 'STANDARD') === 'STANDARD' ? '#8b5cf6' : 'rgba(255,255,255,0.06)', color: '#fff' }}
+                  >
+                    Общепринятый (бумажный)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setEditingPurchase({ ...editingPurchase, poaDeliveryMethod: 'EDO', poaIsEdo: true })}
+                    className="inline-btn"
+                    style={{ flex: 1, fontSize: '0.73rem', background: editingPurchase.poaDeliveryMethod === 'EDO' ? '#0ea5e9' : 'rgba(255,255,255,0.06)', color: '#fff' }}
+                  >
+                    По ЭДО
+                  </button>
+                </div>
+                {editingPurchase.poaDeliveryMethod === 'EDO' && (
+                  <>
                     <input
                       className="form-input"
-                      placeholder="Адрес ЭДО поставщика (БИН/ИИН или ID)"
-                      value={editingPurchase.supplierEdoAddress || ''}
-                      onChange={(e) => setEditingPurchase({ ...editingPurchase, supplierEdoAddress: e.target.value })}
+                      type="email"
+                      placeholder="📧 Адрес почты ЭДО (например: edo@company.kz)"
+                      value={editingPurchase.edoEmail || ''}
+                      onChange={(e) => setEditingPurchase({ ...editingPurchase, edoEmail: e.target.value })}
                     />
-                  )}
-                </div>
-              )}
+                    {!editingPurchase.isService && (
+                      <input
+                        className="form-input"
+                        placeholder="Адрес ЭДО поставщика (БИН/ИИН или ID)"
+                        value={editingPurchase.supplierEdoAddress || ''}
+                        onChange={(e) => setEditingPurchase({ ...editingPurchase, supplierEdoAddress: e.target.value })}
+                      />
+                    )}
+                  </>
+                )}
+              </div>
               {Array.isArray(editingPurchase.items) && (
                 <div style={{ padding: '8px', borderRadius: '8px', border: '1px solid var(--border-color)', display: 'flex', flexDirection: 'column', gap: '6px', maxHeight: '170px', overflowY: 'auto' }}>
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
@@ -3865,6 +4006,15 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
                     placeholder="Адрес ЭДО поставщика"
                     value={multiInvEdoAddress}
                     onChange={(e) => setMultiInvEdoAddress(e.target.value)}
+                  />
+                )}
+                {multiInvPoaMethod === 'EDO' && (
+                  <input
+                    className="form-input"
+                    type="email"
+                    placeholder="📧 Почта ЭДО (например: edo@company.kz)"
+                    value={multiInvEdoEmail}
+                    onChange={(e) => setMultiInvEdoEmail(e.target.value)}
                   />
                 )}
                 <select className="form-select" value={multiInvPoaEmployee} onChange={(e) => setMultiInvPoaEmployee(e.target.value)}>

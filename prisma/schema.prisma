@@ -129,6 +129,7 @@ model PurchaseRequest {
   poaEmployeeName      String?   // На кого из сотрудников выписывать доверенность Д-1
   poaDeliveryMethod    String    @default("STANDARD") // "EDO" | "STANDARD"
   poaIsEdo             Boolean   @default(false) // Отправлено по ЭДО (скан не обязателен)
+  edoEmail             String?   // Адрес электронной почты для ЭДО (поставщика / получателя)
   isService            Boolean   @default(false) // Признак услуги/работ (без Д-1 и склада)
   readinessType        String    @default("IN_STOCK") // IN_STOCK | IN_PRODUCTION | ON_ORDER
   department           String    @default("GENERAL") // "KIPIA" | "ELECTRIC" | "GENERAL"
@@ -183,6 +184,7 @@ model PurchaseInvoice {
   status        String          @default("PENDING_APPROVAL") // PENDING_APPROVAL | APPROVED_FOR_PAYMENT | PAID | REJECTED
   readinessType String          @default("IN_STOCK") // IN_STOCK | IN_PRODUCTION | ON_ORDER
   comment       String?         // Текстовый комментарий к счету
+  edoEmail      String?         // Адрес электронной почты для ЭДО
   paidAt        DateTime?
   createdAt     DateTime        @default(now())
   updatedAt     DateTime        @updatedAt

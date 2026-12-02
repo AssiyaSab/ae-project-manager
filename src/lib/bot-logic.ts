@@ -229,6 +229,7 @@ export const FSM_ACTIONS = [
   'SUPPLY_WIZ_EDO_ADDR',
   'SUPPLY_WIZ_POA_EMP',
   'SUPPLY_WIZ_POA_METHOD',
+  'SUPPLY_WIZ_EDO_EMAIL',
   'SUPPLY_WIZ_READINESS',
   'SUPPLY_WIZ_FILE',
   'ACC_WIZ_POA_INFO',
@@ -452,10 +453,10 @@ async function checkCallbackPermissionAndStatus(
   return null;
 }
 
-function formatPoaBadgeLine(pur: { poaEmployeeName?: string | null; poaIssuedTo?: string | null; poaDeliveryMethod?: string | null; supplierEdoAddress?: string | null }) {
+function formatPoaBadgeLine(pur: { poaEmployeeName?: string | null; poaIssuedTo?: string | null; poaDeliveryMethod?: string | null; supplierEdoAddress?: string | null; edoEmail?: string | null }) {
   const emp = pur.poaEmployeeName || pur.poaIssuedTo || 'Не указано';
   const method = pur.poaDeliveryMethod === 'EDO'
-    ? `По ЭДО${pur.supplierEdoAddress ? `: ${pur.supplierEdoAddress}` : ''}`
+    ? `ЭДО${pur.edoEmail ? ` | Почта ЭДО: ${pur.edoEmail}` : ''}${pur.supplierEdoAddress ? ` (${pur.supplierEdoAddress})` : ''}`
     : 'Общепринятый вариант';
   return `🟣 *Доверенность на:* ${emp} | ${method}`;
 }
@@ -1173,6 +1174,8 @@ export async function handleIncomingBotMessage(
             poaEmployeeId: data.poaEmployeeId ? Number(data.poaEmployeeId) : null,
             poaEmployeeName: data.poaEmployeeName || null,
             poaDeliveryMethod: data.poaDeliveryMethod === 'EDO' ? 'EDO' : 'STANDARD',
+            poaIsEdo: data.poaDeliveryMethod === 'EDO',
+            edoEmail: data.edoEmail || null,
             readinessType: data.readinessType || 'IN_STOCK',
             status: 'PENDING_PAYMENT_APPROVAL',
             supplyUserId: user.id
@@ -1468,6 +1471,7 @@ export async function handleIncomingBotMessage(
             'PUR_WIZ_REIMB_TITLE',
             'SUPPLY_WIZ_AMOUNT',
             'SUPPLY_WIZ_FILE',
+            'SUPPLY_WIZ_EDO_EMAIL',
             'ACC_WIZ_POA_INFO',
             'ACC_WIZ_POA_FILE',
             'TRIP_WIZ_DEST',
@@ -2257,7 +2261,7 @@ export async function handleIncomingBotMessage(
     };
   }
 
-  // Supply Wizard Step 4: POA Format choice -> Step 4b: Readiness Type
+  // Supply Wizard Step 4: POA Format choice -> EDO Email (if EDO) or Step 4b: Readiness Type
   if (cleanText === 'sup_poa_edo' || cleanText === 'sup_poa_std') {
     const methodLog = await prisma.auditLog.findFirst({
       where: { userId: user.id, action: 'SUPPLY_WIZ_POA_METHOD', createdAt: { gte: new Date(Date.now() - 30 * 60 * 1000) } },
@@ -2266,13 +2270,34 @@ export async function handleIncomingBotMessage(
     if (methodLog && methodLog.details) {
       const data = JSON.parse(methodLog.details);
       await prisma.auditLog.delete({ where: { id: methodLog.id } }).catch(() => {});
+
+      if (cleanText === 'sup_poa_edo') {
+        await prisma.auditLog.create({
+          data: {
+            userId: user.id,
+            action: 'SUPPLY_WIZ_EDO_EMAIL',
+            details: JSON.stringify({ ...data, poaDeliveryMethod: 'EDO' })
+          }
+        });
+        return {
+          replyText: `📡 Выбран формат *ЭДО*.\n\n📧 Введите *адрес электронной почты ЭДО* (например: \`edo@company.kz\`), или нажмите кнопку *«⏭️ Пропустить / Указать позже»*:`,
+          keyboard: {
+            inline_keyboard: [
+              [{ text: '⏭️ Пропустить / Указать позже', callback_data: 'sup_edo_email_skip' }],
+              [{ text: '❌ Отмена', callback_data: 'pur_cancel' }]
+            ]
+          }
+        };
+      }
+
       await prisma.auditLog.create({
         data: {
           userId: user.id,
           action: 'SUPPLY_WIZ_READINESS',
           details: JSON.stringify({
             ...data,
-            poaDeliveryMethod: cleanText === 'sup_poa_edo' ? 'EDO' : 'STANDARD'
+            poaDeliveryMethod: 'STANDARD',
+            edoEmail: null
           })
         }
       });
@@ -2288,6 +2313,36 @@ export async function handleIncomingBotMessage(
         }
       };
     }
+  }
+
+  // Supply Wizard Step 4a: EDO Email input or skip
+  const isSkipEdoEmail = cleanText === 'sup_edo_email_skip';
+  const supEdoEmailLog = await prisma.auditLog.findFirst({
+    where: { userId: user.id, action: 'SUPPLY_WIZ_EDO_EMAIL', createdAt: { gte: new Date(Date.now() - 30 * 60 * 1000) } },
+    orderBy: { createdAt: 'desc' }
+  });
+  if (supEdoEmailLog && supEdoEmailLog.details && (isSkipEdoEmail || (!cleanText.startsWith('/') && !cleanText.startsWith('pur_') && !cleanText.startsWith('sup_')))) {
+    const data = JSON.parse(supEdoEmailLog.details);
+    const edoEmailVal = isSkipEdoEmail ? null : cleanText.trim();
+    await prisma.auditLog.delete({ where: { id: supEdoEmailLog.id } }).catch(() => {});
+    await prisma.auditLog.create({
+      data: {
+        userId: user.id,
+        action: 'SUPPLY_WIZ_READINESS',
+        details: JSON.stringify({ ...data, poaDeliveryMethod: 'EDO', edoEmail: edoEmailVal })
+      }
+    });
+    return {
+      replyText: `${edoEmailVal ? `📧 Почта ЭДО: *${edoEmailVal}*\n\n` : ''}👉 *Выберите готовность товара у поставщика:*`,
+      keyboard: {
+        inline_keyboard: [
+          [{ text: '1. 🚚 В наличии', callback_data: 'sup_ready_in_stock' }],
+          [{ text: '2. 🏭 На изготовлении', callback_data: 'sup_ready_in_prod' }],
+          [{ text: '3. ⚙️ Под заказ', callback_data: 'sup_ready_on_order' }],
+          [{ text: '❌ Отмена', callback_data: 'pur_cancel' }]
+        ]
+      }
+    };
   }
 
   // Supply Wizard Step 4b: Readiness Type -> Step 5: Invoice File
