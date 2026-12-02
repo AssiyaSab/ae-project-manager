@@ -120,6 +120,37 @@ async function notifyAfterPurchaseCreated(
     return `⏳ Заявка на возмещение направлена Директору на утверждение.`;
   }
 
+  if (purchase.status === 'APPROVED_FOR_PAYMENT') {
+    await createOrUpdatePaymentTask(purchase.id);
+    const chiefAccountants = await prisma.user.findMany({
+      where: {
+        OR: [
+          { role: 'CHIEF_ACCOUNTANT' },
+          { role: 'ACCOUNTANT', title: { contains: 'главн', mode: 'insensitive' } },
+        ],
+        telegramId: { not: null },
+      },
+    });
+    const notifyChiefs =
+      chiefAccountants.length > 0
+        ? chiefAccountants
+        : await prisma.user.findMany({ where: { role: 'ACCOUNTANT', telegramId: { not: null } } });
+    const msg =
+      `✅ *Счет создан и утвержден Директором к оплате! (#${purchase.id})*\n\n` +
+      `• *Проект:* ${purchase.project?.name || 'Не указан'}\n` +
+      `• *Назначение:* ${purchase.title}\n` +
+      (purchase.amount > 0 ? `• *К оплате:* ${purchase.amount.toLocaleString('ru-RU')} ₸\n` : '') +
+      (fileUrl ? `📎 [Открыть счет поставщика](${fileUrl})\n\n` : '\n') +
+      `👉 Произведите оплату и подтвердите в боте:`;
+    const paymentKeyboard = {
+      inline_keyboard: [[{ text: '💳 Подтвердить: Оплачено', callback_data: `pur_pay_inv_${purchase.id}` }]],
+    };
+    for (const acc of notifyChiefs) {
+      if (acc.telegramId) await sendTelegramMessage(acc.telegramId, msg, { parse_mode: 'Markdown', reply_markup: paymentKeyboard });
+    }
+    return `✅ Заявка сразу утверждена к оплате и передана Главному бухгалтеру.`;
+  }
+
   if (purchase.status === 'NEW' || purchase.status === 'IN_SUPPLY' || purchase.status === 'IN_PROCUREMENT') {
     if (purchase.status !== 'NEW') {
       await createOrUpdateSupplyTask(purchase.id);
@@ -1056,6 +1087,7 @@ export async function handleIncomingBotMessage(
         if (project) {
           const purDept = ['KIPIA', 'ELECTRIC', 'GENERAL'].includes(wizardData.department) ? wizardData.department : 'GENERAL';
           const isReimb = Boolean(wizardData.isReimbursement);
+          const isAdminDirectInvoice = !isReimb && user.role === 'ADMIN' && cleanText.toLowerCase().includes('счет');
           const isManagerDirectInvoice = !isReimb && user.role === 'MANAGER' && cleanText.toLowerCase().includes('счет');
           const reqType = (!isReimb && wizardData.amount > 0 && cleanText.toLowerCase().includes('чек')) ? 'EXPENSE' : 'INVOICE';
           const isDeptHead = user.role === 'MANAGER' && ['KIPIA', 'ELECTRIC'].includes(user.department || '');
@@ -1069,13 +1101,15 @@ export async function handleIncomingBotMessage(
             ? (needsDeptHead ? 'PENDING_DEPARTMENT_HEAD' : 'PENDING_PAYMENT_APPROVAL')
             : reqType === 'EXPENSE'
               ? 'PENDING_EXPENSE'
-              : isManagerDirectInvoice
-                ? 'PENDING_PAYMENT_APPROVAL'
-                : (isDeptHead || user.role === 'SUPPLY')
-                  ? 'IN_SUPPLY'
-                  : isEngOrAsm
-                    ? 'NEW'
-                    : (user.role === 'MANAGER' ? 'IN_PROCUREMENT' : 'PENDING_APPROVAL');
+              : isAdminDirectInvoice
+                ? 'APPROVED_FOR_PAYMENT'
+                : isManagerDirectInvoice
+                  ? 'PENDING_PAYMENT_APPROVAL'
+                  : (isDeptHead || user.role === 'SUPPLY' || user.role === 'ADMIN')
+                    ? 'IN_SUPPLY'
+                    : isEngOrAsm
+                      ? 'NEW'
+                      : (user.role === 'MANAGER' ? 'IN_PROCUREMENT' : 'PENDING_APPROVAL');
           const purchase = await prisma.purchaseRequest.create({
             data: {
               type: reqType,
@@ -1083,14 +1117,15 @@ export async function handleIncomingBotMessage(
               amount: Number(wizardData.amount) || 0,
               projectId: project.id,
               requesterId: user.id,
-              fileUrl: (isManagerDirectInvoice || isReimb) ? null : (fileUrl || null),
-              invoiceFileUrl: isManagerDirectInvoice ? (fileUrl || null) : null,
+              fileUrl: (isManagerDirectInvoice || isAdminDirectInvoice || isReimb) ? null : (fileUrl || null),
+              invoiceFileUrl: (isManagerDirectInvoice || isAdminDirectInvoice) ? (fileUrl || null) : null,
               receiptFileUrl: isReimb ? (fileUrl || null) : null,
               isDirectByManager: isManagerDirectInvoice,
               isService: isReimb ? false : Boolean(wizardData.isService),
               isReimbursement: isReimb,
               department: purDept,
-              inWorkAt: (initialStatus === 'IN_SUPPLY' || initialStatus === 'IN_PROCUREMENT') ? new Date() : null,
+              inWorkAt: (initialStatus === 'IN_SUPPLY' || initialStatus === 'IN_PROCUREMENT' || isAdminDirectInvoice) ? new Date() : null,
+              approvedAt: isAdminDirectInvoice ? new Date() : null,
               status: initialStatus,
             },
             include: { project: true, requester: true }
@@ -2019,7 +2054,7 @@ export async function handleIncomingBotMessage(
         const purDept = ['KIPIA', 'ELECTRIC', 'GENERAL'].includes(data.department) ? data.department : 'GENERAL';
         const isDeptHead = user.role === 'MANAGER' && ['KIPIA', 'ELECTRIC'].includes(user.department || '');
         const isEngOrAsm = ['ENGINEER', 'ASSEMBLER'].includes(user.role);
-        const initialStatus = (isDeptHead || user.role === 'SUPPLY')
+        const initialStatus = (isDeptHead || user.role === 'SUPPLY' || user.role === 'ADMIN')
           ? 'IN_SUPPLY'
           : isEngOrAsm
             ? 'NEW'

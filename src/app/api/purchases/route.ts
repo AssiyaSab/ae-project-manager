@@ -150,6 +150,7 @@ export async function POST(request: Request) {
       invoiceFileUrl,
       supplierName,
       invoiceNumber,
+      invoiceComment,
       directToDirector,
       isFirstTimeSupplier,
       supplierEdoAddress,
@@ -198,6 +199,11 @@ export async function POST(request: Request) {
       );
     }
 
+    const isDirectorDirectApproved =
+      !isReimb &&
+      requestType === 'INVOICE' &&
+      user.role === 'ADMIN' &&
+      Boolean(directToDirector || invoiceFileUrl);
     const isDirectInvoiceToDirector =
       !isReimb &&
       requestType === 'INVOICE' &&
@@ -217,16 +223,19 @@ export async function POST(request: Request) {
       !needsDeptHeadApproval &&
       requestType === 'INVOICE' &&
       !isDirectInvoiceToDirector &&
-      (isDeptHead || user.role === 'SUPPLY');
+      !isDirectorDirectApproved &&
+      (isDeptHead || user.role === 'SUPPLY' || user.role === 'ADMIN');
     const initialStatus = isReimb
       ? (needsDeptHeadApproval ? 'PENDING_DEPARTMENT_HEAD' : 'PENDING_PAYMENT_APPROVAL')
       : requestType === 'EXPENSE'
         ? 'PENDING_EXPENSE'
-        : isDirectInvoiceToDirector
-          ? 'PENDING_PAYMENT_APPROVAL'
-          : isDirectToSupply
-            ? 'IN_SUPPLY'
-            : 'NEW';
+        : isDirectorDirectApproved
+          ? 'APPROVED_FOR_PAYMENT'
+          : isDirectInvoiceToDirector
+            ? 'PENDING_PAYMENT_APPROVAL'
+            : isDirectToSupply
+              ? 'IN_SUPPLY'
+              : 'NEW';
 
     // Привязка автора заявки к текущему верифицированному пользователю из сессии
     let finalRequesterId: number | null =
@@ -265,8 +274,13 @@ export async function POST(request: Request) {
         isDirectByManager: user.role === 'MANAGER' && isDirectInvoiceToDirector,
         supplyUserId: user.role === 'SUPPLY' && user.id > 0 && user.id !== 999 ? user.id : null,
         invoiceNumber: invoiceNumber || null,
+        invoiceComment: invoiceComment ? String(invoiceComment).trim() : null,
         status: initialStatus,
-        ...((isDirectToSupply || (user.role === 'SUPPLY' && isDirectInvoiceToDirector)) ? { inWorkAt: new Date() } : {}),
+        ...(isDirectorDirectApproved
+          ? { inWorkAt: new Date(), approvedAt: new Date() }
+          : (isDirectToSupply || (user.role === 'SUPPLY' && isDirectInvoiceToDirector))
+            ? { inWorkAt: new Date() }
+            : {}),
         requesterId: finalRequesterId,
         items: Array.isArray(items) && items.length > 0 ? {
           create: items.map((it: any) => ({
@@ -358,6 +372,75 @@ export async function POST(request: Request) {
         };
         for (const d of directors) {
           if (d.telegramId) await sendTelegramMessage(d.telegramId, msg, { parse_mode: 'Markdown', reply_markup: keyboard });
+        }
+      } else if (isDirectorDirectApproved) {
+        // Директор создал заявку сразу со счетом -> APPROVED_FOR_PAYMENT (Главбуху на оплату + Бухгалтеру на Д-1 при ТМЦ)
+        await createOrUpdatePaymentTask(purchase.id);
+
+        const chiefAccountants = await prisma.user.findMany({
+          where: {
+            OR: [
+              { role: 'CHIEF_ACCOUNTANT' },
+              { role: 'ACCOUNTANT', title: { contains: 'главн', mode: 'insensitive' } },
+            ],
+            telegramId: { not: null },
+          },
+        });
+        const notifyChiefs =
+          chiefAccountants.length > 0
+            ? chiefAccountants
+            : await prisma.user.findMany({ where: { role: 'ACCOUNTANT', telegramId: { not: null } } });
+
+        const publicBaseUrl = process.env.NEXT_PUBLIC_APP_URL || 'https://ae-project-manager-nu.vercel.app';
+        const tgInvoiceLink = purchase.invoiceFileUrl
+          ? (purchase.invoiceFileUrl.startsWith('data:')
+              ? `${publicBaseUrl}/api/purchases/invoice-file?id=${purchase.id}`
+              : purchase.invoiceFileUrl)
+          : '';
+
+        const chiefMsg =
+          `✅ *Счет создан и утвержден Директором к оплате! (#${purchase.id})*\n\n` +
+          `*Проект:* ${purchase.project?.name || 'Не указан'}\n` +
+          `*Назначение:* ${purchase.title}\n` +
+          `*Тип:* ${purchase.isService ? '🛠️ Услуга (закрытие по АВР)' : '📦 ТМЦ'}\n` +
+          `*Поставщик:* ${purchase.supplierName || 'Не указан'}\n` +
+          `*Счет:* №${purchase.invoiceNumber || 'б/н'}\n` +
+          `*К оплате:* ${purchase.amount.toLocaleString('ru-RU')} ₸\n` +
+          (purchase.invoiceComment ? `💬 *Комментарий к счету:* ${purchase.invoiceComment}\n` : '') +
+          (tgInvoiceLink ? `📎 [Открыть счет поставщика](${tgInvoiceLink})\n` : '') +
+          `\n👉 Произведите оплату в клиент-банке и подтвердите в боте:`;
+
+        const paymentKeyboard = {
+          inline_keyboard: [[{ text: '💳 Подтвердить: Оплачено', callback_data: `pur_pay_inv_${purchase.id}` }]],
+        };
+
+        for (const acc of notifyChiefs) {
+          if (acc.telegramId) {
+            await sendTelegramMessage(acc.telegramId, chiefMsg, { parse_mode: 'Markdown', reply_markup: paymentKeyboard });
+          }
+        }
+
+        if (!purchase.isService && (purchase.poaEmployeeId || purchase.poaEmployeeName)) {
+          const accountants = await prisma.user.findMany({
+            where: { role: 'ACCOUNTANT', telegramId: { not: null } },
+          });
+          const poaMethodLabel =
+            purchase.poaDeliveryMethod === 'EDO'
+              ? `По ЭДО${purchase.supplierEdoAddress ? ` (${purchase.supplierEdoAddress})` : ''}`
+              : 'Общепринятый вариант (бумажная Д-1)';
+          const accMsg =
+            `🟣 *Оформление доверенности Д-1 (Утверждено Директором) — Заявка #${purchase.id}*\n\n` +
+            `*Проект:* ${purchase.project?.name || 'Не указан'}\n` +
+            `*Поставщик:* ${purchase.supplierName || 'Не указан'}\n` +
+            `*Получатель по Д-1:* ${purchase.poaEmployeeName || 'Сотрудник'}\n` +
+            `*Формат:* ${poaMethodLabel}\n` +
+            (tgInvoiceLink ? `📎 [Открыть счет поставщика](${tgInvoiceLink})\n` : '') +
+            `\nПосле оплаты счёта Главбухом необходимо выписать доверенность Д-1.`;
+          for (const acc of accountants) {
+            if (acc.telegramId) {
+              await sendTelegramMessage(acc.telegramId, accMsg, { parse_mode: 'Markdown' });
+            }
+          }
         }
       } else if (isDirectInvoiceToDirector) {
         const directors = await prisma.user.findMany({

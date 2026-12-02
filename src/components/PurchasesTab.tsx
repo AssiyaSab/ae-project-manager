@@ -45,6 +45,7 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
   const [directInvoiceFileUrl, setDirectInvoiceFileUrl] = useState('');
   const [directSupplierName, setDirectSupplierName] = useState('');
   const [directInvoiceNumber, setDirectInvoiceNumber] = useState('');
+  const [directInvoiceComment, setDirectInvoiceComment] = useState('');
   const [directDeliveryDate, setDirectDeliveryDate] = useState('');
   const [directReadinessType, setDirectReadinessType] = useState<'IN_STOCK' | 'IN_PRODUCTION' | 'ON_ORDER'>('IN_STOCK');
   const [isFirstTimeSupplier, setIsFirstTimeSupplier] = useState(false);
@@ -252,12 +253,13 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
           amount: purchaseAmount ? Number(purchaseAmount) : 0,
           projectId: purchaseProject,
           fileUrl: purchaseFileUrl,
-          directToDirector: ['MANAGER', 'SUPPLY'].includes(role) && purchaseType === 'INVOICE' && directToDirector,
-          invoiceFileUrl: ['MANAGER', 'SUPPLY'].includes(role) && purchaseType === 'INVOICE' && directToDirector ? directInvoiceFileUrl : undefined,
-          supplierName: ['MANAGER', 'SUPPLY'].includes(role) && purchaseType === 'INVOICE' && directToDirector ? (directSupplierName.trim() || undefined) : undefined,
-          invoiceNumber: ['MANAGER', 'SUPPLY'].includes(role) && purchaseType === 'INVOICE' && directToDirector ? (directInvoiceNumber.trim() || undefined) : undefined,
-          expectedDeliveryDate: ['MANAGER', 'SUPPLY'].includes(role) && purchaseType === 'INVOICE' && directToDirector ? (directDeliveryDate || undefined) : undefined,
-          readinessType: ['MANAGER', 'SUPPLY'].includes(role) && purchaseType === 'INVOICE' && directToDirector ? directReadinessType : undefined,
+          directToDirector: ['MANAGER', 'SUPPLY', 'ADMIN'].includes(role) && purchaseType === 'INVOICE' && directToDirector,
+          invoiceFileUrl: ['MANAGER', 'SUPPLY', 'ADMIN'].includes(role) && purchaseType === 'INVOICE' && directToDirector ? directInvoiceFileUrl : undefined,
+          supplierName: ['MANAGER', 'SUPPLY', 'ADMIN'].includes(role) && purchaseType === 'INVOICE' && directToDirector ? (directSupplierName.trim() || undefined) : undefined,
+          invoiceNumber: ['MANAGER', 'SUPPLY', 'ADMIN'].includes(role) && purchaseType === 'INVOICE' && directToDirector ? (directInvoiceNumber.trim() || undefined) : undefined,
+          invoiceComment: ['MANAGER', 'SUPPLY', 'ADMIN'].includes(role) && purchaseType === 'INVOICE' && directToDirector ? (directInvoiceComment.trim() || undefined) : undefined,
+          expectedDeliveryDate: ['MANAGER', 'SUPPLY', 'ADMIN'].includes(role) && purchaseType === 'INVOICE' && directToDirector ? (directDeliveryDate || undefined) : undefined,
+          readinessType: ['MANAGER', 'SUPPLY', 'ADMIN'].includes(role) && purchaseType === 'INVOICE' && directToDirector ? directReadinessType : undefined,
           isFirstTimeSupplier: isService ? false : isFirstTimeSupplier,
           supplierEdoAddress: !isService && (isFirstTimeSupplier || poaDeliveryMethod === 'EDO') ? (supplierEdoAddress.trim() || undefined) : undefined,
           poaEmployeeId: isService ? undefined : (users.find((u: any) => u.name === poaEmployeeName)?.id || undefined),
@@ -285,6 +287,7 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
       setDirectInvoiceFileUrl('');
       setDirectSupplierName('');
       setDirectInvoiceNumber('');
+      setDirectInvoiceComment('');
       setDirectDeliveryDate('');
       setDirectReadinessType('IN_STOCK');
       setIsFirstTimeSupplier(false);
@@ -1798,7 +1801,7 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
               )}
             </div>
           )}
-          {['MANAGER', 'SUPPLY'].includes(role) && purchaseType === 'INVOICE' && (
+          {['MANAGER', 'SUPPLY', 'ADMIN'].includes(role) && purchaseType === 'INVOICE' && !isReimbursement && (
             <div style={{ marginTop: '14px', padding: '12px 14px', background: 'rgba(139, 92, 246, 0.08)', border: '1px solid rgba(139, 92, 246, 0.3)', borderRadius: '8px' }}>
               <label style={{ display: 'flex', alignItems: 'center', gap: '8px', cursor: 'pointer', fontWeight: 600, fontSize: '0.88rem', color: '#c4b5fd' }}>
                 <input
@@ -1806,7 +1809,9 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
                   checked={directToDirector}
                   onChange={(e) => setDirectToDirector(e.target.checked)}
                 />
-                ⚡ Прикрепить счет сразу (напрямую на утверждение Директору)
+                {role === 'ADMIN'
+                  ? '⚡ Прикрепить счет сразу (автоматически в статус «Утверждено к оплате» Главбуху)'
+                  : '⚡ Прикрепить счет сразу (напрямую на утверждение Директору)'}
               </label>
               {directToDirector && (
                 <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap', marginTop: '10px' }}>
@@ -1814,10 +1819,16 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
                     <label style={{ display: 'block', fontSize: '0.75rem', color: 'var(--text-muted)', marginBottom: '4px' }}>Поставщик</label>
                     <input
                       className="form-input"
-                      placeholder="Название поставщика"
+                      list="direct-suppliers-list"
+                      placeholder="Выберите или введите нового"
                       value={directSupplierName}
                       onChange={(e) => setDirectSupplierName(e.target.value)}
                     />
+                    <datalist id="direct-suppliers-list">
+                      {Array.from(new Set(purchases.map((p: any) => p.supplierName).filter(Boolean))).map((sup: any) => (
+                        <option key={sup} value={sup} />
+                      ))}
+                    </datalist>
                   </div>
                   <div style={{ flex: '1 1 140px' }}>
                     <label style={{ display: 'block', fontSize: '0.75rem', color: 'var(--text-muted)', marginBottom: '4px' }}>Номер счета</label>
@@ -1884,6 +1895,15 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
                         }}
                       />
                     </div>
+                  </div>
+                  <div style={{ flex: '1 1 260px' }}>
+                    <label style={{ display: 'block', fontSize: '0.75rem', color: 'var(--text-muted)', marginBottom: '4px' }}>Комментарий к счету (опц.)</label>
+                    <input
+                      className="form-input"
+                      placeholder="Условия оплаты, реквизиты, пометка для бухгалтерии..."
+                      value={directInvoiceComment}
+                      onChange={(e) => setDirectInvoiceComment(e.target.value)}
+                    />
                   </div>
                   <div style={{ flex: '1 1 100%', display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap', paddingBottom: '6px' }}>
                     <span style={{ fontSize: '0.78rem', color: 'var(--text-muted)', fontWeight: 600 }}>Характер заявки:</span>
