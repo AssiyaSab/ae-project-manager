@@ -117,11 +117,13 @@ async function notifyAfterPurchaseCreated(
     return `⏳ Заявка на возмещение направлена Директору на утверждение.`;
   }
 
-  if (purchase.status === 'IN_SUPPLY' || purchase.status === 'IN_PROCUREMENT') {
-    await createOrUpdateSupplyTask(purchase.id);
+  if (purchase.status === 'NEW' || purchase.status === 'IN_SUPPLY' || purchase.status === 'IN_PROCUREMENT') {
+    if (purchase.status !== 'NEW') {
+      await createOrUpdateSupplyTask(purchase.id);
+    }
     const isDeptHead = user.role === 'MANAGER' && ['KIPIA', 'ELECTRIC'].includes(user.department || '');
     const supplyUsers = await prisma.user.findMany({
-      where: { role: isDeptHead ? 'SUPPLY' : { in: ['SUPPLY', 'ADMIN'] }, telegramId: { not: null } }
+      where: { role: isDeptHead || purchase.status === 'NEW' ? 'SUPPLY' : { in: ['SUPPLY', 'ADMIN'] }, telegramId: { not: null } }
     });
     const deptLabel = user.department === 'KIPIA' ? 'КИПиА' : user.department === 'ELECTRIC' ? 'Электрика' : 'Руководитель';
     const supplyMsg =
@@ -658,20 +660,20 @@ export async function handleIncomingBotMessage(
           const isDeptHead = user.role === 'MANAGER' && ['KIPIA', 'ELECTRIC'].includes(user.department || '');
           const isEngOrAsm = ['ENGINEER', 'ASSEMBLER'].includes(user.role);
           const needsDeptHead =
+            isReimb &&
             (purDept === 'KIPIA' || purDept === 'ELECTRIC') &&
             user.role !== 'ADMIN' &&
-            !canApproveTripDepartment(user, purDept) &&
-            (isEngOrAsm || isReimb);
+            !canApproveTripDepartment(user, purDept);
           const initialStatus = isReimb
             ? (needsDeptHead ? 'PENDING_DEPARTMENT_HEAD' : 'PENDING_PAYMENT_APPROVAL')
             : reqType === 'EXPENSE'
               ? 'PENDING_EXPENSE'
-              : needsDeptHead
-                ? 'PENDING_DEPARTMENT_HEAD'
-                : isManagerDirectInvoice
-                  ? 'PENDING_PAYMENT_APPROVAL'
-                  : (isDeptHead || user.role === 'SUPPLY' || (isEngOrAsm && purDept === 'GENERAL'))
-                    ? 'IN_SUPPLY'
+              : isManagerDirectInvoice
+                ? 'PENDING_PAYMENT_APPROVAL'
+                : (isDeptHead || user.role === 'SUPPLY')
+                  ? 'IN_SUPPLY'
+                  : isEngOrAsm
+                    ? 'NEW'
                     : (user.role === 'MANAGER' ? 'IN_PROCUREMENT' : 'PENDING_APPROVAL');
           const purchase = await prisma.purchaseRequest.create({
             data: {
@@ -1371,15 +1373,10 @@ export async function handleIncomingBotMessage(
         const purDept = ['KIPIA', 'ELECTRIC', 'GENERAL'].includes(data.department) ? data.department : 'GENERAL';
         const isDeptHead = user.role === 'MANAGER' && ['KIPIA', 'ELECTRIC'].includes(user.department || '');
         const isEngOrAsm = ['ENGINEER', 'ASSEMBLER'].includes(user.role);
-        const needsDeptHead =
-          (purDept === 'KIPIA' || purDept === 'ELECTRIC') &&
-          user.role !== 'ADMIN' &&
-          !canApproveTripDepartment(user, purDept) &&
-          isEngOrAsm;
-        const initialStatus = needsDeptHead
-          ? 'PENDING_DEPARTMENT_HEAD'
-          : (isDeptHead || user.role === 'SUPPLY' || (isEngOrAsm && purDept === 'GENERAL'))
-            ? 'IN_SUPPLY'
+        const initialStatus = (isDeptHead || user.role === 'SUPPLY')
+          ? 'IN_SUPPLY'
+          : isEngOrAsm
+            ? 'NEW'
             : user.role === 'MANAGER'
               ? 'IN_PROCUREMENT'
               : 'PENDING_APPROVAL';

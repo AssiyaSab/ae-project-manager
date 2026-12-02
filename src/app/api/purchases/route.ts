@@ -132,27 +132,25 @@ export async function POST(request: Request) {
       ['KIPIA', 'ELECTRIC'].includes((user as any).department || '');
     const isEngineerOrAssembler = ['ENGINEER', 'ASSEMBLER'].includes(user.role);
     const needsDeptHeadApproval =
+      isReimb &&
       (purDept === 'KIPIA' || purDept === 'ELECTRIC') &&
       user.role !== 'ADMIN' &&
-      !canApproveTripDepartment(user as any, purDept) &&
-      (isEngineerOrAssembler || isReimb);
+      !canApproveTripDepartment(user as any, purDept);
     const isDirectToSupply =
       !isReimb &&
       !needsDeptHeadApproval &&
       requestType === 'INVOICE' &&
       !isDirectInvoiceToDirector &&
-      (isDeptHead || user.role === 'SUPPLY' || (isEngineerOrAssembler && purDept === 'GENERAL'));
+      (isDeptHead || user.role === 'SUPPLY');
     const initialStatus = isReimb
       ? (needsDeptHeadApproval ? 'PENDING_DEPARTMENT_HEAD' : 'PENDING_PAYMENT_APPROVAL')
       : requestType === 'EXPENSE'
         ? 'PENDING_EXPENSE'
-        : needsDeptHeadApproval
-          ? 'PENDING_DEPARTMENT_HEAD'
-          : isDirectInvoiceToDirector
-            ? 'PENDING_PAYMENT_APPROVAL'
-            : isDirectToSupply
-              ? 'IN_SUPPLY'
-              : 'NEW';
+        : isDirectInvoiceToDirector
+          ? 'PENDING_PAYMENT_APPROVAL'
+          : isDirectToSupply
+            ? 'IN_SUPPLY'
+            : 'NEW';
 
     // Привязка автора заявки к текущему верифицированному пользователю из сессии
     let finalRequesterId: number | null =
@@ -305,8 +303,10 @@ export async function POST(request: Request) {
         for (const d of directors) {
           if (d.telegramId) await sendTelegramMessage(d.telegramId, msg, { parse_mode: 'Markdown', reply_markup: keyboard });
         }
-      } else if (isDirectToSupply) {
-        await createOrUpdateSupplyTask(purchase.id);
+      } else if (isDirectToSupply || (!isReimb && initialStatus === 'NEW')) {
+        if (isDirectToSupply) {
+          await createOrUpdateSupplyTask(purchase.id);
+        }
 
         const supplyUsers = await prisma.user.findMany({
           where: { role: 'SUPPLY', telegramId: { not: null } }
