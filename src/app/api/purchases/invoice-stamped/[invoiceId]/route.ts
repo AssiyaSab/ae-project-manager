@@ -108,26 +108,57 @@ export async function GET(
     }
 
     const lowerMime = loaded.mime.toLowerCase();
-    const isPdf = lowerMime.includes('pdf') || rawFileUrl.toLowerCase().includes('.pdf');
+    const isPdf = lowerMime.includes('pdf') || /\.pdf(\?|$)/i.test(rawFileUrl);
+    const isPng = lowerMime.includes('png') || /\.png(\?|$)/i.test(rawFileUrl);
+    const isJpg = lowerMime.includes('jpeg') || lowerMime.includes('jpg') || /\.jpe?g(\?|$)/i.test(rawFileUrl);
+
+    if (!isPdf && !isPng && !isJpg) {
+      if (rawFileUrl.startsWith('http://') || rawFileUrl.startsWith('https://')) {
+        return NextResponse.redirect(rawFileUrl);
+      }
+      return new NextResponse(new Uint8Array(loaded.buffer), {
+        status: 200,
+        headers: {
+          'Content-Type': loaded.mime || 'application/octet-stream',
+          'Content-Disposition': `inline; filename="schet_${id}"`,
+          'Cache-Control': 'no-store',
+        },
+      });
+    }
 
     let pdfDoc: PDFDocument;
-    if (isPdf) {
-      pdfDoc = await PDFDocument.load(loaded.buffer, { ignoreEncryption: true });
-    } else {
-      pdfDoc = await PDFDocument.create();
-      const embeddedImg = lowerMime.includes('png')
-        ? await pdfDoc.embedPng(loaded.buffer)
-        : await pdfDoc.embedJpg(loaded.buffer);
-      const { width, height } = embeddedImg.scale(1);
-      const targetWidth = 595.28; // A4 width in pt
-      const scale = targetWidth / width;
-      const targetHeight = Math.max(400, height * scale);
-      const page = pdfDoc.addPage([targetWidth, targetHeight]);
-      page.drawImage(embeddedImg, {
-        x: 0,
-        y: 0,
-        width: targetWidth,
-        height: targetHeight,
+    try {
+      if (isPdf) {
+        pdfDoc = await PDFDocument.load(loaded.buffer, { ignoreEncryption: true });
+      } else {
+        pdfDoc = await PDFDocument.create();
+        const embeddedImg = isPng
+          ? await pdfDoc.embedPng(loaded.buffer)
+          : await pdfDoc.embedJpg(loaded.buffer);
+        const { width, height } = embeddedImg.scale(1);
+        const targetWidth = 595.28; // A4 width in pt
+        const scale = targetWidth / width;
+        const targetHeight = Math.max(400, height * scale);
+        const page = pdfDoc.addPage([targetWidth, targetHeight]);
+        page.drawImage(embeddedImg, {
+          x: 0,
+          y: 0,
+          width: targetWidth,
+          height: targetHeight,
+        });
+      }
+    } catch (parseErr) {
+      console.warn('invoice-stamped: fallback to raw file due to parse error:', parseErr);
+      if (rawFileUrl.startsWith('http://') || rawFileUrl.startsWith('https://')) {
+        return NextResponse.redirect(rawFileUrl);
+      }
+      return new NextResponse(new Uint8Array(loaded.buffer), {
+        status: 200,
+        headers: {
+          'Content-Type': loaded.mime || 'application/pdf',
+          'Content-Disposition': `inline; filename="schet_${id}"`,
+          'Cache-Control': 'no-store',
+        },
       });
     }
 

@@ -30,6 +30,7 @@ interface FilePreviewModalProps {
     title: string;
     approvalStamp?: ApprovalStampInfo | null;
     downloadUrl?: string;
+    fallbackUrl?: string;
   } | null;
   onClose: () => void;
 }
@@ -154,8 +155,12 @@ export default function FilePreviewModal({ file, onClose }: FilePreviewModalProp
         setBlobUrl(createdObjectUrl);
         setMimeType(finalMime);
       } catch (err: any) {
-        // Fallback for external URLs blocked by CORS
-        if (active && (normalized.startsWith('http://') || normalized.startsWith('https://'))) {
+        // Fallback for external URLs blocked by CORS or failed server-side stamping
+        const fb = file.fallbackUrl ? formatTelegramOrFileUrl(file.fallbackUrl) : '';
+        if (active && fb && (fb.startsWith('http://') || fb.startsWith('https://') || fb.startsWith('data:'))) {
+          setBlobUrl(fb);
+          setMimeType(fb.toLowerCase().includes('.pdf') ? 'application/pdf' : 'image/*');
+        } else if (active && (normalized.startsWith('http://') || normalized.startsWith('https://'))) {
           setBlobUrl(normalized);
           setMimeType(normalized.toLowerCase().includes('.pdf') ? 'application/pdf' : 'image/*');
         } else if (active) {

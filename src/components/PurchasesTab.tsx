@@ -142,6 +142,7 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
     url: string;
     title: string;
     downloadUrl?: string;
+    fallbackUrl?: string;
     approvalStamp?: {
       approvedBy: string;
       date?: string;
@@ -2796,12 +2797,15 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
                             <div style={{ display: 'flex', gap: '6px', alignItems: 'center', flexWrap: 'wrap' }}>
                               <button
                                 type="button"
-                                onClick={() => setPreviewFile({
-                                  url: isDirectorApproved
-                                    ? `/api/purchases/invoice-stamped/${p.id}`
-                                    : (p.invoiceFileUrl.startsWith('data:') ? `/api/purchases/invoice-file?id=${p.id}` : formatTelegramOrFileUrl(p.invoiceFileUrl)),
-                                  downloadUrl: isDirectorApproved ? `/api/purchases/invoice-stamped/${p.id}` : undefined,
-                                  title: `📄 Счет поставщика (Заявка #${p.id})`,
+                                onClick={() => {
+                                  const rawInvUrl = p.invoiceFileUrl.startsWith('data:')
+                                    ? `/api/purchases/invoice-file?id=${p.id}`
+                                    : formatTelegramOrFileUrl(p.invoiceFileUrl);
+                                  setPreviewFile({
+                                    url: isDirectorApproved ? `/api/purchases/invoice-stamped/${p.id}` : rawInvUrl,
+                                    downloadUrl: isDirectorApproved ? `/api/purchases/invoice-stamped/${p.id}` : undefined,
+                                    fallbackUrl: rawInvUrl,
+                                    title: `📄 Счет поставщика (Заявка #${p.id})`,
                                   approvalStamp: isDirectorApproved
                                     ? {
                                         approvedBy: 'Быкаев К.Ж.',
@@ -2812,7 +2816,8 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
                                         supplierEdoAddress: p.isService ? null : (p.supplierEdoAddress || null),
                                       }
                                     : null,
-                                })}
+                                });
+                                }}
                                 className="inline-btn"
                                 style={{ background: 'rgba(139, 92, 246, 0.16)', color: '#c4b5fd', fontSize: '0.73rem', padding: '3px 8px' }}
                               >
@@ -3290,6 +3295,7 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
                                             ? `/api/purchases/invoice-stamped/${inv.id}?kind=subinvoice`
                                             : formatTelegramOrFileUrl(inv.fileUrl),
                                           downloadUrl: isInvApproved ? `/api/purchases/invoice-stamped/${inv.id}?kind=subinvoice` : undefined,
+                                          fallbackUrl: formatTelegramOrFileUrl(inv.fileUrl),
                                           title: `📄 Счет №${inv.invoiceNumber || inv.id} (${inv.supplierName || 'Поставщик'})`,
                                           approvalStamp: isInvApproved
                                             ? {
