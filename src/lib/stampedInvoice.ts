@@ -104,7 +104,7 @@ export async function generateAndSaveStampedInvoice(
       isService = Boolean(subInv.purchase?.isService);
       poaEmployeeName = subInv.purchase?.poaEmployeeName || null;
       poaDeliveryMethod = subInv.purchase?.poaDeliveryMethod || null;
-      supplierEdoAddress = subInv.purchase?.supplierEdoAddress || null;
+      supplierEdoAddress = subInv.purchase?.edoEmail || subInv.purchase?.supplierEdoAddress || null;
     } else {
       const purchase = await prisma.purchaseRequest.findUnique({
         where: { id },
@@ -121,7 +121,7 @@ export async function generateAndSaveStampedInvoice(
       isService = Boolean(purchase.isService);
       poaEmployeeName = purchase.poaEmployeeName || null;
       poaDeliveryMethod = purchase.poaDeliveryMethod || null;
-      supplierEdoAddress = purchase.supplierEdoAddress || null;
+      supplierEdoAddress = purchase.edoEmail || purchase.supplierEdoAddress || null;
     }
 
     const isApproved = APPROVED_STATUSES.includes(status);

@@ -181,16 +181,92 @@ export default function Home() {
   };
 
   const chatEndRef = useRef<HTMLDivElement>(null);
+  const lastNotifCountRef = useRef<number | null>(null);
+  const [pushSupported, setPushSupported] = useState(false);
+  const [pushSubscribed, setPushSubscribed] = useState(false);
+  const [isSubscribingPush, setIsSubscribingPush] = useState(false);
 
-  // Запрос разрешения на системные уведомления и фоновая проверка новых задач раз в 30 сек
+  const urlBase64ToUint8Array = (base64String: string) => {
+    const padding = '='.repeat((4 - (base64String.length % 4)) % 4);
+    const base64 = (base64String + padding).replace(/-/g, '+').replace(/_/g, '/');
+    const rawData = window.atob(base64);
+    const outputArray = new Uint8Array(rawData.length);
+    for (let i = 0; i < rawData.length; ++i) {
+      outputArray[i] = rawData.charCodeAt(i);
+    }
+    return outputArray;
+  };
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || !('serviceWorker' in navigator) || !('PushManager' in window)) return;
+    setPushSupported(true);
+    navigator.serviceWorker
+      .register('/sw.js')
+      .then(async (reg) => {
+        const sub = await reg.pushManager.getSubscription();
+        if (sub) setPushSubscribed(true);
+      })
+      .catch(() => {});
+  }, []);
+
+  const handleEnablePushNotifications = async () => {
+    if (typeof window === 'undefined' || !('serviceWorker' in navigator) || !('Notification' in window)) return;
+    setIsSubscribingPush(true);
+    try {
+      const perm = await Notification.requestPermission();
+      if (perm !== 'granted') {
+        showToast('Разрешите уведомления в настройках браузера/телефона', 'info');
+        return;
+      }
+      const reg = await navigator.serviceWorker.register('/sw.js');
+      await navigator.serviceWorker.ready;
+      const keyRes = await fetch('/api/push/subscribe');
+      const keyData = await keyRes.json().catch(() => ({}));
+      const vapidKey = keyData.publicKey || process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY;
+      if (!vapidKey) {
+        showToast('VAPID-ключ не настроен на сервере', 'error');
+        return;
+      }
+      let sub = await reg.pushManager.getSubscription();
+      if (!sub) {
+        sub = await reg.pushManager.subscribe({
+          userVisibleOnly: true,
+          applicationServerKey: urlBase64ToUint8Array(vapidKey),
+        });
+      }
+      const pass = adminPassword || localStorage.getItem('ae_admin_password') || '';
+      const login = loginUserId || localStorage.getItem('ae_auth_login') || currentUser?.login || '';
+      const saveRes = await fetch('/api/push/subscribe', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-auth-login': login,
+          'x-auth-password': pass,
+          'x-admin-password': pass,
+        },
+        body: JSON.stringify(sub.toJSON()),
+      });
+      if (saveRes.ok) {
+        setPushSubscribed(true);
+        playNotificationSound();
+        showToast('🔔 Уведомления на телефон включены!', 'success');
+      } else {
+        showToast('Не удалось сохранить подписку на уведомления', 'error');
+      }
+    } catch (err) {
+      console.error('Push subscribe error:', err);
+      showToast('Ошибка подключения уведомлений', 'error');
+    } finally {
+      setIsSubscribingPush(false);
+    }
+  };
+
+  // Запрос разрешения на системные уведомления и оптимизированная фоновая проверка (пауза при скрытии вкладки, 50 сек)
   useEffect(() => {
     if (!currentUser?.id || currentUser.id === 999) return;
 
-    if (typeof window !== 'undefined' && 'Notification' in window && Notification.permission === 'default') {
-      Notification.requestPermission().catch(() => {});
-    }
-
     const checkNewTasks = async () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
       const pass = adminPassword || localStorage.getItem('ae_admin_password') || '';
       const login = loginUserId || localStorage.getItem('ae_auth_login') || currentUser.login || '';
       if (!pass && !login) return;
@@ -200,6 +276,17 @@ export default function Home() {
         'x-admin-password': pass,
       };
       try {
+        const countRes = await fetch('/api/notifications/count', { headers, cache: 'no-store' });
+        if (countRes.ok) {
+          const countData = await countRes.json();
+          const newTotal = Number(countData.totalCount) || 0;
+          setActiveNotificationCount(newTotal);
+          if (lastNotifCountRef.current !== null && lastNotifCountRef.current === newTotal) {
+            return;
+          }
+          lastNotifCountRef.current = newTotal;
+        }
+
         const res = await fetch(`/api/tasks?assigneeId=${currentUser.id}`, {
           headers,
           cache: 'no-store',
@@ -388,8 +475,17 @@ export default function Home() {
     };
 
     checkNewTasks();
-    const timer = setInterval(checkNewTasks, 20000);
-    return () => clearInterval(timer);
+    const timer = setInterval(checkNewTasks, 50000);
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        checkNewTasks();
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibility);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener('visibilitychange', handleVisibility);
+    };
   }, [currentUser?.id, currentUser?.role, adminPassword, loginUserId, showToast]);
 
   // Fetch initial data
@@ -1325,6 +1421,27 @@ export default function Home() {
                   }}
                 >
                   🔔 {currentUser.role === 'CHIEF_ACCOUNTANT' ? 'Оплата' : currentUser.role === 'WAREHOUSE' ? 'К приемке' : 'Задачи'}: {activeNotificationCount}
+                </button>
+              )}
+              {pushSupported && !pushSubscribed && (
+                <button
+                  type="button"
+                  disabled={isSubscribingPush}
+                  onClick={handleEnablePushNotifications}
+                  title="Включить push-уведомления на телефон и компьютер"
+                  style={{
+                    background: 'rgba(245, 158, 11, 0.16)',
+                    color: '#fbbf24',
+                    border: '1px solid rgba(245, 158, 11, 0.4)',
+                    padding: '5px 10px',
+                    borderRadius: '6px',
+                    fontSize: '12px',
+                    cursor: 'pointer',
+                    fontWeight: 600,
+                    flexShrink: 0,
+                  }}
+                >
+                  {isSubscribingPush ? '⏳...' : '🔔 Включить уведомления на телефон'}
                 </button>
               )}
               <button

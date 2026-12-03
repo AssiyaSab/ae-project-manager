@@ -36,6 +36,19 @@ model User {
   auditLogs        AuditLog[]
   createdSaleOrders SaleOrder[]       @relation("SaleOrderCreatedBy")
   shippedSaleOrders SaleOrder[]       @relation("SaleOrderShippedBy")
+  pushSubscriptions PushSubscription[]
+}
+
+model PushSubscription {
+  id        Int      @id @default(autoincrement())
+  userId    Int
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  endpoint  String   @unique
+  p256dh    String
+  auth      String
+  createdAt DateTime @default(now())
+
+  @@index([userId])
 }
 
 model Project {

@@ -1,4 +1,5 @@
 import imageCompression from 'browser-image-compression';
+import { upload } from '@vercel/blob/client';
 
 export async function compressImageIfNeeded(file: File): Promise<File> {
   if (!file.type.startsWith('image/')) {
@@ -34,6 +35,20 @@ export async function uploadFileCompressed(
   authHeaders: Record<string, string>
 ): Promise<string> {
   const processed = await compressImageIfNeeded(file);
+  const safeName = (processed.name || file.name || 'upload').replace(/[^a-zA-Z0-9._-]/g, '_');
+
+  // Direct client-to-Blob upload (bypasses Vercel serverless body limit & reduces invocations)
+  try {
+    const blob = await upload(`${folder}/${Date.now()}_${safeName}`, processed, {
+      access: 'public',
+      handleUploadUrl: '/api/files/blob-token',
+      headers: authHeaders,
+    });
+    if (blob?.url) return blob.url;
+  } catch {
+    // Fallback to server upload route (e.g. local dev without BLOB_READ_WRITE_TOKEN)
+  }
+
   const formData = new FormData();
   formData.append('file', processed, processed.name || file.name || 'upload');
   formData.append('folder', folder);

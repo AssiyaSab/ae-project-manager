@@ -10,6 +10,7 @@ import { reconcileProjectEstimate } from '@/lib/estimateReconcile';
 import { canApproveTripDepartment } from '@/lib/tripRules';
 import { parseMoney, formatMoney, formatDirectorSignature } from '@/lib/formatters';
 import { generateAndSaveStampedInvoice } from '@/lib/stampedInvoice';
+import { sendWebPushByRoles } from '@/lib/webPush';
 
 export async function GET(request: Request) {
   const user = await validateAuth(request);
@@ -69,7 +70,26 @@ export async function GET(request: Request) {
       }
     }
     if (statusParam && statusParam !== 'ALL') {
-      if (statusParam === 'IN_SUPPLY') {
+      if (statusParam === 'SUPPLY_ALL') {
+        extraFilters.push({
+          status: {
+            in: [
+              'NEW',
+              'IN_SUPPLY',
+              'IN_PROCUREMENT',
+              'PENDING_PAYMENT_APPROVAL',
+              'APPROVED_FOR_PAYMENT',
+              'PAID',
+              'PAID_AND_ORDERED',
+              'IN_PRODUCTION',
+              'ON_ORDER',
+              'POA_ISSUED',
+              'IN_TRANSIT',
+              'PARTIALLY_DELIVERED',
+            ],
+          },
+        });
+      } else if (statusParam === 'IN_SUPPLY') {
         extraFilters.push({ status: { in: ['NEW', 'PENDING_APPROVAL', 'PENDING', 'IN_SUPPLY', 'IN_PROCUREMENT'] } });
       } else if (statusParam === 'IN_TRANSIT') {
         extraFilters.push({ status: { in: ['IN_TRANSIT', 'POA_ISSUED', 'PAID_AND_ORDERED', 'PAID', 'IN_PRODUCTION', 'ON_ORDER'] } });
@@ -1244,6 +1264,11 @@ export async function PATCH(request: Request) {
           for (const sUser of supplyUsers) {
             if (sUser.telegramId) await sendTelegramMessage(sUser.telegramId, msg, { parse_mode: 'Markdown', reply_markup: keyboard });
           }
+          await sendWebPushByRoles(['SUPPLY'], {
+            title: `📦 Заявка #${updated.id} в снабжении`,
+            body: `${updated.title} (${updated.project?.name || 'Без проекта'})`,
+            url: '/?tab=purchases',
+          });
         }
 
         // 2. Снабженец нашел поставщика и выставил счет (или согласовано возмещение) -> Уведомляем Директора
@@ -1288,6 +1313,11 @@ export async function PATCH(request: Request) {
           for (const admin of admins) {
             if (admin.telegramId) await sendTelegramMessage(admin.telegramId, msg, { parse_mode: 'Markdown', reply_markup: invoiceKeyboard });
           }
+          await sendWebPushByRoles(['ADMIN'], {
+            title: `📑 Счет на согласование #${updated.id}`,
+            body: `${updated.title} — ${updated.amount.toLocaleString('ru-RU')} ₸`,
+            url: '/?tab=purchases',
+          });
         }
 
         // 3. Директор утвердил счет -> Создаем задачу Главному бухгалтеру и уведомляем

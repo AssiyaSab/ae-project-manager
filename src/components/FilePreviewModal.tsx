@@ -50,6 +50,7 @@ export default function FilePreviewModal({ file, onClose }: FilePreviewModalProp
   const [error, setError] = useState('');
   const [useGoogleViewer, setUseGoogleViewer] = useState(false);
   const printAreaRef = useRef<HTMLDivElement>(null);
+  const pdfIframeRef = useRef<HTMLIFrameElement>(null);
   const historyPushedRef = useRef(false);
 
   const handleClose = () => {
@@ -282,10 +283,26 @@ export default function FilePreviewModal({ file, onClose }: FilePreviewModalProp
           </h3>
         </div>
         <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center' }}>
-          {blobUrl && file.approvalStamp && isImage && (
+          {blobUrl && (isPdf || isImage) && (
             <button
               type="button"
-              onClick={() => handlePrintWithStamp()}
+              onClick={() => {
+                if (isPdf) {
+                  try {
+                    const win = pdfIframeRef.current?.contentWindow;
+                    if (win) {
+                      win.focus();
+                      win.print();
+                      return;
+                    }
+                  } catch {
+                    // Cross-origin fallback: open PDF in new tab for native print
+                  }
+                  window.open(file.downloadUrl || blobUrl, '_blank', 'noopener,noreferrer');
+                } else {
+                  handlePrintWithStamp();
+                }
+              }}
               className="inline-btn"
               style={{ background: '#059669', color: '#fff', fontWeight: 600 }}
             >
@@ -326,17 +343,12 @@ export default function FilePreviewModal({ file, onClose }: FilePreviewModalProp
         {!loading && !error && blobUrl && (
           <div ref={printAreaRef} style={{ width: '100%', maxWidth: '960px', display: 'flex', flexDirection: 'column', alignItems: 'center' }}>
             {isPdf && (
-              <object
-                data={useGoogleViewer && file.url.startsWith('http') ? `https://docs.google.com/gview?embedded=true&url=${encodeURIComponent(file.url)}` : blobUrl}
-                type="application/pdf"
+              <iframe
+                ref={pdfIframeRef}
+                src={useGoogleViewer && file.url.startsWith('http') ? `https://docs.google.com/gview?embedded=true&url=${encodeURIComponent(file.url)}` : blobUrl}
                 style={{ width: '100%', height: 'calc(100vh - 96px)', minHeight: '460px', border: 'none', borderRadius: '6px', background: '#fff' }}
-              >
-                <iframe
-                  src={useGoogleViewer && file.url.startsWith('http') ? `https://docs.google.com/gview?embedded=true&url=${encodeURIComponent(file.url)}` : blobUrl}
-                  style={{ width: '100%', height: 'calc(100vh - 96px)', minHeight: '460px', border: 'none', borderRadius: '6px', background: '#fff' }}
-                  title={file.title}
-                />
-              </object>
+                title={file.title}
+              />
             )}
             {isImage && (
               <img src={blobUrl} alt={file.title} style={{ maxWidth: '100%', maxHeight: 'calc(100vh - 110px)', objectFit: 'contain', borderRadius: '6px' }} />
@@ -362,7 +374,6 @@ export default function FilePreviewModal({ file, onClose }: FilePreviewModalProp
                 </div>
               );
             })()}
-            {renderFallbackHtmlStamp()}
           </div>
         )}
       </div>

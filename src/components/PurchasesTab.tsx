@@ -72,7 +72,9 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   // Filters State
-  const [statusFilter, setStatusFilter] = useState<string>('ALL');
+  const [statusFilter, setStatusFilter] = useState<string>(
+    currentUser?.role === 'SUPPLY' ? 'SUPPLY_ALL' : 'ALL'
+  );
   const [typeFilter, setTypeFilter] = useState<string>('ALL');
   const [disciplineFilter, setDisciplineFilter] = useState<string>('ALL');
   const [projectFilter, setProjectFilter] = useState<string>('ALL');
@@ -203,7 +205,7 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
       }
       if (searchQuery.trim()) params.set('search', searchQuery.trim());
       if (
-        ['IN_SUPPLY', 'PENDING_PAYMENT_APPROVAL', 'APPROVED_FOR_PAYMENT', 'IN_TRANSIT', 'DELIVERED', 'AWAITING_ACT', 'COMPLETED', 'REJECTED'].includes(
+        ['SUPPLY_ALL', 'NEW', 'IN_SUPPLY', 'PENDING_PAYMENT_APPROVAL', 'APPROVED_FOR_PAYMENT', 'IN_TRANSIT', 'PARTIALLY_DELIVERED', 'DELIVERED', 'AWAITING_ACT', 'COMPLETED', 'REJECTED'].includes(
           statusFilter
         )
       ) {
@@ -1214,12 +1216,17 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
     }
 
     if (statusFilter === 'ALL') return true;
+    if (statusFilter === 'SUPPLY_ALL') {
+      return ['NEW', 'IN_SUPPLY', 'IN_PROCUREMENT', 'PENDING_PAYMENT_APPROVAL', 'APPROVED_FOR_PAYMENT', 'PAID', 'PAID_AND_ORDERED', 'IN_PRODUCTION', 'ON_ORDER', 'POA_ISSUED', 'IN_TRANSIT', 'PARTIALLY_DELIVERED'].includes(p.status);
+    }
+    if (statusFilter === 'NEW') return p.status === 'NEW';
     if (statusFilter === 'PENDING_GIP') return ['PENDING_APPROVAL', 'PENDING', 'PENDING_EXPENSE'].includes(p.status);
-    if (statusFilter === 'SUPPLY') return ['IN_PROCUREMENT', 'APPROVED'].includes(p.status);
+    if (statusFilter === 'SUPPLY') return ['IN_SUPPLY', 'IN_PROCUREMENT', 'APPROVED'].includes(p.status);
     if (statusFilter === 'GIP_INVOICE') return p.status === 'PENDING_PAYMENT_APPROVAL';
     if (statusFilter === 'ACCOUNTANT') return ['APPROVED_FOR_PAYMENT', 'APPROVED_EXPENSE'].includes(p.status);
     if (statusFilter === 'POA_ISSUED') return ['PAID_AND_ORDERED', 'PAID', 'POA_ISSUED'].includes(p.status);
     if (statusFilter === 'IN_TRANSIT') return ['IN_TRANSIT', 'POA_ISSUED', 'PAID_AND_ORDERED', 'PAID'].includes(p.status);
+    if (statusFilter === 'PARTIALLY_DELIVERED') return p.status === 'PARTIALLY_DELIVERED';
     if (statusFilter === 'DELIVERED') return p.status === 'DELIVERED';
     if (statusFilter === 'REJECTED') return p.status === 'REJECTED';
     return true;
@@ -2150,6 +2157,16 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
         <div style={{ display: 'flex', gap: '10px', marginTop: '14px', flexWrap: 'wrap', alignItems: 'center' }}>
           <span style={{ fontSize: '0.85rem', color: 'var(--text-muted)', fontWeight: 600 }}>Фильтры:</span>
           
+          {(role === 'SUPPLY' || role === 'ADMIN') && (
+            <button
+              onClick={() => setStatusFilter('SUPPLY_ALL')}
+              className="inline-btn"
+              style={{ background: statusFilter === 'SUPPLY_ALL' ? '#0ea5e9' : 'rgba(14, 165, 233, 0.14)', color: '#fff', fontWeight: 600 }}
+            >
+              📦 Все задачи снабжения
+            </button>
+          )}
+
           <button 
             onClick={() => setStatusFilter('ALL')} 
             className="inline-btn" 
@@ -2226,6 +2243,45 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
             <option value="EXPENSE">🧾 Только Подотчет</option>
           </select>
         </div>
+
+        {(role === 'SUPPLY' || role === 'ADMIN') && (() => {
+          const cNew = purchases.filter((p) => p.status === 'NEW').length;
+          const cInSupply = purchases.filter((p) => ['IN_SUPPLY', 'IN_PROCUREMENT'].includes(p.status)).length;
+          const cPendingDir = purchases.filter((p) => p.status === 'PENDING_PAYMENT_APPROVAL').length;
+          const cApproved = purchases.filter((p) => p.status === 'APPROVED_FOR_PAYMENT').length;
+          const cPaid = purchases.filter((p) => ['PAID', 'PAID_AND_ORDERED'].includes(p.status)).length;
+          const cPartial = purchases.filter((p) => p.status === 'PARTIALLY_DELIVERED').length;
+          const pills = [
+            { key: 'NEW', label: `Новые: ${cNew}`, active: statusFilter === 'NEW', color: '#38bdf8' },
+            { key: 'SUPPLY', label: `В подборе счета: ${cInSupply}`, active: statusFilter === 'SUPPLY', color: '#60a5fa' },
+            { key: 'GIP_INVOICE', label: `Ждут директора: ${cPendingDir}`, active: statusFilter === 'GIP_INVOICE', color: '#a855f7' },
+            { key: 'ACCOUNTANT', label: `Ждут оплаты: ${cApproved}`, active: statusFilter === 'ACCOUNTANT', color: '#f97316' },
+            { key: 'POA_ISSUED', label: `Оплачено (в путь): ${cPaid}`, active: statusFilter === 'POA_ISSUED', color: '#10b981' },
+            { key: 'PARTIALLY_DELIVERED', label: `Частично: ${cPartial}`, active: statusFilter === 'PARTIALLY_DELIVERED', color: '#fbbf24' },
+          ];
+          return (
+            <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', marginTop: '10px', padding: '8px 10px', borderRadius: '8px', background: 'rgba(14, 165, 233, 0.06)', border: '1px solid rgba(14, 165, 233, 0.2)' }}>
+              {pills.map((pill) => (
+                <button
+                  key={pill.key}
+                  type="button"
+                  onClick={() => setStatusFilter(statusFilter === pill.key ? 'SUPPLY_ALL' : pill.key)}
+                  className="inline-btn"
+                  style={{
+                    fontSize: '0.75rem',
+                    padding: '4px 9px',
+                    background: pill.active ? pill.color : 'rgba(255,255,255,0.06)',
+                    color: pill.active ? '#0f172a' : '#e2e8f0',
+                    fontWeight: pill.active ? 700 : 600,
+                    border: `1px solid ${pill.active ? pill.color : 'rgba(255,255,255,0.12)'}`,
+                  }}
+                >
+                  {pill.label}
+                </button>
+              ))}
+            </div>
+          );
+        })()}
 
         {/* GMAIL PAGINATION & PROJECT/EMPLOYEE FILTERS (TOP) */}
         <div style={{ marginTop: '14px' }}>
