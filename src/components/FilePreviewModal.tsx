@@ -15,6 +15,13 @@ export function formatTelegramOrFileUrl(url?: string | null): string {
   return `/api/files/telegram/${encodeURIComponent(trimmed)}`;
 }
 
+function inferMimeFromUrl(url: string): string {
+  const clean = url.split('?')[0].toLowerCase();
+  if (clean.endsWith('.pdf')) return 'application/pdf';
+  if (/\.(png|jpe?g|gif|webp|bmp|svg)$/.test(clean)) return 'image/*';
+  return 'application/octet-stream';
+}
+
 export interface ApprovalStampInfo {
   approvedBy: string;
   date?: string;
@@ -96,7 +103,7 @@ export default function FilePreviewModal({ file, onClose }: FilePreviewModalProp
       if (!file.approvalStamp) {
         if (normalized.startsWith('http://') || normalized.startsWith('https://')) {
           setBlobUrl(normalized);
-          setMimeType(normalized.toLowerCase().includes('.pdf') ? 'application/pdf' : 'image/*');
+          setMimeType(inferMimeFromUrl(normalized));
           return;
         }
         if (normalized.startsWith('data:')) {
@@ -163,10 +170,10 @@ export default function FilePreviewModal({ file, onClose }: FilePreviewModalProp
         const fb = file.fallbackUrl ? formatTelegramOrFileUrl(file.fallbackUrl) : '';
         if (active && fb && (fb.startsWith('http://') || fb.startsWith('https://') || fb.startsWith('data:'))) {
           setBlobUrl(fb);
-          setMimeType(fb.toLowerCase().includes('.pdf') ? 'application/pdf' : 'image/*');
+          setMimeType(inferMimeFromUrl(fb));
         } else if (active && (normalized.startsWith('http://') || normalized.startsWith('https://'))) {
           setBlobUrl(normalized);
-          setMimeType(normalized.toLowerCase().includes('.pdf') ? 'application/pdf' : 'image/*');
+          setMimeType(inferMimeFromUrl(normalized));
         } else if (active) {
           setError(err?.message || 'Ошибка загрузки файла');
         }
@@ -297,8 +304,10 @@ export default function FilePreviewModal({ file, onClose }: FilePreviewModalProp
           )}
           {(file.downloadUrl || blobUrl) && (
             <a
-              href={file.downloadUrl || blobUrl}
-              download={isPdf ? 'schet_odobreno.pdf' : 'schet_odobreno.png'}
+              href={isPdf || isImage ? (file.downloadUrl || blobUrl) : (file.fallbackUrl ? formatTelegramOrFileUrl(file.fallbackUrl) : (file.downloadUrl || blobUrl))}
+              download={isPdf ? 'schet_odobreno.pdf' : isImage ? 'schet_odobreno.png' : undefined}
+              target="_blank"
+              rel="noreferrer"
               className="inline-btn"
               style={{ background: '#10b981', color: '#fff', textDecoration: 'none', fontWeight: 600 }}
             >
@@ -332,14 +341,27 @@ export default function FilePreviewModal({ file, onClose }: FilePreviewModalProp
             {isImage && (
               <img src={blobUrl} alt={file.title} style={{ maxWidth: '100%', maxHeight: 'calc(100vh - 110px)', objectFit: 'contain', borderRadius: '6px' }} />
             )}
-            {!isPdf && !isImage && (
-              <div style={{ textAlign: 'center', color: 'var(--text-muted)', marginTop: '30px' }}>
-                <p>Предпросмотр для этого типа файла недоступен в браузере.</p>
-                <a href={file.downloadUrl || blobUrl} download className="btn-submit" style={{ textDecoration: 'none', display: 'inline-block' }}>
-                  📥 Скачать файл
-                </a>
-              </div>
-            )}
+            {!isPdf && !isImage && (() => {
+              const directUrl = file.fallbackUrl ? formatTelegramOrFileUrl(file.fallbackUrl) : formatTelegramOrFileUrl(file.url);
+              const isOfficeDoc = directUrl.startsWith('http') && /\.(docx?|xlsx?|pptx?)(\?|$)/i.test(directUrl);
+              if (isOfficeDoc) {
+                return (
+                  <iframe
+                    src={`https://view.officeapps.live.com/op/embed.aspx?src=${encodeURIComponent(directUrl)}`}
+                    style={{ width: '100%', height: 'calc(100vh - 96px)', minHeight: '460px', border: 'none', borderRadius: '6px', background: '#fff' }}
+                    title={file.title}
+                  />
+                );
+              }
+              return (
+                <div style={{ textAlign: 'center', color: 'var(--text-muted)', marginTop: '30px' }}>
+                  <p>Предпросмотр для этого типа файла недоступен в браузере.</p>
+                  <a href={directUrl || blobUrl} download target="_blank" rel="noreferrer" className="btn-submit" style={{ textDecoration: 'none', display: 'inline-block' }}>
+                    📥 Скачать файл
+                  </a>
+                </div>
+              );
+            })()}
             {renderFallbackHtmlStamp()}
           </div>
         )}
