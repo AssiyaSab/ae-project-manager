@@ -6,6 +6,18 @@ import fontkit from '@pdf-lib/fontkit';
 import { prisma } from '@/lib/db';
 import { getTelegramFileUrl } from '@/lib/telegram';
 
+let cachedRegularFont: Buffer | null = null;
+let cachedBoldFont: Buffer | null = null;
+function getFonts() {
+  if (!cachedRegularFont) {
+    cachedRegularFont = fs.readFileSync(path.join(process.cwd(), 'public', 'fonts', 'arial.ttf'));
+  }
+  if (!cachedBoldFont) {
+    cachedBoldFont = fs.readFileSync(path.join(process.cwd(), 'public', 'fonts', 'arialbd.ttf'));
+  }
+  return { regularFontBytes: cachedRegularFont, boldFontBytes: cachedBoldFont };
+}
+
 export const dynamic = 'force-dynamic';
 
 const APPROVED_STATUSES = [
@@ -38,7 +50,7 @@ async function loadRawFileBytes(fileUrl: string): Promise<{ buffer: Buffer; mime
     fetchUrl = tgUrl;
   }
 
-  const res = await fetch(fetchUrl);
+  const res = await fetch(fetchUrl, { signal: AbortSignal.timeout(12000) });
   if (!res.ok) return null;
   const arr = await res.arrayBuffer();
   const mime = res.headers.get('content-type') || (fetchUrl.toLowerCase().includes('.pdf') ? 'application/pdf' : 'image/jpeg');
@@ -163,8 +175,7 @@ export async function GET(
     }
 
     pdfDoc.registerFontkit(fontkit);
-    const regularFontBytes = fs.readFileSync(path.join(process.cwd(), 'public', 'fonts', 'arial.ttf'));
-    const boldFontBytes = fs.readFileSync(path.join(process.cwd(), 'public', 'fonts', 'arialbd.ttf'));
+    const { regularFontBytes, boldFontBytes } = getFonts();
     const fontRegular = await pdfDoc.embedFont(regularFontBytes);
     const fontBold = await pdfDoc.embedFont(boldFontBytes);
 
@@ -278,7 +289,7 @@ export async function GET(
       headers: {
         'Content-Type': 'application/pdf',
         'Content-Disposition': `inline; filename="schet_${id}_stamped.pdf"`,
-        'Cache-Control': 'no-store',
+        'Cache-Control': 'private, max-age=300',
       },
     });
   } catch (error) {

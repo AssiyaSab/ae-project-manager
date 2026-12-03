@@ -113,18 +113,22 @@ export default function FilePreviewModal({ file, onClose }: FilePreviewModalProp
         const pass = typeof window !== 'undefined' ? localStorage.getItem('ae_admin_password') || '' : '';
         const login = typeof window !== 'undefined' ? localStorage.getItem('ae_auth_login') || '' : '';
 
+        const controller = new AbortController();
+        const timeoutId = setTimeout(() => controller.abort(), 12000);
         const res = await fetch(
           normalized,
           isInternalApi
             ? {
+                signal: controller.signal,
                 headers: {
                   'x-admin-password': pass,
                   'x-auth-password': pass,
                   'x-auth-login': login,
                 },
               }
-            : undefined
+            : { signal: controller.signal }
         );
+        clearTimeout(timeoutId);
         if (!res.ok) {
           throw new Error('Не удалось загрузить файл');
         }
