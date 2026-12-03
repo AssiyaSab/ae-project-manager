@@ -60,6 +60,19 @@ const PrintTripRequest = forwardRef<HTMLDivElement, PrintTripRequestProps>(({ tr
     trip.employee?.title ||
     (trip.employee?.role ? ROLE_LABELS[trip.employee.role] || trip.employee.role : 'Сотрудник ТОО');
 
+  const participantsFormatted =
+    Array.isArray(trip.participants) && trip.participants.length > 0
+      ? trip.participants
+          .map((pt: any) => {
+            const emp = pt.employee;
+            if (!emp?.name) return null;
+            const pos = emp.title || ROLE_LABELS[emp.role] || '';
+            return pos ? `${emp.name} (${pos})` : emp.name;
+          })
+          .filter(Boolean)
+          .join(', ')
+      : `${trip.employee?.name || 'Сотрудник'}${employeeTitle ? ` (${employeeTitle})` : ''}`;
+
   const dailyTotal = Number(trip.dailyAllowanceTotal) || 0;
   const accomCost = Number(trip.accommodationCost) || 0;
   const transCost = Number(trip.transportCost) || 0;
@@ -88,13 +101,9 @@ const PrintTripRequest = forwardRef<HTMLDivElement, PrintTripRequestProps>(({ tr
           <div style={{ fontWeight: 'bold' }}>ТОО «АзияЭнергоАвтоматика»</div>
           <div style={{ fontWeight: 'bold' }}>Быкаеву Канату Женисовичу</div>
           <div style={{ marginTop: '10px' }}>
-            от <span style={{ textDecoration: 'underline' }}>{trip.employee?.name || 'Сотрудник'}</span>
+            от <span style={{ textDecoration: 'underline' }}>{participantsFormatted}</span>
           </div>
-          <div style={{ fontSize: '10px', textAlign: 'center', marginTop: '2px', marginRight: '50px' }}>(ФИО)</div>
-          <div style={{ marginTop: '5px' }}>
-            <span style={{ textDecoration: 'underline' }}>{employeeTitle}</span>
-          </div>
-          <div style={{ fontSize: '10px', textAlign: 'center', marginTop: '2px', marginRight: '50px' }}>(должность)</div>
+          <div style={{ fontSize: '10px', textAlign: 'center', marginTop: '2px', marginRight: '50px' }}>(ФИО / должность)</div>
           <div style={{ marginTop: '10px' }}>« {day} » {monthStr} {year} г.</div>
         </div>
       </div>
@@ -152,7 +161,11 @@ const PrintTripRequest = forwardRef<HTMLDivElement, PrintTripRequestProps>(({ tr
             <tbody style={{ fontSize: '13px' }}>
               <tr>
                 <td style={{ border: '1px solid #000', padding: '7px', textAlign: 'center' }}>1</td>
-                <td style={{ border: '1px solid #000', padding: '7px' }}>Суточные ({daysCount} дн.)</td>
+                <td style={{ border: '1px solid #000', padding: '7px' }}>
+                  {trip.allowanceMode === 'WEEKLY'
+                    ? `Суточные — 1-я неделя (${Math.min(7, daysCount)} дн. из ${daysCount} дн.)`
+                    : `Суточные (${daysCount} дн.)`}
+                </td>
                 <td className="tabular-nums" style={{ border: '1px solid #000', padding: '7px', textAlign: 'right' }}>{formatMoney(dailyTotal)}</td>
               </tr>
               <tr>
@@ -216,7 +229,7 @@ const PrintTripRequest = forwardRef<HTMLDivElement, PrintTripRequestProps>(({ tr
           )}
         </div>
         <div>
-          Заявитель: &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp; __________________ / {trip.employee?.name || '__________________'} /
+          Заявитель / Участники: <span style={{ textDecoration: 'underline' }}>{participantsFormatted}</span>
         </div>
       </div>
     </div>

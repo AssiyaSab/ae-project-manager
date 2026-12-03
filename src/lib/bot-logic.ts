@@ -334,7 +334,7 @@ async function checkCallbackPermissionAndStatus(
   messageId: string | null
 ): Promise<string | null> {
   const m = actionText.match(
-    /^(pur_del|trip_del|pur_take|pur_dept_approve|pur_dept_reject|pur_approve_need|pur_approve_inv|pur_reject|pur_pay_inv|pur_delivered|pur_partial|pur_act|pur_act_edo|attach_invoice|pur_intransit|attach_poa|trip_dept_approve|trip_dept_reject|trip_approve|trip_reject|trip_accom_approve|trip_accom_reject|trip_accom_pay)_(\d+)$/
+    /^(pur_del|trip_del|pur_take|pur_dept_approve|pur_dept_reject|pur_approve_need|pur_approve_inv|pur_reject|pur_pay_inv|pur_delivered|pur_partial|pur_act|pur_act_edo|attach_invoice|pur_intransit|attach_poa|trip_dept_approve|trip_dept_reject|trip_approve|trip_reject|trip_accom_approve|trip_accom_reject|trip_accom_pay|trip_tranche_approve|trip_tranche_reject|trip_tranche_pay)_(\d+)$/
   );
   if (!m) return null;
   const [, action, idStr] = m;
@@ -459,6 +459,26 @@ async function checkCallbackPermissionAndStatus(
       if (accom.status !== 'APPROVED_BY_DIRECTOR') {
         await clearButtons();
         return 'ℹ️ Эта заявка на проживание уже обработана.';
+      }
+    }
+  } else if (action.startsWith('trip_tranche_')) {
+    const tranche = await prisma.tripWeeklyTranche.findUnique({ where: { id: itemId } });
+    if (!tranche) return '⚠️ Заявка на недельный транш не найдена.';
+    if (action === 'trip_tranche_approve' || action === 'trip_tranche_reject') {
+      if (user.role !== 'ADMIN') {
+        return '⛔ Доступ запрещен: это действие выполняет только Директор.';
+      }
+      if (tranche.status !== 'PENDING_DIRECTOR') {
+        await clearButtons();
+        return 'ℹ️ Этот недельный транш уже обработан.';
+      }
+    } else if (action === 'trip_tranche_pay') {
+      if (!isStrictChiefAccountant(user) && user.role !== 'ADMIN') {
+        return '⛔ Доступ запрещен: это действие выполняет только Главный бухгалтер.';
+      }
+      if (tranche.status !== 'APPROVED_BY_DIRECTOR') {
+        await clearButtons();
+        return 'ℹ️ Этот недельный транш уже обработан.';
       }
     }
   } else if (action.startsWith('trip_')) {
@@ -703,6 +723,10 @@ export async function handleIncomingBotMessage(
       restoreKeyboard = [[{ text: '✅ Одобрить проживание', callback_data: `trip_accom_approve_${itemId}` }, { text: '❌ Отклонить', callback_data: `trip_accom_reject_${itemId}` }]];
     } else if (orig.startsWith('trip_accom_pay_')) {
       restoreKeyboard = [[{ text: '💳 Оплачено на счет сотрудника', callback_data: `trip_accom_pay_${itemId}` }]];
+    } else if (orig.startsWith('trip_tranche_approve_') || orig.startsWith('trip_tranche_reject_')) {
+      restoreKeyboard = [[{ text: '✅ Утвердить транш', callback_data: `trip_tranche_approve_${itemId}` }, { text: '❌ Отклонить', callback_data: `trip_tranche_reject_${itemId}` }]];
+    } else if (orig.startsWith('trip_tranche_pay_')) {
+      restoreKeyboard = [[{ text: '💳 Выплатить транш', callback_data: `trip_tranche_pay_${itemId}` }]];
     } else if (orig.startsWith('pur_dept_approve_') || orig.startsWith('pur_dept_reject_')) {
       restoreKeyboard = [[{ text: '✅ Согласовать', callback_data: `pur_dept_approve_${itemId}` }, { text: '❌ Отклонить', callback_data: `pur_dept_reject_${itemId}` }]];
     } else if (orig.startsWith('pur_approve_need_')) {
@@ -730,7 +754,7 @@ export async function handleIncomingBotMessage(
   }
 
   const criticalConfirmMatch = cleanText.match(
-    /^(pur_del|trip_del|pur_take|trip_dept_approve|trip_dept_reject|trip_approve|trip_reject|trip_accom_approve|trip_accom_reject|trip_accom_pay|pur_dept_approve|pur_dept_reject|pur_approve_need|pur_approve_inv|pur_reject|pur_pay_inv|pur_delivered|pur_partial|pur_act_edo)_(\d+)$/
+    /^(pur_del|trip_del|pur_take|trip_dept_approve|trip_dept_reject|trip_approve|trip_reject|trip_accom_approve|trip_accom_reject|trip_accom_pay|trip_tranche_approve|trip_tranche_reject|trip_tranche_pay|pur_dept_approve|pur_dept_reject|pur_approve_need|pur_approve_inv|pur_reject|pur_pay_inv|pur_delivered|pur_partial|pur_act_edo)_(\d+)$/
   );
   if (criticalConfirmMatch && chatId && messageId) {
     const denyReason = await checkCallbackPermissionAndStatus(cleanText, user, chatId, messageId);
@@ -3024,6 +3048,120 @@ export async function handleIncomingBotMessage(
         await sendTelegramMessage(accom.employee.telegramId, `❌ Ваша заявка на проживание #${accom.id} отклонена.`, { parse_mode: 'Markdown' });
       }
       return { replyText: `❌ Проживание #${accom.id} отклонено.`, keyboard: getMenuKeyboard(user.role) };
+    }
+  }
+
+  // =========================================================================
+  // 1.9.10 Trip Weekly Tranche — Callbacks
+  // =========================================================================
+  const tripTrancheApproveMatch = cleanText.match(/^trip_tranche_approve_(\d+)$/);
+  const tripTrancheRejectMatch = cleanText.match(/^trip_tranche_reject_(\d+)$/);
+  const tripTranchePayMatch = cleanText.match(/^trip_tranche_pay_(\d+)$/);
+  if (tripTrancheApproveMatch || tripTrancheRejectMatch || tripTranchePayMatch) {
+    const trancheId = Number((tripTrancheApproveMatch || tripTrancheRejectMatch || tripTranchePayMatch)![1]);
+    const tranche = await prisma.tripWeeklyTranche.findUnique({
+      where: { id: trancheId },
+      include: { trip: true, requester: true },
+    });
+    if (!tranche) return { replyText: '⚠️ Заявка на недельный транш не найдена.' };
+
+    if (tripTrancheApproveMatch) {
+      if (user.role !== 'ADMIN') return { replyText: '', alertText: '⛔ Только Директор может утвердить недельный транш.' };
+      const dirSig = formatDirectorSignature(user.name, (user as any).title);
+      await prisma.tripWeeklyTranche.update({
+        where: { id: tranche.id },
+        data: {
+          status: 'APPROVED_BY_DIRECTOR',
+          directorApprovedAt: new Date(),
+          approvedById: user.id,
+          approvedByName: dirSig,
+        },
+      });
+      await notifyOtherDirectorsDecision(user, `Недельный транш №${tranche.id} (командировка #${tranche.tripId})`, 'утверждена');
+      if (chatId && messageId) {
+        await editTelegramMessageText(
+          chatId,
+          messageId,
+          `💵✅ *Недельный транш #${tranche.id} УТВЕРЖДЁН ДИРЕКТОРОМ*\n• Командировка: #${tranche.tripId} (${tranche.trip.destination})\n• Период: ${tranche.weekLabel} (${tranche.daysCount} дн.)\n• Сумма: ${tranche.totalAmount.toLocaleString('ru-RU')} ₸${formatCompletedStamp(user)}`
+        );
+      }
+      const chiefAccs = await prisma.user.findMany({
+        where: {
+          OR: [{ role: 'CHIEF_ACCOUNTANT' }, { role: 'ACCOUNTANT', title: { contains: 'главн', mode: 'insensitive' } }],
+          telegramId: { not: null },
+        },
+      });
+      const msg =
+        `💵✅ *Недельный транш #${tranche.id} одобрен (${dirSig})!*\n\n` +
+        `• *Командировка:* #${tranche.tripId} (${tranche.trip.destination})\n` +
+        `• *Период:* ${tranche.weekLabel} (${tranche.daysCount} дн.)\n` +
+        `• *Сумма к выплате:* *${tranche.totalAmount.toLocaleString('ru-RU')} ₸*\n` +
+        (tranche.comment ? `• *Комментарий:* ${tranche.comment}\n` : '') +
+        `\n👉 Подтвердите перечисление средств:`;
+      const kb = { inline_keyboard: [[{ text: '💳 Выплатить транш', callback_data: `trip_tranche_pay_${tranche.id}` }]] };
+      for (const ca of chiefAccs) {
+        if (ca.telegramId) await sendTelegramMessage(ca.telegramId, msg, { parse_mode: 'Markdown', reply_markup: kb });
+      }
+      return { replyText: `✅ Недельный транш #${tranche.id} одобрен и передан Главному бухгалтеру.`, keyboard: getMenuKeyboard(user.role) };
+    }
+
+    if (tripTranchePayMatch) {
+      if (!isChiefAccountantUser(user) && user.role !== 'ADMIN') {
+        return { replyText: '', alertText: '⛔ Только Главный бухгалтер может подтвердить выплату транша.' };
+      }
+      if (tranche.status !== 'PAID') {
+        await prisma.tripWeeklyTranche.update({
+          where: { id: tranche.id },
+          data: { status: 'PAID', paidAt: new Date() },
+        });
+        const nextDaily = (Number(tranche.trip.dailyAllowanceTotal) || 0) + (Number(tranche.dailyAllowance) || 0);
+        const nextAccom = (Number(tranche.trip.accommodationCost) || 0) + (Number(tranche.accommodationCost) || 0);
+        const nextTrans = (Number(tranche.trip.transportCost) || 0) + (Number(tranche.otherExpenses) || 0);
+        const nextTotal = (Number(tranche.trip.totalBudget) || Number(tranche.trip.budget) || 0) + (Number(tranche.totalAmount) || 0);
+        await prisma.businessTrip.update({
+          where: { id: tranche.tripId },
+          data: {
+            dailyAllowanceTotal: nextDaily,
+            accommodationCost: nextAccom,
+            transportCost: nextTrans,
+            totalBudget: nextTotal,
+            budget: nextTotal,
+            ...(tranche.accommodationCost > 0 ? { requireAccommodation: true } : {}),
+          },
+        });
+      }
+      if (chatId && messageId) {
+        await editTelegramMessageText(
+          chatId,
+          messageId,
+          `💳✅ *Недельный транш #${tranche.id} ВЫПЛАЧЕН* (${tranche.totalAmount.toLocaleString('ru-RU')} ₸)\n• Командировка: #${tranche.tripId} (${tranche.trip.destination})\n• Период: ${tranche.weekLabel}${formatCompletedStamp(user)}`
+        );
+      }
+      if (tranche.requester?.telegramId) {
+        await sendTelegramMessage(
+          tranche.requester.telegramId,
+          `💳 *Недельный транш #${tranche.id} (${tranche.totalAmount.toLocaleString('ru-RU')} ₸) по командировке #${tranche.tripId} (${tranche.trip.destination}) выплачен!*\n• Период: ${tranche.weekLabel}`,
+          { parse_mode: 'Markdown' }
+        ).catch(() => {});
+      }
+      return { replyText: `💳 Выплата недельного транша #${tranche.id} подтверждена.`, keyboard: getMenuKeyboard(user.role) };
+    }
+
+    if (tripTrancheRejectMatch) {
+      if (!['ADMIN', 'CHIEF_ACCOUNTANT'].includes(user.role)) return { replyText: '', alertText: '⛔ Недостаточно прав.' };
+      await prisma.tripWeeklyTranche.update({ where: { id: tranche.id }, data: { status: 'REJECTED' } });
+      await notifyOtherDirectorsDecision(user, `Недельный транш №${tranche.id} (командировка #${tranche.tripId})`, 'отклонена');
+      if (chatId && messageId) {
+        await editTelegramMessageText(chatId, messageId, `❌ *Недельный транш #${tranche.id} отклонён*${formatCompletedStamp(user)}`);
+      }
+      if (tranche.requester?.telegramId) {
+        await sendTelegramMessage(
+          tranche.requester.telegramId,
+          `❌ Ваш запрос на недельный транш #${tranche.id} (${tranche.totalAmount.toLocaleString('ru-RU')} ₸) по командировке #${tranche.tripId} отклонён.`,
+          { parse_mode: 'Markdown' }
+        ).catch(() => {});
+      }
+      return { replyText: `❌ Недельный транш #${tranche.id} отклонён.`, keyboard: getMenuKeyboard(user.role) };
     }
   }
 

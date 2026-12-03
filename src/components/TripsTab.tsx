@@ -77,6 +77,17 @@ export default function TripsTab({ currentUser, projects, users }: any) {
   const [uploadingClosingAccomId, setUploadingClosingAccomId] = useState<number | null>(null);
 
   const [editingTrip, setEditingTrip] = useState<any>(null);
+  const [allowanceMode, setAllowanceMode] = useState<'FULL' | 'WEEKLY'>('FULL');
+
+  // Модальное окно «💵 Запросить транш на неделю (суточные + жилье)»
+  const [trancheModalTrip, setTrancheModalTrip] = useState<any>(null);
+  const [trancheWeekLabel, setTrancheWeekLabel] = useState('');
+  const [trancheDays, setTrancheDays] = useState('7');
+  const [trancheDailyAllowance, setTrancheDailyAllowance] = useState('');
+  const [trancheAccomCost, setTrancheAccomCost] = useState('');
+  const [trancheOtherCost, setTrancheOtherCost] = useState('');
+  const [trancheComment, setTrancheComment] = useState('');
+  const [isSubmittingTranche, setIsSubmittingTranche] = useState(false);
 
   // Модальное окно «Принять в работу» (Бухгалтерия: номера приказа/удостоверения + корректировка суточных/бюджета)
   const [inWorkTrip, setInWorkTrip] = useState<any>(null);
@@ -252,6 +263,17 @@ export default function TripsTab({ currentUser, projects, users }: any) {
     setTripDepartment(getDefaultDepartment(currentUser));
   }, [currentUser]);
 
+  useEffect(() => {
+    if (tripStart && tripEnd) {
+      const s = new Date(tripStart).getTime();
+      const e = new Date(tripEnd).getTime();
+      if (!isNaN(s) && !isNaN(e) && e >= s) {
+        const diffDays = Math.floor((e - s) / 86400000) + 1;
+        setAllowanceMode(diffDays > 7 ? 'WEEKLY' : 'FULL');
+      }
+    }
+  }, [tripStart, tripEnd]);
+
   const handleTripSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
@@ -289,6 +311,7 @@ export default function TripsTab({ currentUser, projects, users }: any) {
           accommodationCost: 0,
           projectId: tripProject || null,
           department: tripDepartment,
+          allowanceMode,
         }),
       });
       if (!res.ok) {
@@ -317,6 +340,7 @@ export default function TripsTab({ currentUser, projects, users }: any) {
       setTripTransitAmount('');
       setTripNeedsHousing(false);
       setTripProject('');
+      setAllowanceMode('FULL');
       setTripDepartment(
         currentUser?.role === 'MANAGER' && ['KIPIA', 'ELECTRIC'].includes(currentUser?.department || '')
           ? (currentUser.department as 'KIPIA' | 'ELECTRIC')
@@ -415,6 +439,82 @@ export default function TripsTab({ currentUser, projects, users }: any) {
       showToast('Ошибка при проверке или загрузке чека', 'error');
     } finally {
       setUploadingClosingAccomId(null);
+    }
+  };
+
+  const openTrancheModal = (t: any) => {
+    const pCount = Math.max(1, Array.isArray(t.participants) && t.participants.length > 0 ? t.participants.length : 1);
+    const rate = Number(t.dailyAllowanceRate) || rates.standardRate || 10000;
+    setTrancheModalTrip(t);
+    setTrancheDays('7');
+    setTrancheDailyAllowance(String(Math.round(rate * 7 * pCount * 100) / 100));
+    setTrancheAccomCost('');
+    setTrancheOtherCost('');
+    setTrancheComment('');
+    setTrancheWeekLabel('Неделя (7 дн.)');
+  };
+
+  const handleTrancheSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!trancheModalTrip || isSubmittingTranche) return;
+    setIsSubmittingTranche(true);
+    try {
+      const res = await fetch('/api/trips/tranche', {
+        method: 'POST',
+        headers: getAuthHeaders(),
+        body: JSON.stringify({
+          tripId: trancheModalTrip.id,
+          weekLabel: trancheWeekLabel.trim() || `Неделя (${trancheDays || 7} дн.)`,
+          daysCount: Number(trancheDays) || 7,
+          dailyAllowance: Number(trancheDailyAllowance) || 0,
+          accommodationCost: Number(trancheAccomCost) || 0,
+          otherExpenses: Number(trancheOtherCost) || 0,
+          comment: trancheComment.trim() || null,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        showToast(data.error || 'Не удалось создать недельный транш', 'error');
+        return;
+      }
+      showToast('✅ Запрос недельного транша отправлен Директору', 'success');
+      setTrancheModalTrip(null);
+      fetchData();
+    } catch {
+      showToast('Ошибка сети при создании транша', 'error');
+    } finally {
+      setIsSubmittingTranche(false);
+    }
+  };
+
+  const handleTrancheAction = async (trancheId: number, action: 'APPROVE' | 'PAY' | 'REJECT', amount: number) => {
+    const label =
+      action === 'APPROVE'
+        ? `одобрить недельный транш на ${formatMoney(amount)}`
+        : action === 'PAY'
+          ? `подтвердить выплату недельного транша ${formatMoney(amount)}`
+          : 'отклонить недельный транш';
+    if (!window.confirm(`Подтвердите действие: ${label}?`)) return;
+    const k = `tranche_${trancheId}_${action}`;
+    if (loadingKey === k) return;
+    setLoadingKey(k);
+    try {
+      const res = await fetch('/api/trips/tranche', {
+        method: 'PATCH',
+        headers: getAuthHeaders(),
+        body: JSON.stringify({ id: trancheId, action }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        showToast(data.error || 'Ошибка обновления транша', 'error');
+        return;
+      }
+      showToast(action === 'PAY' ? '💳 Транш выплачен и добавлен в бюджет командировки' : '✅ Статус транша обновлён', 'success');
+      fetchData();
+    } catch {
+      showToast('Ошибка сети', 'error');
+    } finally {
+      setLoadingKey(null);
     }
   };
 
@@ -528,20 +628,29 @@ export default function TripsTab({ currentUser, projects, users }: any) {
         headers: getAuthHeaders(),
         body: JSON.stringify({
           id: editingTrip.id,
-          employeeId: editingTrip.employeeId,
+          employeeId: Array.isArray(editingTrip.employeeIds) && editingTrip.employeeIds.length > 0 ? editingTrip.employeeIds[0] : editingTrip.employeeId,
+          ...(Array.isArray(editingTrip.employeeIds) && editingTrip.employeeIds.length > 0 ? { employeeIds: editingTrip.employeeIds } : {}),
           destination: editingTrip.destination,
           purpose: editingTrip.purpose,
           startDate: editingTrip.startDate,
           endDate: editingTrip.endDate,
-          orderNumber: editingTrip.orderNumber ?? null,
-          certificateNumber: editingTrip.certificateNumber ?? null,
-          dailyAllowanceTotal: Number(editingTrip.dailyAllowanceTotal) || 0,
-          transportCost: Number(editingTrip.transportCost) || 0,
-          accommodationCost: Number(editingTrip.accommodationCost) || 0,
-          ...(isAccountingOrAdmin && editingTrip.manualOverrideBudget !== undefined
-            ? { totalBudget: Number(editingTrip.manualOverrideBudget) }
-            : {}),
           projectId: editingTrip.projectId || null,
+          allowanceMode: editingTrip.allowanceMode || 'FULL',
+          ...(editingTrip.transportType ? { transportType: editingTrip.transportType } : {}),
+          ...(editingTrip.ticketAmount !== undefined ? { ticketAmount: Number(editingTrip.ticketAmount) || 0 } : {}),
+          ...(editingTrip.requireAccommodation !== undefined ? { requireAccommodation: Boolean(editingTrip.requireAccommodation) } : {}),
+          ...(isAccountingOrAdmin
+            ? {
+                orderNumber: editingTrip.orderNumber ?? null,
+                certificateNumber: editingTrip.certificateNumber ?? null,
+                dailyAllowanceTotal: Number(editingTrip.dailyAllowanceTotal) || 0,
+                transportCost: Number(editingTrip.transportCost) || 0,
+                accommodationCost: Number(editingTrip.accommodationCost) || 0,
+                ...(editingTrip.manualOverrideBudget !== undefined
+                  ? { totalBudget: Number(editingTrip.manualOverrideBudget) }
+                  : {}),
+              }
+            : {}),
           ...(currentUser?.role === 'ADMIN' ? { status: editingTrip.status, manualStatusOverride: true } : {}),
         }),
       });
@@ -793,6 +902,20 @@ export default function TripsTab({ currentUser, projects, users }: any) {
               </select>
             </div>
 
+            <div style={{ flex: '1 1 250px' }}>
+              <label style={{ display: 'block', fontSize: '0.75rem', color: 'var(--text-muted)', marginBottom: '4px' }}>
+                Расчет суточных
+              </label>
+              <select
+                className="form-select"
+                value={allowanceMode}
+                onChange={(e) => setAllowanceMode(e.target.value as 'FULL' | 'WEEKLY')}
+              >
+                <option value="FULL">Весь срок сразу</option>
+                <option value="WEEKLY">Еженедельно (по 7 дней — для длительных)</option>
+              </select>
+            </div>
+
             {(tripTransportMode === 'TRAIN' || tripTransportMode === 'PLANE') && (
               <>
                 <div style={{ flex: '1 1 150px' }}>
@@ -990,8 +1113,21 @@ export default function TripsTab({ currentUser, projects, users }: any) {
                   <div>
                     <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
                       <span style={{ fontWeight: 700, fontSize: '0.95rem', color: 'var(--text-primary)' }}>
-                        Командировка #{t.id} — {t.employee?.name}
+                        Командировка #{t.id} — {(() => {
+                          const pNames = Array.isArray(t.participants) && t.participants.length > 0
+                            ? t.participants.map((pt: any) => pt.employee?.name).filter(Boolean)
+                            : (t.employee?.name ? [t.employee.name] : []);
+                          if (pNames.length === 0) return 'Сотрудник';
+                          return pNames.length > 3
+                            ? `${pNames.slice(0, 3).join(', ')} + ещё ${pNames.length - 3} чел.`
+                            : pNames.join(', ');
+                        })()}
                       </span>
+                      {t.allowanceMode === 'WEEKLY' && (
+                        <span style={{ fontSize: '0.7rem', padding: '2px 7px', borderRadius: '6px', background: 'rgba(168, 85, 247, 0.16)', color: '#c084fc', fontWeight: 600 }}>
+                          📅 Понедельно (1-я нед.: {Math.min(7, t.daysCount || 1)} дн. из {t.daysCount || 1} дн.)
+                        </span>
+                      )}
                       <span style={{ fontSize: '0.72rem', padding: '2px 8px', borderRadius: '6px', background: t.department === 'KIPIA' ? 'rgba(14, 165, 233, 0.16)' : t.department === 'ELECTRIC' ? 'rgba(245, 158, 11, 0.16)' : 'rgba(100, 116, 139, 0.18)', color: t.department === 'KIPIA' ? '#38bdf8' : t.department === 'ELECTRIC' ? '#fbbf24' : '#cbd5e1', fontWeight: 600 }}>
                         {t.department === 'KIPIA' ? '🔧 КИПиА' : t.department === 'ELECTRIC' ? '⚡ Электрика' : '🏢 Общие'}
                       </span>
@@ -1260,11 +1396,35 @@ export default function TripsTab({ currentUser, projects, users }: any) {
                       </button>
                     )}
 
-                    {isAccountingOrAdmin && (
+                    {!['REJECTED', 'DOCS_SUBMITTED'].includes(t.status) &&
+                      (currentUser?.role === 'ADMIN' ||
+                        currentUser?.role === 'MANAGER' ||
+                        currentUser?.id === t.employeeId ||
+                        (Array.isArray(t.participants) && t.participants.some((pt: any) => pt.employeeId === currentUser?.id))) && (
+                      <button
+                        type="button"
+                        onClick={() => openTrancheModal(t)}
+                        className="inline-btn"
+                        style={{ background: 'rgba(16, 185, 129, 0.16)', color: '#34d399', border: '1px solid rgba(16, 185, 129, 0.35)', fontSize: '0.76rem', fontWeight: 600 }}
+                      >
+                        💵 Запросить транш на неделю (суточные + жилье)
+                      </button>
+                    )}
+
+                    {(isAccountingOrAdmin ||
+                      (currentUser?.role === 'MANAGER' &&
+                        (canApproveTripDepartment(currentUser, t.department) || currentUser?.id === t.employeeId) &&
+                        !['PAID', 'DOCS_SUBMITTED'].includes(t.status))) && (
                       <button
                         onClick={() =>
                           setEditingTrip({
                             ...t,
+                            employeeIds: Array.isArray(t.participants) && t.participants.length > 0
+                              ? t.participants.map((pt: any) => pt.employeeId)
+                              : [t.employeeId],
+                            allowanceMode: t.allowanceMode || 'FULL',
+                            ticketAmount: t.ticketAmount ?? 0,
+                            requireAccommodation: Boolean(t.requireAccommodation),
                             orderNumber: t.orderNumber || `${t.id}-л/с`,
                             certificateNumber: t.certificateNumber || String(t.id),
                             dailyAllowanceTotal: t.dailyAllowanceTotal ?? 0,
@@ -1273,12 +1433,15 @@ export default function TripsTab({ currentUser, projects, users }: any) {
                         }
                         className="inline-btn"
                         style={{ background: 'rgba(59, 130, 246, 0.14)', color: '#60a5fa', fontSize: '0.76rem' }}
-                        title="Редактировать номера документов, даты, маршрут и суммы"
+                        title="Редактировать данные командировки"
                       >
-                        ✏️ {['APPROVED_BY_DIRECTOR', 'DOCS_READY', 'PAID'].includes(t.status) ? 'Редактировать документы / данные' : 'Ред.'}
+                        ✏️ {isAccountingOrAdmin && ['APPROVED_BY_DIRECTOR', 'DOCS_READY', 'PAID'].includes(t.status) ? 'Редактировать документы / данные' : 'Редактировать'}
                       </button>
                     )}
                     {(currentUser?.role === 'ADMIN' ||
+                      (currentUser?.role === 'MANAGER' &&
+                        (canApproveTripDepartment(currentUser, t.department) || currentUser?.id === t.employeeId) &&
+                        !['PAID', 'DOCS_SUBMITTED'].includes(t.status)) ||
                       (currentUser?.id &&
                         currentUser.id === t.employeeId &&
                         ['PENDING_DEPARTMENT_HEAD', 'PENDING_APPROVAL', 'PENDING', 'PENDING_BUDGET', 'APPROVED_BY_DIRECTOR', 'REJECTED'].includes(t.status) &&
@@ -1294,6 +1457,79 @@ export default function TripsTab({ currentUser, projects, users }: any) {
                     )}
                   </div>
                 </div>
+
+                {/* Заявки на недельные транши */}
+                {Array.isArray(t.weeklyTranches) && t.weeklyTranches.length > 0 && (
+                  <div style={{ marginTop: '8px', padding: '10px 12px', borderRadius: '8px', background: 'rgba(16, 185, 129, 0.06)', border: '1px solid rgba(16, 185, 129, 0.25)', display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                    <div style={{ fontSize: '0.78rem', fontWeight: 700, color: '#34d399' }}>
+                      💵 Недельные транши ({t.weeklyTranches.length}):
+                    </div>
+                    {t.weeklyTranches.map((tr: any) => {
+                      const canSeeTrancheSum = isAccountingOrAdmin || currentUser?.role === 'MANAGER' || tr.requesterId === currentUser?.id;
+                      return (
+                        <div key={tr.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px', fontSize: '0.78rem', padding: '6px 8px', borderRadius: '6px', background: 'rgba(255,255,255,0.03)' }}>
+                          <div>
+                            <strong>{tr.weekLabel}</strong> ({tr.daysCount} дн.)
+                            {canSeeTrancheSum && (
+                              <> — <strong className="tabular-nums">{formatMoney(tr.totalAmount || 0)}</strong> (сут.: {formatMoney(tr.dailyAllowance || 0)}{tr.accommodationCost > 0 ? `, жильё: ${formatMoney(tr.accommodationCost)}` : ''}{tr.otherExpenses > 0 ? `, проч.: ${formatMoney(tr.otherExpenses)}` : ''})</>
+                            )}
+                            {tr.comment ? ` • ${tr.comment}` : ''}
+                            {tr.approvedByName && tr.directorApprovedAt && (
+                              <div style={{ fontSize: '0.7rem', color: '#34d399', fontWeight: 600, marginTop: '2px' }}>
+                                ✅ Утверждено: {formatDirectorSignature(tr.approvedByName)} ({formatShortDateTime(tr.directorApprovedAt)})
+                              </div>
+                            )}
+                          </div>
+                          <div style={{ display: 'flex', gap: '6px', alignItems: 'center', flexWrap: 'wrap' }}>
+                            <span style={{
+                              fontSize: '0.71rem',
+                              fontWeight: 700,
+                              padding: '2px 7px',
+                              borderRadius: '6px',
+                              background: tr.status === 'PAID' ? 'rgba(16,185,129,0.2)' : tr.status === 'APPROVED_BY_DIRECTOR' ? 'rgba(56,189,248,0.2)' : tr.status === 'REJECTED' ? 'rgba(239,68,68,0.2)' : 'rgba(245,158,11,0.2)',
+                              color: tr.status === 'PAID' ? '#10b981' : tr.status === 'APPROVED_BY_DIRECTOR' ? '#38bdf8' : tr.status === 'REJECTED' ? '#ef4444' : '#fbbf24',
+                            }}>
+                              {tr.status === 'PAID' ? '💳 ВЫПЛАЧЕНО' : tr.status === 'APPROVED_BY_DIRECTOR' ? '🟢 ОДОБРЕНО ДИРЕКТОРОМ' : tr.status === 'REJECTED' ? '❌ ОТКЛОНЕНО' : '⏳ ЖДЕТ ДИРЕКТОРА'}
+                            </span>
+                            {tr.status === 'PENDING_DIRECTOR' && currentUser?.role === 'ADMIN' && (
+                              <>
+                                <button
+                                  type="button"
+                                  disabled={loadingKey === `tranche_${tr.id}_APPROVE`}
+                                  onClick={() => handleTrancheAction(tr.id, 'APPROVE', tr.totalAmount)}
+                                  className="inline-btn"
+                                  style={{ background: '#10b981', color: '#fff', fontSize: '0.71rem', padding: '3px 8px' }}
+                                >
+                                  ✅ Одобрить транш
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={loadingKey === `tranche_${tr.id}_REJECT`}
+                                  onClick={() => handleTrancheAction(tr.id, 'REJECT', tr.totalAmount)}
+                                  className="inline-btn"
+                                  style={{ background: '#ef4444', color: '#fff', fontSize: '0.71rem', padding: '3px 8px' }}
+                                >
+                                  ❌
+                                </button>
+                              </>
+                            )}
+                            {tr.status === 'APPROVED_BY_DIRECTOR' && isChiefAccountantOrAdmin && (
+                              <button
+                                type="button"
+                                disabled={loadingKey === `tranche_${tr.id}_PAY`}
+                                onClick={() => handleTrancheAction(tr.id, 'PAY', tr.totalAmount)}
+                                className="inline-btn"
+                                style={{ background: '#10b981', color: '#fff', fontSize: '0.71rem', padding: '3px 8px', fontWeight: 600 }}
+                              >
+                                💳 Выплатить транш
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
 
                 {/* Заявки на проживание по факту */}
                 {Array.isArray(t.accommodationRequests) && t.accommodationRequests.length > 0 && (
@@ -1568,17 +1804,49 @@ export default function TripsTab({ currentUser, projects, users }: any) {
 
       {/* Модальное окно редактирования/корректировки командировки */}
       {editingTrip && (
-        <div style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, background: 'rgba(0,0,0,0.8)', display: 'flex', justifyContent: 'center', alignItems: 'center', zIndex: 1000 }}>
-          <div className="form-card" style={{ width: '440px', background: '#151b26' }}>
+        <div style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, background: 'rgba(0,0,0,0.8)', display: 'flex', justifyContent: 'center', alignItems: 'center', zIndex: 1000, padding: '16px' }}>
+          <div className="form-card" style={{ width: '500px', maxWidth: '100%', maxHeight: '90vh', overflowY: 'auto', background: '#151b26' }}>
             <h3 style={{ marginTop: 0, marginBottom: '15px' }}>Редактировать командировку #{editingTrip.id}</h3>
             <form onSubmit={handleEditSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
-              <select className="form-select" value={editingTrip.employeeId} onChange={(e) => setEditingTrip({ ...editingTrip, employeeId: e.target.value })} required>
-                {users.map((u: any) => (
-                  <option key={u.id} value={u.id}>
-                    {u.name}
-                  </option>
-                ))}
-              </select>
+              <div style={{ padding: '8px 10px', borderRadius: '8px', background: 'rgba(255,255,255,0.03)', border: '1px solid var(--border-color)' }}>
+                <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)', fontWeight: 600, marginBottom: '6px' }}>
+                  Участники командировки (Выбрано: {(editingTrip.employeeIds || []).length} чел.)
+                </div>
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', maxHeight: '120px', overflowY: 'auto' }}>
+                  {users.map((u: any) => {
+                    const checked = (editingTrip.employeeIds || []).includes(u.id);
+                    return (
+                      <label
+                        key={u.id}
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: '5px',
+                          fontSize: '0.76rem',
+                          padding: '3px 7px',
+                          borderRadius: '6px',
+                          cursor: 'pointer',
+                          background: checked ? 'rgba(59, 130, 246, 0.2)' : 'rgba(255,255,255,0.04)',
+                          border: checked ? '1px solid #3b82f6' : '1px solid rgba(255,255,255,0.08)',
+                        }}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={(e) => {
+                            const prev: number[] = editingTrip.employeeIds || [];
+                            const next = e.target.checked ? [...prev, u.id] : prev.filter((id) => id !== u.id);
+                            if (next.length > 0) {
+                              setEditingTrip({ ...editingTrip, employeeIds: next, employeeId: next[0] });
+                            }
+                          }}
+                        />
+                        {u.name}
+                      </label>
+                    );
+                  })}
+                </div>
+              </div>
               <input className="form-input" value={editingTrip.destination} onChange={(e) => setEditingTrip({ ...editingTrip, destination: e.target.value })} required />
               <input className="form-input" value={editingTrip.purpose} onChange={(e) => setEditingTrip({ ...editingTrip, purpose: e.target.value })} required />
 
@@ -1604,83 +1872,108 @@ export default function TripsTab({ currentUser, projects, users }: any) {
                 />
               </div>
 
-              <div style={{ display: 'flex', gap: '8px' }}>
-                <div style={{ flex: 1 }}>
-                  <label style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>Номер приказа</label>
+              {['TRAIN', 'PLANE'].includes(editingTrip.transportType || 'TRAIN') && (
+                <div>
+                  <label style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>Сумма билетов (₸)</label>
                   <input
                     className="form-input"
-                    placeholder="Напр.: 23-л/с"
-                    value={editingTrip.orderNumber ?? ''}
-                    onChange={(e) => setEditingTrip({ ...editingTrip, orderNumber: e.target.value })}
+                    type="number"
+                    step="0.01"
+                    min="0"
+                    value={editingTrip.ticketAmount ?? 0}
+                    onChange={(e) => setEditingTrip({ ...editingTrip, ticketAmount: e.target.value })}
                   />
                 </div>
-                <div style={{ flex: 1 }}>
-                  <label style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>Номер удостоверения</label>
-                  <input
-                    className="form-input"
-                    placeholder="Напр.: 23"
-                    value={editingTrip.certificateNumber ?? ''}
-                    onChange={(e) => setEditingTrip({ ...editingTrip, certificateNumber: e.target.value })}
-                  />
-                </div>
-              </div>
+              )}
 
-              <div style={{ display: 'flex', gap: '8px' }}>
-                <div style={{ flex: 1 }}>
-                  <label style={{ fontSize: '0.75rem', color: '#38bdf8' }}>Суточные (₸)</label>
-                  <input
-                    className="form-input"
-                    type="number"
-                    min="0"
-                    value={editingTrip.dailyAllowanceTotal ?? 0}
-                    onChange={(e) => {
-                      const d = e.target.value;
-                      const tot = (Number(d) || 0) + (Number(editingTrip.transportCost) || 0) + (Number(editingTrip.accommodationCost) || 0);
-                      setEditingTrip({ ...editingTrip, dailyAllowanceTotal: d, manualOverrideBudget: tot });
-                    }}
-                  />
-                </div>
-                <div style={{ flex: 1 }}>
-                  <label style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>Проезд (₸)</label>
-                  <input
-                    className="form-input"
-                    type="number"
-                    min="0"
-                    value={editingTrip.transportCost ?? 0}
-                    onChange={(e) => {
-                      const v = e.target.value;
-                      const tot = (Number(editingTrip.dailyAllowanceTotal) || 0) + (Number(v) || 0) + (Number(editingTrip.accommodationCost) || 0);
-                      setEditingTrip({ ...editingTrip, transportCost: v, manualOverrideBudget: tot });
-                    }}
-                  />
-                </div>
-                <div style={{ flex: 1 }}>
-                  <label style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>Проживание (₸)</label>
-                  <input
-                    className="form-input"
-                    type="number"
-                    min="0"
-                    value={editingTrip.accommodationCost ?? 0}
-                    onChange={(e) => {
-                      const v = e.target.value;
-                      const tot = (Number(editingTrip.dailyAllowanceTotal) || 0) + (Number(editingTrip.transportCost) || 0) + (Number(v) || 0);
-                      setEditingTrip({ ...editingTrip, accommodationCost: v, manualOverrideBudget: tot });
-                    }}
-                  />
-                </div>
-              </div>
+              <select
+                className="form-select"
+                value={editingTrip.allowanceMode || 'FULL'}
+                onChange={(e) => setEditingTrip({ ...editingTrip, allowanceMode: e.target.value })}
+              >
+                <option value="FULL">Расчет суточных: Весь срок сразу</option>
+                <option value="WEEKLY">Расчет суточных: Еженедельно (по 7 дней)</option>
+              </select>
 
               {isAccountingOrAdmin && (
-                <div>
-                  <label style={{ fontSize: '0.75rem', color: '#fbbf24' }}>Итоговая сумма (корректировка Бухгалтерии/Директора, ₸)</label>
-                  <input
-                    className="form-input"
-                    type="number"
-                    min="0"
-                    value={editingTrip.manualOverrideBudget ?? editingTrip.budget}
-                    onChange={(e) => setEditingTrip({ ...editingTrip, manualOverrideBudget: e.target.value })}
-                  />
-                </div>
+                <>
+                  <div style={{ display: 'flex', gap: '8px' }}>
+                    <div style={{ flex: 1 }}>
+                      <label style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>Номер приказа</label>
+                      <input
+                        className="form-input"
+                        placeholder="Напр.: 23-л/с"
+                        value={editingTrip.orderNumber ?? ''}
+                        onChange={(e) => setEditingTrip({ ...editingTrip, orderNumber: e.target.value })}
+                      />
+                    </div>
+                    <div style={{ flex: 1 }}>
+                      <label style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>Номер удостоверения</label>
+                      <input
+                        className="form-input"
+                        placeholder="Напр.: 23"
+                        value={editingTrip.certificateNumber ?? ''}
+                        onChange={(e) => setEditingTrip({ ...editingTrip, certificateNumber: e.target.value })}
+                      />
+                    </div>
+                  </div>
+
+                  <div style={{ display: 'flex', gap: '8px' }}>
+                    <div style={{ flex: 1 }}>
+                      <label style={{ fontSize: '0.75rem', color: '#38bdf8' }}>Суточные (₸)</label>
+                      <input
+                        className="form-input"
+                        type="number"
+                        min="0"
+                        value={editingTrip.dailyAllowanceTotal ?? 0}
+                        onChange={(e) => {
+                          const d = e.target.value;
+                          const tot = (Number(d) || 0) + (Number(editingTrip.transportCost) || 0) + (Number(editingTrip.accommodationCost) || 0);
+                          setEditingTrip({ ...editingTrip, dailyAllowanceTotal: d, manualOverrideBudget: tot });
+                        }}
+                      />
+                    </div>
+                    <div style={{ flex: 1 }}>
+                      <label style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>Проезд (₸)</label>
+                      <input
+                        className="form-input"
+                        type="number"
+                        min="0"
+                        value={editingTrip.transportCost ?? 0}
+                        onChange={(e) => {
+                          const v = e.target.value;
+                          const tot = (Number(editingTrip.dailyAllowanceTotal) || 0) + (Number(v) || 0) + (Number(editingTrip.accommodationCost) || 0);
+                          setEditingTrip({ ...editingTrip, transportCost: v, manualOverrideBudget: tot });
+                        }}
+                      />
+                    </div>
+                    <div style={{ flex: 1 }}>
+                      <label style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>Проживание (₸)</label>
+                      <input
+                        className="form-input"
+                        type="number"
+                        min="0"
+                        value={editingTrip.accommodationCost ?? 0}
+                        onChange={(e) => {
+                          const v = e.target.value;
+                          const tot = (Number(editingTrip.dailyAllowanceTotal) || 0) + (Number(editingTrip.transportCost) || 0) + (Number(v) || 0);
+                          setEditingTrip({ ...editingTrip, accommodationCost: v, manualOverrideBudget: tot });
+                        }}
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <label style={{ fontSize: '0.75rem', color: '#fbbf24' }}>Итоговая сумма (корректировка Бухгалтерии/Директора, ₸)</label>
+                    <input
+                      className="form-input"
+                      type="number"
+                      min="0"
+                      value={editingTrip.manualOverrideBudget ?? editingTrip.budget}
+                      onChange={(e) => setEditingTrip({ ...editingTrip, manualOverrideBudget: e.target.value })}
+                    />
+                  </div>
+                </>
               )}
 
               <select className="form-select" value={editingTrip.projectId || ''} onChange={(e) => setEditingTrip({ ...editingTrip, projectId: e.target.value })}>
@@ -2013,6 +2306,101 @@ export default function TripsTab({ currentUser, projects, users }: any) {
           </div>
         );
       })()}
+
+      {trancheModalTrip && (
+        <div style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, background: 'rgba(0,0,0,0.8)', display: 'flex', justifyContent: 'center', alignItems: 'center', zIndex: 1000, padding: '16px' }}>
+          <div className="form-card" style={{ width: '480px', maxWidth: '100%', background: '#151b26' }}>
+            <h3 style={{ marginTop: 0, marginBottom: '6px' }}>💵 Запросить транш на неделю</h3>
+            <p style={{ fontSize: '0.82rem', color: 'var(--text-muted)', marginTop: 0, marginBottom: '12px' }}>
+              Командировка #{trancheModalTrip.id} • {trancheModalTrip.destination}
+            </p>
+            <form onSubmit={handleTrancheSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+              <div style={{ display: 'flex', gap: '8px' }}>
+                <div style={{ flex: 2 }}>
+                  <label style={{ display: 'block', fontSize: '0.75rem', color: 'var(--text-muted)', marginBottom: '4px' }}>Период недели *</label>
+                  <input
+                    className="form-input"
+                    placeholder="Напр.: с 13.12 по 19.12 — 7 дн."
+                    value={trancheWeekLabel}
+                    onChange={(e) => setTrancheWeekLabel(e.target.value)}
+                    required
+                  />
+                </div>
+                <div style={{ flex: 1 }}>
+                  <label style={{ display: 'block', fontSize: '0.75rem', color: 'var(--text-muted)', marginBottom: '4px' }}>Дней *</label>
+                  <input
+                    className="form-input"
+                    type="number"
+                    min="1"
+                    value={trancheDays}
+                    onChange={(e) => {
+                      const d = e.target.value;
+                      setTrancheDays(d);
+                      const pCount = Math.max(1, Array.isArray(trancheModalTrip.participants) && trancheModalTrip.participants.length > 0 ? trancheModalTrip.participants.length : 1);
+                      const rate = Number(trancheModalTrip.dailyAllowanceRate) || rates.standardRate || 10000;
+                      const numD = Math.max(1, Number(d) || 0);
+                      setTrancheDailyAllowance(String(Math.round(rate * numD * pCount * 100) / 100));
+                    }}
+                    required
+                  />
+                </div>
+              </div>
+              <div>
+                <label style={{ display: 'block', fontSize: '0.75rem', color: '#38bdf8', marginBottom: '4px' }}>Суточные на группу (₸)</label>
+                <input
+                  className="form-input"
+                  type="number"
+                  step="0.01"
+                  min="0"
+                  value={trancheDailyAllowance}
+                  onChange={(e) => setTrancheDailyAllowance(e.target.value)}
+                />
+              </div>
+              <div style={{ display: 'flex', gap: '8px' }}>
+                <div style={{ flex: 1 }}>
+                  <label style={{ display: 'block', fontSize: '0.75rem', color: 'var(--text-muted)', marginBottom: '4px' }}>Проживание / аренда (₸)</label>
+                  <input
+                    className="form-input"
+                    type="number"
+                    step="0.01"
+                    min="0"
+                    placeholder="0"
+                    value={trancheAccomCost}
+                    onChange={(e) => setTrancheAccomCost(e.target.value)}
+                  />
+                </div>
+                <div style={{ flex: 1 }}>
+                  <label style={{ display: 'block', fontSize: '0.75rem', color: 'var(--text-muted)', marginBottom: '4px' }}>Прочие расходы (₸)</label>
+                  <input
+                    className="form-input"
+                    type="number"
+                    step="0.01"
+                    min="0"
+                    placeholder="0"
+                    value={trancheOtherCost}
+                    onChange={(e) => setTrancheOtherCost(e.target.value)}
+                  />
+                </div>
+              </div>
+              <input
+                className="form-input"
+                placeholder="Комментарий (квартира, детали)"
+                value={trancheComment}
+                onChange={(e) => setTrancheComment(e.target.value)}
+              />
+              <div style={{ fontSize: '0.84rem', fontWeight: 700, color: '#34d399' }}>
+                Итого к выдаче: {formatMoney((Number(trancheDailyAllowance) || 0) + (Number(trancheAccomCost) || 0) + (Number(trancheOtherCost) || 0))}
+              </div>
+              <div style={{ display: 'flex', gap: '10px', marginTop: '6px' }}>
+                <button type="button" className="inline-btn" onClick={() => setTrancheModalTrip(null)}>Отмена</button>
+                <button type="submit" disabled={isSubmittingTranche} className="btn-submit" style={{ background: '#10b981', color: '#fff' }}>
+                  {isSubmittingTranche ? '⏳ Отправка...' : '💵 Отправить Директору'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
 
       {accomModalTrip && (
         <div style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, background: 'rgba(0,0,0,0.8)', display: 'flex', justifyContent: 'center', alignItems: 'center', zIndex: 1000, padding: '16px' }}>

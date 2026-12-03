@@ -29,6 +29,7 @@ model User {
   businessTrips    BusinessTrip[]
   tripParticipations TripParticipant[]
   tripAccommodations TripAccommodationRequest[]
+  tripTranches       TripWeeklyTranche[]        @relation("TripTrancheRequester")
   heldTools        Tool[]
   toolLogs         ToolLog[]
   auditLogs        AuditLog[]
@@ -242,6 +243,7 @@ model BusinessTrip {
   startDate           DateTime
   endDate             DateTime
   tripType            String   @default("KZ") // "KZ" | "ABROAD"
+  allowanceMode       String   @default("FULL") // "FULL" | "WEEKLY"
   daysCount           Int      @default(1)
   dailyAllowanceRate  Float    @default(10000)
   dailyAllowanceTotal Float    @default(0)
@@ -277,6 +279,7 @@ model BusinessTrip {
   transitAmount          Float    @default(0) // Сумма на проезд (Такси / Автобус)
   participants           TripParticipant[]
   accommodationRequests  TripAccommodationRequest[]
+  weeklyTranches         TripWeeklyTranche[]
   createdAt              DateTime @default(now())
   updatedAt              DateTime @updatedAt
 }
@@ -308,6 +311,27 @@ model TripAccommodationRequest {
   directorApprovedAt DateTime?
   approvedById       Int?         // ID директора, утвердившего проживание
   approvedByName     String?      // Полное ФИО утвердившего директора
+  paidAt             DateTime?
+  createdAt          DateTime     @default(now())
+}
+
+model TripWeeklyTranche {
+  id                 Int          @id @default(autoincrement())
+  tripId             Int
+  trip               BusinessTrip @relation(fields: [tripId], references: [id], onDelete: Cascade)
+  requesterId        Int
+  requester          User         @relation("TripTrancheRequester", fields: [requesterId], references: [id], onDelete: Cascade)
+  weekLabel          String
+  daysCount          Int          @default(7)
+  dailyAllowance     Float        @default(0)
+  accommodationCost  Float        @default(0)
+  otherExpenses      Float        @default(0)
+  totalAmount        Float        @default(0)
+  comment            String?
+  status             String       @default("PENDING_DIRECTOR") // PENDING_DIRECTOR | APPROVED_BY_DIRECTOR | PAID | REJECTED
+  approvedById       Int?
+  approvedByName     String?
+  directorApprovedAt DateTime?
   paidAt             DateTime?
   createdAt          DateTime     @default(now())
 }
@@ -411,6 +435,25 @@ model SaleOrderItem {
 
   createdAt   DateTime  @default(now())
   updatedAt   DateTime  @updatedAt
+}
+
+model ProductCatalog {
+  id          Int      @id @default(autoincrement())
+  brand       String   @default("ONKA")
+  category    String?
+  article     String
+  oldArticle  String?
+  model       String?
+  name        String
+  description String?
+  unit        String   @default("шт")
+  price       Float    @default(0)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@unique([brand, article])
+  @@index([article])
+  @@index([oldArticle])
 }
 
 

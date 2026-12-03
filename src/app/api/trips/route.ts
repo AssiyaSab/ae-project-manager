@@ -103,11 +103,15 @@ export async function GET(request: Request) {
         employee: true,
         project: true,
         participants: {
-          include: { employee: { select: { id: true, name: true, role: true } } },
+          include: { employee: { select: { id: true, name: true, role: true, title: true } } },
           orderBy: { id: 'asc' },
         },
         accommodationRequests: {
           include: { employee: { select: { id: true, name: true } } },
+          orderBy: { createdAt: 'desc' },
+        },
+        weeklyTranches: {
+          include: { requester: { select: { id: true, name: true } } },
           orderBy: { createdAt: 'desc' },
         },
       },
@@ -169,6 +173,7 @@ export async function POST(request: Request) {
       ticketAmount,
       ticketFileUrls,
       transitAmount,
+      allowanceMode,
     } = body;
     let { employeeId } = body;
 
@@ -206,6 +211,7 @@ export async function POST(request: Request) {
       ? Number(transportCost)
       : (isTicketTransport ? effTicketAmount : effTransitAmount);
 
+    const effAllowanceMode = allowanceMode === 'WEEKLY' ? 'WEEKLY' : 'FULL';
     const rates = await getTripRatesFromDb();
     let groupDailyTotal = 0;
     for (const empId of targetEmployeeIds) {
@@ -218,7 +224,8 @@ export async function POST(request: Request) {
         transportCost: 0,
         accommodationCost: 0,
       });
-      groupDailyTotal += empCalc.dailyAllowanceTotal;
+      const paidDays = effAllowanceMode === 'WEEKLY' ? Math.min(7, empCalc.daysCount) : empCalc.daysCount;
+      groupDailyTotal += empCalc.dailyAllowanceRate * paidDays;
     }
     const calc = calculateTripBudget({
       startDate,
@@ -255,6 +262,7 @@ export async function POST(request: Request) {
         startDate: new Date(startDate),
         endDate: new Date(endDate),
         tripType: calc.tripType,
+        allowanceMode: effAllowanceMode,
         daysCount: calc.daysCount,
         dailyAllowanceRate: calc.dailyAllowanceRate,
         dailyAllowanceTotal: groupDailyTotal,
@@ -285,8 +293,9 @@ export async function POST(request: Request) {
       include: {
         employee: true,
         project: true,
-        participants: { include: { employee: { select: { id: true, name: true, role: true } } } },
+        participants: { include: { employee: { select: { id: true, name: true, role: true, title: true } } } },
         accommodationRequests: { include: { employee: { select: { id: true, name: true } } } },
+        weeklyTranches: { include: { requester: { select: { id: true, name: true } } } },
       }
     });
 
@@ -445,6 +454,8 @@ export async function PATCH(request: Request) {
       ticketAmount,
       ticketFileUrls,
       transitAmount,
+      allowanceMode,
+      employeeIds,
     } = body;
     
     if (!id) {
@@ -521,24 +532,62 @@ export async function PATCH(request: Request) {
     if (startDate !== undefined) data.startDate = new Date(startDate);
     if (endDate !== undefined) data.endDate = new Date(endDate);
     if (projectId !== undefined) data.projectId = projectId ? Number(projectId) : null;
+    if (allowanceMode !== undefined) data.allowanceMode = allowanceMode === 'WEEKLY' ? 'WEEKLY' : 'FULL';
+
+    const existingWithParticipants = await prisma.businessTrip.findUnique({
+      where: { id: Number(id) },
+      include: { participants: true },
+    });
+    const nextEmployeeIds: number[] =
+      Array.isArray(employeeIds) && employeeIds.length > 0
+        ? Array.from(new Set(employeeIds.map((x: any) => Number(x)).filter((n: number) => n > 0)))
+        : (existingWithParticipants?.participants?.length
+            ? existingWithParticipants.participants.map((p) => p.employeeId)
+            : [employeeId !== undefined ? Number(employeeId) : existing.employeeId]);
+
+    if (Array.isArray(employeeIds) && nextEmployeeIds.length > 0) {
+      data.employeeId = nextEmployeeIds[0];
+      data.groupId = nextEmployeeIds.length > 1 ? (existing.groupId || `GRP-${Date.now()}`) : null;
+      await prisma.tripParticipant.deleteMany({ where: { tripId: existing.id } });
+      await prisma.tripParticipant.createMany({
+        data: nextEmployeeIds.map((empId) => ({ tripId: existing.id, employeeId: empId })),
+      });
+    }
 
     if (
       employeeId !== undefined ||
+      Array.isArray(employeeIds) ||
+      allowanceMode !== undefined ||
       startDate !== undefined ||
       endDate !== undefined ||
       transportCost !== undefined ||
       accommodationCost !== undefined
     ) {
-      const targetEmployeeId = employeeId !== undefined ? Number(employeeId) : existing.employeeId;
-      const targetEmployee = await prisma.user.findUnique({
-        where: { id: targetEmployeeId },
-        select: { name: true },
+      const targetEmployees = await prisma.user.findMany({
+        where: { id: { in: nextEmployeeIds } },
+        select: { id: true, name: true },
       });
+      const primaryEmployee = targetEmployees.find((e) => e.id === nextEmployeeIds[0]) || targetEmployees[0];
       const rates = await getTripRatesFromDb();
+      const effMode = (data.allowanceMode ?? existing.allowanceMode) === 'WEEKLY' ? 'WEEKLY' : 'FULL';
+      let groupDailyTotal = 0;
+      for (const empId of nextEmployeeIds) {
+        const empObj = targetEmployees.find((e) => e.id === empId);
+        const empCalc = calculateTripBudget({
+          startDate: startDate ?? existing.startDate,
+          endDate: endDate ?? existing.endDate,
+          employeeName: empObj?.name,
+          rates,
+          transportCost: 0,
+          accommodationCost: 0,
+        });
+        const paidDays = effMode === 'WEEKLY' ? Math.min(7, empCalc.daysCount) : empCalc.daysCount;
+        groupDailyTotal += empCalc.dailyAllowanceRate * paidDays;
+      }
       const calc = calculateTripBudget({
         startDate: startDate ?? existing.startDate,
         endDate: endDate ?? existing.endDate,
-        employeeName: targetEmployee?.name,
+        employeeName: primaryEmployee?.name,
         rates,
         transportCost: transportCost !== undefined ? transportCost : existing.transportCost,
         accommodationCost: accommodationCost !== undefined ? accommodationCost : existing.accommodationCost,
@@ -546,11 +595,11 @@ export async function PATCH(request: Request) {
       data.tripType = calc.tripType;
       data.daysCount = calc.daysCount;
       data.dailyAllowanceRate = calc.dailyAllowanceRate;
-      data.dailyAllowanceTotal = calc.dailyAllowanceTotal;
+      data.dailyAllowanceTotal = groupDailyTotal;
       data.transportCost = calc.transportCost;
       data.accommodationCost = calc.accommodationCost;
-      data.totalBudget = calc.totalBudget;
-      data.budget = calc.totalBudget;
+      data.totalBudget = groupDailyTotal + calc.transportCost + calc.accommodationCost;
+      data.budget = data.totalBudget;
     }
 
     const isAccountingOrAdmin = ['ADMIN', 'CHIEF_ACCOUNTANT', 'ACCOUNTANT'].includes(user.role);
@@ -569,6 +618,29 @@ export async function PATCH(request: Request) {
     if (status === 'APPROVED_BY_DIRECTOR' && existing.status !== 'PENDING_DEPARTMENT_HEAD' && user.role !== 'ADMIN') {
       return NextResponse.json({ error: 'Только Директор может одобрить командировку' }, { status: 403 });
     }
+    const isManagerForTrip =
+      user.role === 'MANAGER' &&
+      (canApproveTripDepartment(user as any, existing.department) || existing.employeeId === user.id);
+    if (
+      isManagerForTrip &&
+      ['PAID', 'DOCS_SUBMITTED'].includes(existing.status) &&
+      (destination !== undefined ||
+        purpose !== undefined ||
+        startDate !== undefined ||
+        endDate !== undefined ||
+        Array.isArray(employeeIds) ||
+        employeeId !== undefined ||
+        ticketAmount !== undefined ||
+        ticketFileUrls !== undefined ||
+        transitAmount !== undefined ||
+        transportType !== undefined)
+    ) {
+      return NextResponse.json(
+        { error: 'Редактирование командировки руководителем доступно только до её оплаты' },
+        { status: 403 }
+      );
+    }
+
     if (status === 'DOCS_READY' && !isAccountingOrAdmin) {
       return NextResponse.json({ error: 'Только бухгалтерия может принять командировку в работу и сформировать документы' }, { status: 403 });
     }
@@ -815,10 +887,14 @@ export async function DELETE(request: Request) {
       'REJECTED',
     ];
     const canAuthorDelete = isAuthor && authorDeletableStatuses.includes(existing.status) && !existing.orderNumber;
+    const canManagerDelete =
+      user.role === 'MANAGER' &&
+      (canApproveTripDepartment(user as any, existing.department) || existing.employeeId === user.id) &&
+      !['PAID', 'DOCS_SUBMITTED'].includes(existing.status);
 
-    if (user.role !== 'ADMIN' && !canAuthorDelete) {
+    if (user.role !== 'ADMIN' && !canAuthorDelete && !canManagerDelete) {
       return NextResponse.json(
-        { error: 'Удалить командировку может только Директор или её автор до выпуска приказа и оплаты' },
+        { error: 'Удалить командировку может только Директор, руководитель направления (до оплаты) или автор до выпуска приказа' },
         { status: 403 }
       );
     }
