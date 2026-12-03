@@ -461,7 +461,11 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
     const key = actionKey || `pur_${id}_${status}`;
     if (loadingKey === key) return;
 
-    const isFieldOnlyUpdate = key.startsWith('poa_') || key.startsWith('edo_addr_');
+    const isFieldOnlyUpdate =
+      key.startsWith('poa_') ||
+      key.startsWith('edo_addr_') ||
+      key.startsWith('edo_email_') ||
+      key.startsWith('delivery_date_');
     if (!isFieldOnlyUpdate && !extraData?.skipConfirm) {
       const statusLabels: Record<string, string> = {
         IN_SUPPLY: 'взять заявку в работу снабжения',
@@ -492,7 +496,7 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
           'x-auth-password': pass || '', 
           'x-auth-login': localStorage.getItem('ae_auth_login') || '' 
         },
-        body: JSON.stringify({ id, status, ...extraData })
+        body: JSON.stringify({ id, ...(isFieldOnlyUpdate ? {} : { status }), ...extraData })
       });
       const data = await res.json();
       if (!res.ok) {

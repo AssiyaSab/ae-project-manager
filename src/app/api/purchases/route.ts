@@ -845,9 +845,43 @@ export async function PATCH(request: Request) {
       }
     }
 
+    const getPurchaseStageRank = (st: string): number => {
+      switch (st) {
+        case 'PENDING_DEPARTMENT_HEAD': return 0;
+        case 'NEW':
+        case 'PENDING_APPROVAL':
+        case 'PENDING': return 1;
+        case 'IN_SUPPLY':
+        case 'IN_PROCUREMENT': return 2;
+        case 'PENDING_PAYMENT_APPROVAL': return 3;
+        case 'APPROVED_FOR_PAYMENT':
+        case 'APPROVED': return 4;
+        case 'PAID':
+        case 'PAID_AND_ORDERED':
+        case 'IN_PRODUCTION':
+        case 'ON_ORDER':
+        case 'POA_ISSUED':
+        case 'AWAITING_ACT': return 5;
+        case 'IN_TRANSIT':
+        case 'PARTIALLY_DELIVERED': return 6;
+        case 'DELIVERED':
+        case 'COMPLETED': return 7;
+        default: return -1;
+      }
+    };
+
+    const currentRank = getPurchaseStageRank(currentPurchase.status);
+    const targetRank = status ? getPurchaseStageRank(status) : -1;
+
     // Security check: Strict role enforcement per lifecycle stage
     const isAdminManualOverride = user.role === 'ADMIN' && Boolean(body.manualStatusOverride);
     if (status && status !== currentPurchase.status && !isAdminManualOverride) {
+      if (targetRank >= 0 && currentRank >= 0 && targetRank < currentRank) {
+        return NextResponse.json(
+          { error: 'Заявка уже перешла на следующий этап. Обновите страницу.' },
+          { status: 409 }
+        );
+      }
       const isDeptTransition =
         currentPurchase.status === 'PENDING_DEPARTMENT_HEAD' &&
         ['IN_SUPPLY', 'PENDING_PAYMENT_APPROVAL', 'REJECTED'].includes(status);
@@ -971,33 +1005,6 @@ export async function PATCH(request: Request) {
     if (poaIsEdo !== undefined) data.poaIsEdo = Boolean(poaIsEdo);
     if (deliveryNoteUrl !== undefined) data.deliveryNoteUrl = deliveryNoteUrl;
 
-    const getPurchaseStageRank = (st: string): number => {
-      switch (st) {
-        case 'PENDING_DEPARTMENT_HEAD': return 0;
-        case 'NEW':
-        case 'PENDING_APPROVAL':
-        case 'PENDING': return 1;
-        case 'IN_SUPPLY':
-        case 'IN_PROCUREMENT': return 2;
-        case 'PENDING_PAYMENT_APPROVAL': return 3;
-        case 'APPROVED_FOR_PAYMENT':
-        case 'APPROVED': return 4;
-        case 'PAID':
-        case 'PAID_AND_ORDERED':
-        case 'IN_PRODUCTION':
-        case 'ON_ORDER':
-        case 'POA_ISSUED':
-        case 'AWAITING_ACT': return 5;
-        case 'IN_TRANSIT':
-        case 'PARTIALLY_DELIVERED': return 6;
-        case 'DELIVERED':
-        case 'COMPLETED': return 7;
-        default: return -1;
-      }
-    };
-
-    const currentRank = getPurchaseStageRank(currentPurchase.status);
-    const targetRank = status ? getPurchaseStageRank(status) : -1;
     const isAdminRollback = isAdminManualOverride && status !== undefined && status !== currentPurchase.status && targetRank >= 0 && currentRank >= 0 && targetRank < currentRank;
 
     if (isAdminRollback) {
