@@ -718,7 +718,7 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
         },
         body: JSON.stringify({
           id: poaModalPurchase.id,
-          status: 'POA_ISSUED',
+          status: poaModalPurchase.status === 'APPROVED_FOR_PAYMENT' ? 'APPROVED_FOR_PAYMENT' : 'POA_ISSUED',
           poaNumber: poaNumber.trim(),
           poaDate: poaDate || null,
           poaIssuedTo: poaIssuedTo.trim(),
@@ -2848,6 +2848,21 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
                           📑 Доверенность Д-1
                         </button>
                       )}
+                      {!p.isService &&
+                        !p.poaFileUrl &&
+                        ['ACCOUNTANT', 'CHIEF_ACCOUNTANT'].includes(role) &&
+                        currentUser?.id !== p.requesterId &&
+                        ['APPROVED_FOR_PAYMENT', 'PAID_AND_ORDERED', 'PAID', 'IN_PRODUCTION', 'ON_ORDER', 'POA_ISSUED', 'IN_TRANSIT', 'PARTIALLY_DELIVERED', 'DELIVERED', 'COMPLETED'].includes(p.status) && (
+                        <button
+                          type="button"
+                          onClick={() => openPoaModal(p)}
+                          className="inline-btn"
+                          style={{ background: 'rgba(139, 92, 246, 0.2)', color: '#c4b5fd', border: '1px solid rgba(139, 92, 246, 0.4)', fontSize: '0.73rem', padding: '3px 8px' }}
+                          title="Оформить доверенность формы Д-1"
+                        >
+                          📑 {p.poaNumber ? `Доверенность Д-1 №${p.poaNumber}` : 'Оформить Д-1'}
+                        </button>
+                      )}
 
                       {(p.waybills && p.waybills.length > 0) ? (
                         p.waybills.map((wb: any, idx: number) => (
@@ -3030,7 +3045,7 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
                         const isAwaitingPoa =
                           !p.isService &&
                           !p.poaNumber &&
-                          ['PAID_AND_ORDERED', 'PAID', 'IN_PRODUCTION', 'ON_ORDER', 'IN_TRANSIT', 'PARTIALLY_DELIVERED'].includes(p.status);
+                          ['APPROVED_FOR_PAYMENT', 'PAID_AND_ORDERED', 'PAID', 'IN_PRODUCTION', 'ON_ORDER', 'IN_TRANSIT', 'PARTIALLY_DELIVERED', 'DELIVERED'].includes(p.status);
 
                         if (isAwaitingPoa && canIssuePoa) {
                           return (
