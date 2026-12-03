@@ -3,6 +3,7 @@ import { prisma } from '@/lib/db';
 import { validateAuth, createAuditLog, isChiefAccountantUser } from '@/lib/auth';
 import { sendTelegramMessage } from '@/lib/telegram';
 import { createOrUpdatePaymentTask, completePaymentTask } from '@/lib/supply-tasks';
+import { generateAndSaveStampedInvoice } from '@/lib/stampedInvoice';
 import { reconcileProjectEstimate } from '@/lib/estimateReconcile';
 import { parseMoney, formatMoney } from '@/lib/formatters';
 
@@ -174,6 +175,7 @@ export async function PATCH(request: Request) {
         data: { status: 'APPROVED_FOR_PAYMENT' },
         include: { items: true },
       });
+      await generateAndSaveStampedInvoice(updated.id, 'subinvoice').catch(() => null);
 
       await createOrUpdatePaymentTask(invoice.purchaseId);
 
@@ -218,6 +220,7 @@ export async function PATCH(request: Request) {
         data: { status: 'PAID', paidAt: new Date() },
         include: { items: true },
       });
+      await generateAndSaveStampedInvoice(updated.id, 'subinvoice').catch(() => null);
 
       await prisma.purchaseItem.updateMany({
         where: { invoiceId: invoice.id },

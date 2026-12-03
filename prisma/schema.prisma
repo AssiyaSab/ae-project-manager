@@ -110,6 +110,7 @@ model PurchaseRequest {
   supplyComment        String?   // Комментарий / условия доставки
   invoiceComment       String?   // Комментарий к основному счету
   invoiceFileUrl       String?   // Ссылка / скан счета на оплату от поставщика
+  stampedFileUrl       String?   // Кэшированный PDF со штампами в Vercel Blob
   supplyUserId         Int?
   supplyUser           User?     @relation("SupplyAssigned", fields: [supplyUserId], references: [id])
   isDirectByManager    Boolean   @default(false) // Подано Руководителем напрямую со счетом (минуя снабжение)
@@ -185,6 +186,7 @@ model PurchaseInvoice {
   invoiceNumber String?
   amount        Float           @default(0)
   fileUrl       String?
+  stampedFileUrl String?        // Кэшированный PDF со штампами в Vercel Blob
   status        String          @default("PENDING_APPROVAL") // PENDING_APPROVAL | APPROVED_FOR_PAYMENT | PAID | REJECTED
   readinessType String          @default("IN_STOCK") // IN_STOCK | IN_PRODUCTION | ON_ORDER
   comment       String?         // Текстовый комментарий к счету

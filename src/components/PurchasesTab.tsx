@@ -2801,14 +2801,15 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
                                   const rawInvUrl = p.invoiceFileUrl.startsWith('data:')
                                     ? `/api/purchases/invoice-file?id=${p.id}`
                                     : formatTelegramOrFileUrl(p.invoiceFileUrl);
+                                  const cachedStamped = isDirectorApproved && p.stampedFileUrl ? p.stampedFileUrl : null;
                                   setPreviewFile({
-                                    url: isDirectorApproved ? `/api/purchases/invoice-stamped/${p.id}` : rawInvUrl,
-                                    downloadUrl: isDirectorApproved ? `/api/purchases/invoice-stamped/${p.id}` : undefined,
+                                    url: cachedStamped || (isDirectorApproved ? `/api/purchases/invoice-stamped/${p.id}` : rawInvUrl),
+                                    downloadUrl: cachedStamped || (isDirectorApproved ? `/api/purchases/invoice-stamped/${p.id}` : undefined),
                                     fallbackUrl: rawInvUrl,
                                     title: `📄 Счет поставщика (Заявка #${p.id})`,
-                                  approvalStamp: isDirectorApproved
+                                  approvalStamp: isDirectorApproved && !cachedStamped
                                     ? {
-                                        approvedBy: 'Быкаев К.Ж.',
+                                        approvedBy: p.approvedByName || 'Быкаев К.Ж.',
                                         date: formatDate(p.approvedAt || p.paidAt || p.updatedAt || p.createdAt),
                                         projectName: p.project?.name || undefined,
                                         poaEmployeeName: p.isService ? null : (p.poaEmployeeName || null),
@@ -3290,24 +3291,26 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
                                     return (
                                       <button
                                         type="button"
-                                        onClick={() => setPreviewFile({
-                                          url: isInvApproved
-                                            ? `/api/purchases/invoice-stamped/${inv.id}?kind=subinvoice`
-                                            : formatTelegramOrFileUrl(inv.fileUrl),
-                                          downloadUrl: isInvApproved ? `/api/purchases/invoice-stamped/${inv.id}?kind=subinvoice` : undefined,
-                                          fallbackUrl: formatTelegramOrFileUrl(inv.fileUrl),
-                                          title: `📄 Счет №${inv.invoiceNumber || inv.id} (${inv.supplierName || 'Поставщик'})`,
-                                          approvalStamp: isInvApproved
-                                            ? {
-                                                approvedBy: 'Быкаев К.Ж.',
+                                        onClick={() => {
+                                          const rawSubUrl = formatTelegramOrFileUrl(inv.fileUrl);
+                                          const cachedSubStamped = isInvApproved && inv.stampedFileUrl ? inv.stampedFileUrl : null;
+                                          setPreviewFile({
+                                            url: cachedSubStamped || (isInvApproved ? `/api/purchases/invoice-stamped/${inv.id}?kind=subinvoice` : rawSubUrl),
+                                            downloadUrl: cachedSubStamped || (isInvApproved ? `/api/purchases/invoice-stamped/${inv.id}?kind=subinvoice` : undefined),
+                                            fallbackUrl: rawSubUrl,
+                                            title: `📄 Счет №${inv.invoiceNumber || inv.id} (${inv.supplierName || 'Поставщик'})`,
+                                            approvalStamp: isInvApproved && !cachedSubStamped
+                                              ? {
+                                                  approvedBy: p.approvedByName || 'Быкаев К.Ж.',
                                                 date: formatDate(inv.paidAt || inv.updatedAt || inv.createdAt),
                                                 projectName: p.project?.name || undefined,
                                                 poaEmployeeName: p.poaEmployeeName || null,
                                                 poaDeliveryMethod: p.poaDeliveryMethod || null,
                                                 supplierEdoAddress: p.supplierEdoAddress || null,
                                               }
-                                            : null,
-                                        })}
+                                              : null,
+                                          });
+                                        }}
                                         className="inline-btn"
                                         style={{ marginLeft: '10px', color: '#38bdf8', background: 'rgba(56, 189, 248, 0.12)', fontSize: '0.72rem', padding: '2px 7px' }}
                                       >

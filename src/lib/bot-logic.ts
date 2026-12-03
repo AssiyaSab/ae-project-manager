@@ -8,6 +8,7 @@ import { isChiefAccountantUser } from './auth';
 import { calculateTripBudget, canApproveTripDepartment } from './tripRules';
 import { getTripRatesFromDb } from './tripRulesServer';
 import { START_PWA_BLOCK, OPEN_APP_INLINE_KEYBOARD, getRoleGuideText } from './role-guides';
+import { generateAndSaveStampedInvoice } from './stampedInvoice';
 
 export interface BotResponse {
   replyText: string;
@@ -1790,6 +1791,7 @@ export async function handleIncomingBotMessage(
               approvedByName: formatDirectorSignature(user.name, (user as any).title),
             }
           });
+          await generateAndSaveStampedInvoice(purId, 'main').catch(() => null);
           await notifyOtherDirectorsDecision(user, `Закупка №${pur.id} (${pur.title})`, 'утверждена');
 
           await prisma.auditLog.create({
@@ -4362,6 +4364,7 @@ export async function handleIncomingBotMessage(
           approvedByName: formatDirectorSignature(user.name, (user as any).title),
         }
       });
+      await generateAndSaveStampedInvoice(purId, 'main').catch(() => null);
       await notifyOtherDirectorsDecision(user, `Закупка №${pur.id} (${pur.title})`, 'утверждена');
 
       // Создаем персональную задачу на оплату для Главного бухгалтера
@@ -4445,6 +4448,9 @@ export async function handleIncomingBotMessage(
 
       // Завершаем персональную задачу на оплату счета (DONE)
       await completePaymentTask(pur.id);
+      if (pur.invoiceFileUrl) {
+        await generateAndSaveStampedInvoice(pur.id, 'main').catch(() => null);
+      }
 
       if (pur.isReimbursement && nextStatus === 'COMPLETED') {
         if (messageId && chatId) {

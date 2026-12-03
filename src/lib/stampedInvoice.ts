@@ -1,0 +1,301 @@
+import fs from 'fs';
+import path from 'path';
+import { PDFDocument, rgb } from 'pdf-lib';
+import fontkit from '@pdf-lib/fontkit';
+import { put } from '@vercel/blob';
+import { prisma } from '@/lib/db';
+import { getTelegramFileUrl } from '@/lib/telegram';
+
+const APPROVED_STATUSES = [
+  'APPROVED_FOR_PAYMENT',
+  'PAID_AND_ORDERED',
+  'PAID',
+  'IN_PRODUCTION',
+  'ON_ORDER',
+  'POA_ISSUED',
+  'AWAITING_ACT',
+  'IN_TRANSIT',
+  'PARTIALLY_DELIVERED',
+  'DELIVERED',
+  'COMPLETED',
+];
+
+const PAID_STATUSES = [
+  'PAID_AND_ORDERED',
+  'PAID',
+  'IN_PRODUCTION',
+  'ON_ORDER',
+  'POA_ISSUED',
+  'AWAITING_ACT',
+  'IN_TRANSIT',
+  'PARTIALLY_DELIVERED',
+  'DELIVERED',
+  'COMPLETED',
+];
+
+let cachedRegularFont: Buffer | null = null;
+let cachedBoldFont: Buffer | null = null;
+
+function getFonts() {
+  if (!cachedRegularFont) {
+    cachedRegularFont = fs.readFileSync(path.join(process.cwd(), 'public', 'fonts', 'arial.ttf'));
+  }
+  if (!cachedBoldFont) {
+    cachedBoldFont = fs.readFileSync(path.join(process.cwd(), 'public', 'fonts', 'arialbd.ttf'));
+  }
+  return { regularFontBytes: cachedRegularFont, boldFontBytes: cachedBoldFont };
+}
+
+async function loadRawFileBytes(fileUrl: string): Promise<{ buffer: Buffer; mime: string } | null> {
+  const trimmed = fileUrl.trim();
+  if (trimmed.startsWith('data:')) {
+    const match = trimmed.match(/^data:([^;]+);base64,([\s\S]+)$/);
+    if (!match) return null;
+    return { mime: match[1], buffer: Buffer.from(match[2], 'base64') };
+  }
+
+  let fetchUrl = trimmed;
+  if (trimmed.startsWith('/api/files/telegram/')) {
+    const fileId = decodeURIComponent(trimmed.replace('/api/files/telegram/', ''));
+    const tgUrl = await getTelegramFileUrl(fileId);
+    if (!tgUrl) return null;
+    fetchUrl = tgUrl;
+  } else if (!trimmed.startsWith('http://') && !trimmed.startsWith('https://')) {
+    const tgUrl = await getTelegramFileUrl(trimmed);
+    if (!tgUrl) return null;
+    fetchUrl = tgUrl;
+  }
+
+  const res = await fetch(fetchUrl, { signal: AbortSignal.timeout(12000) });
+  if (!res.ok) return null;
+  const arr = await res.arrayBuffer();
+  const mime =
+    res.headers.get('content-type') ||
+    (fetchUrl.toLowerCase().includes('.pdf') ? 'application/pdf' : 'image/jpeg');
+  return { buffer: Buffer.from(arr), mime };
+}
+
+export async function generateAndSaveStampedInvoice(
+  id: number,
+  kind: 'main' | 'subinvoice' = 'main'
+): Promise<{ url: string | null; buffer?: Buffer } | null> {
+  try {
+    let rawFileUrl: string | null = null;
+    let status = '';
+    let projectName: string | null = null;
+    let approvalDateStr = '';
+    let approvedByName: string | null = null;
+    let poaEmployeeName: string | null = null;
+    let poaDeliveryMethod: string | null = null;
+    let supplierEdoAddress: string | null = null;
+    let isService = false;
+
+    if (kind === 'subinvoice') {
+      const subInv = await prisma.purchaseInvoice.findUnique({
+        where: { id },
+        include: { purchase: { include: { project: true } } },
+      });
+      if (!subInv || !subInv.fileUrl) return null;
+      rawFileUrl = subInv.fileUrl;
+      status = subInv.status;
+      projectName = subInv.purchase?.project?.name || null;
+      approvalDateStr = new Date(subInv.paidAt || subInv.updatedAt || subInv.createdAt).toLocaleDateString('ru-RU');
+      approvedByName = subInv.purchase?.approvedByName || 'Директор Быкаев К.Ж.';
+      isService = Boolean(subInv.purchase?.isService);
+      poaEmployeeName = subInv.purchase?.poaEmployeeName || null;
+      poaDeliveryMethod = subInv.purchase?.poaDeliveryMethod || null;
+      supplierEdoAddress = subInv.purchase?.supplierEdoAddress || null;
+    } else {
+      const purchase = await prisma.purchaseRequest.findUnique({
+        where: { id },
+        include: { project: true },
+      });
+      if (!purchase || !purchase.invoiceFileUrl) return null;
+      rawFileUrl = purchase.invoiceFileUrl;
+      status = purchase.status;
+      projectName = purchase.project?.name || null;
+      approvalDateStr = new Date(
+        purchase.approvedAt || purchase.paidAt || purchase.updatedAt || purchase.createdAt
+      ).toLocaleDateString('ru-RU');
+      approvedByName = purchase.approvedByName || 'Директор Быкаев К.Ж.';
+      isService = Boolean(purchase.isService);
+      poaEmployeeName = purchase.poaEmployeeName || null;
+      poaDeliveryMethod = purchase.poaDeliveryMethod || null;
+      supplierEdoAddress = purchase.supplierEdoAddress || null;
+    }
+
+    const isApproved = APPROVED_STATUSES.includes(status);
+    if (!isApproved) {
+      if (kind === 'subinvoice') {
+        await prisma.purchaseInvoice.update({ where: { id }, data: { stampedFileUrl: null } }).catch(() => {});
+      } else {
+        await prisma.purchaseRequest.update({ where: { id }, data: { stampedFileUrl: null } }).catch(() => {});
+      }
+      return null;
+    }
+
+    const loaded = await loadRawFileBytes(rawFileUrl);
+    if (!loaded) return null;
+
+    const lowerMime = loaded.mime.toLowerCase();
+    const isPdf = lowerMime.includes('pdf') || /\.pdf(\?|$)/i.test(rawFileUrl);
+    const isPng = lowerMime.includes('png') || /\.png(\?|$)/i.test(rawFileUrl);
+    const isJpg = lowerMime.includes('jpeg') || lowerMime.includes('jpg') || /\.jpe?g(\?|$)/i.test(rawFileUrl);
+
+    if (!isPdf && !isPng && !isJpg) {
+      return null;
+    }
+
+    let pdfDoc: PDFDocument;
+    if (isPdf) {
+      pdfDoc = await PDFDocument.load(loaded.buffer, { ignoreEncryption: true });
+    } else {
+      pdfDoc = await PDFDocument.create();
+      const embeddedImg = isPng
+        ? await pdfDoc.embedPng(loaded.buffer)
+        : await pdfDoc.embedJpg(loaded.buffer);
+      const { width, height } = embeddedImg.scale(1);
+      const targetWidth = 595.28;
+      const scale = targetWidth / width;
+      const targetHeight = Math.max(400, height * scale);
+      const page = pdfDoc.addPage([targetWidth, targetHeight]);
+      page.drawImage(embeddedImg, { x: 0, y: 0, width: targetWidth, height: targetHeight });
+    }
+
+    pdfDoc.registerFontkit(fontkit);
+    const { regularFontBytes, boldFontBytes } = getFonts();
+    const fontRegular = await pdfDoc.embedFont(regularFontBytes);
+    const fontBold = await pdfDoc.embedFont(boldFontBytes);
+
+    const pages = pdfDoc.getPages();
+    const targetPage = pages[pages.length - 1];
+    const { width } = targetPage.getSize();
+
+    const isPaid = PAID_STATUSES.includes(status);
+    const dirBoxW = Math.min(235, width * 0.44);
+    const dirBoxH = (projectName ? 72 : 58) + (isPaid ? 14 : 0);
+    const dirX = Math.max(25, width - dirBoxW - 25);
+    const dirY = 25;
+    const green = rgb(0.016, 0.47, 0.34);
+
+    targetPage.drawRectangle({
+      x: dirX,
+      y: dirY,
+      width: dirBoxW,
+      height: dirBoxH,
+      color: rgb(0.925, 0.992, 0.96),
+      borderColor: green,
+      borderWidth: 2,
+    });
+    targetPage.drawText('ОДОБРЕНО ДИРЕКТОРОМ', {
+      x: dirX + 10,
+      y: dirY + dirBoxH - 16,
+      size: 9.5,
+      font: fontBold,
+      color: green,
+    });
+    const sigText = approvedByName.length > 32 ? approvedByName.slice(0, 31) + '…' : approvedByName;
+    targetPage.drawText(sigText, {
+      x: dirX + 10,
+      y: dirY + dirBoxH - 30,
+      size: 9.5,
+      font: fontBold,
+      color: green,
+    });
+    let nextDirY = dirY + dirBoxH - 44;
+    if (projectName) {
+      const cleanProj = projectName.length > 30 ? projectName.slice(0, 29) + '…' : projectName;
+      targetPage.drawText(`Объект: ${cleanProj}`, {
+        x: dirX + 10,
+        y: nextDirY,
+        size: 8,
+        font: fontBold,
+        color: green,
+      });
+      nextDirY -= 12;
+    }
+    targetPage.drawText(`Дата: ${approvalDateStr}`, {
+      x: dirX + 10,
+      y: nextDirY,
+      size: 8,
+      font: fontRegular,
+      color: green,
+    });
+    if (isPaid) {
+      targetPage.drawText('ОПЛАЧЕНО БУХГАЛТЕРИЕЙ', {
+        x: dirX + 10,
+        y: nextDirY - 13,
+        size: 8.5,
+        font: fontBold,
+        color: rgb(0.02, 0.38, 0.65),
+      });
+    }
+
+    if (!isService && (poaEmployeeName || poaDeliveryMethod)) {
+      const purple = rgb(0.48, 0.17, 0.75);
+      const poaBoxW = Math.min(265, width * 0.48);
+      const poaBoxH = 58;
+      const poaX = 25;
+      const poaY = 25;
+
+      const empLine = `Выписать на: ${poaEmployeeName || 'Не указано'}`;
+      const fmtLine =
+        poaDeliveryMethod === 'EDO'
+          ? `Формат: По ЭДО (${supplierEdoAddress || 'адрес не указан'})`
+          : 'Формат: Общепринятый вариант';
+
+      targetPage.drawRectangle({
+        x: poaX,
+        y: poaY,
+        width: poaBoxW,
+        height: poaBoxH,
+        color: rgb(0.965, 0.935, 0.995),
+        borderColor: purple,
+        borderWidth: 1.8,
+      });
+      targetPage.drawText('ДОВЕРЕННОСТЬ Д-1', {
+        x: poaX + 10,
+        y: poaY + poaBoxH - 15,
+        size: 9.5,
+        font: fontBold,
+        color: purple,
+      });
+      targetPage.drawText(empLine.length > 42 ? empLine.slice(0, 41) + '…' : empLine, {
+        x: poaX + 10,
+        y: poaY + poaBoxH - 30,
+        size: 8.5,
+        font: fontBold,
+        color: purple,
+      });
+      targetPage.drawText(fmtLine.length > 45 ? fmtLine.slice(0, 44) + '…' : fmtLine, {
+        x: poaX + 10,
+        y: poaY + poaBoxH - 44,
+        size: 8,
+        font: fontRegular,
+        color: purple,
+      });
+    }
+
+    const outBytes = await pdfDoc.save();
+    const outBuffer = Buffer.from(outBytes);
+
+    if (process.env.BLOB_READ_WRITE_TOKEN) {
+      const blob = await put(`invoices-stamped/${kind}_${id}_${Date.now()}.pdf`, outBuffer, {
+        access: 'public',
+        addRandomSuffix: true,
+        contentType: 'application/pdf',
+      });
+      if (kind === 'subinvoice') {
+        await prisma.purchaseInvoice.update({ where: { id }, data: { stampedFileUrl: blob.url } }).catch(() => {});
+      } else {
+        await prisma.purchaseRequest.update({ where: { id }, data: { stampedFileUrl: blob.url } }).catch(() => {});
+      }
+      return { url: blob.url, buffer: outBuffer };
+    }
+
+    return { url: null, buffer: outBuffer };
+  } catch (err) {
+    console.error(`generateAndSaveStampedInvoice(${kind}, ${id}) error:`, err);
+    return null;
+  }
+}

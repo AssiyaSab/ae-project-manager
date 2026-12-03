@@ -9,6 +9,7 @@ import { createOrUpdateSupplyTask, completeSupplyTask, cancelSupplyTask, createO
 import { reconcileProjectEstimate } from '@/lib/estimateReconcile';
 import { canApproveTripDepartment } from '@/lib/tripRules';
 import { parseMoney, formatMoney, formatDirectorSignature } from '@/lib/formatters';
+import { generateAndSaveStampedInvoice } from '@/lib/stampedInvoice';
 
 export async function GET(request: Request) {
   const user = await validateAuth(request);
@@ -1197,6 +1198,22 @@ export async function PATCH(request: Request) {
 
     if (isAdminRollback && currentRank === 7) {
       await reconcileProjectEstimate(updated.projectId).catch(() => {});
+    }
+
+    const shouldRefreshStamp =
+      Boolean(updated.invoiceFileUrl) &&
+      ((status !== undefined && status !== currentPurchase.status) ||
+        poaChanged ||
+        supplierEdoAddress !== undefined ||
+        invoiceFileUrl !== undefined ||
+        isAdminRollback);
+    if (shouldRefreshStamp) {
+      const stampRes = await generateAndSaveStampedInvoice(updated.id, 'main').catch(() => null);
+      if (stampRes && stampRes.url !== undefined) {
+        (updated as any).stampedFileUrl = stampRes.url;
+      } else if (isAdminRollback) {
+        (updated as any).stampedFileUrl = null;
+      }
     }
 
     // Telegram-уведомления по цепочке жизненного цикла
