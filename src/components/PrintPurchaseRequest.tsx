@@ -1,5 +1,5 @@
 import React, { forwardRef } from 'react';
-import { formatMoney } from '@/lib/formatters';
+import { formatMoney, formatDirectorSignature } from '@/lib/formatters';
 
 interface PrintPurchaseRequestProps {
   purchase: any;
@@ -13,23 +13,27 @@ const PrintPurchaseRequest = forwardRef<HTMLDivElement, PrintPurchaseRequestProp
   const monthStr = ['января', 'февраля', 'марта', 'апреля', 'мая', 'июня', 'июля', 'августа', 'сентября', 'октября', 'ноября', 'декабря'][creationDate.getMonth()];
   const year = creationDate.getFullYear();
 
-  const isApproved = [
-    'IN_SUPPLY',
-    'IN_PROCUREMENT',
-    'PENDING_PAYMENT_APPROVAL',
-    'APPROVED_FOR_PAYMENT',
-    'PAID_AND_ORDERED',
-    'IN_PRODUCTION',
-    'ON_ORDER',
-    'POA_ISSUED',
-    'IN_TRANSIT',
-    'PARTIALLY_DELIVERED',
-    'DELIVERED',
-    'COMPLETED',
-    'APPROVED',
-    'PAID',
-    'PAID_EXPENSE',
-  ].includes(purchase.status);
+  const isApproved =
+    Boolean(purchase.approvedAt) ||
+    [
+      'APPROVED_FOR_PAYMENT',
+      'PAID_AND_ORDERED',
+      'IN_PRODUCTION',
+      'ON_ORDER',
+      'POA_ISSUED',
+      'IN_TRANSIT',
+      'PARTIALLY_DELIVERED',
+      'DELIVERED',
+      'AWAITING_ACT',
+      'COMPLETED',
+      'APPROVED',
+      'PAID',
+      'PAID_EXPENSE',
+    ].includes(purchase.status);
+
+  const directorSign = purchase.approvedByName
+    ? formatDirectorSignature(purchase.approvedByName)
+    : 'Директор Быкаев Канат';
 
   const approvalDateStr = new Date(
     purchase.approvedAt || purchase.inWorkAt || purchase.paidAt || purchase.updatedAt || purchase.createdAt
@@ -161,7 +165,7 @@ const PrintPurchaseRequest = forwardRef<HTMLDivElement, PrintPurchaseRequestProp
       <div style={{ display: 'flex', flexDirection: 'column', gap: '28px', marginTop: '36px' }}>
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '16px' }}>
           <div>
-            Согласовано: __________________ / Быкаев К.Ж. /
+            Согласовано: __________________ / {directorSign} /
           </div>
           {isApproved && (
             <div
@@ -177,10 +181,10 @@ const PrintPurchaseRequest = forwardRef<HTMLDivElement, PrintPurchaseRequestProp
               }}
             >
               <div style={{ fontWeight: 800, fontSize: '12px', letterSpacing: '0.6px' }}>
-                ОДОБРЕНО ДИРЕКТОРОМ
+                ✅ ОДОБРЕНО ДИРЕКТОРОМ
               </div>
               <div style={{ fontWeight: 700, fontSize: '12px', marginTop: '2px' }}>
-                Быкаев К.Ж.
+                {directorSign}
               </div>
               <div style={{ fontSize: '10px', marginTop: '2px' }}>
                 Дата: {approvalDateStr}

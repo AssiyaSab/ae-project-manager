@@ -184,7 +184,7 @@ const PrintTripRequest = forwardRef<HTMLDivElement, PrintTripRequestProps>(({ tr
           <div>
             {isDeptRouted
               ? `Согласовано (${deptLabel}): __________________ / ${trip.deptHeadName || defaultDeptHeadName} /`
-              : 'Согласовано: __________________ / Быкаев К.Ж. /'}
+              : `Согласовано: __________________ / ${trip.approvedByName || trip.directorName || 'Директор Быкаев Канат'} /`}
           </div>
           {(isDeptRouted ? (isApproved || Boolean(trip.deptHeadApprovedAt)) : isApproved) && (
             <div
@@ -207,7 +207,7 @@ const PrintTripRequest = forwardRef<HTMLDivElement, PrintTripRequestProps>(({ tr
               <div style={{ fontWeight: 700, fontSize: '12px', marginTop: '2px' }}>
                 {isDeptRouted
                   ? (trip.deptHeadName || defaultDeptHeadName)
-                  : (trip.directorName || 'Быкаев Канат Женисович')}
+                  : (trip.approvedByName || trip.directorName || 'Директор Быкаев Канат')}
               </div>
               <div style={{ fontSize: '10px', marginTop: '2px' }}>
                 Дата: {isDeptRouted ? deptApprovalDateStr : approvalDateStr}
