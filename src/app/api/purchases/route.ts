@@ -8,7 +8,7 @@ import { sendTelegramMessage } from '@/lib/telegram';
 import { createOrUpdateSupplyTask, completeSupplyTask, cancelSupplyTask, createOrUpdatePaymentTask, completePaymentTask, createOrUpdateWarehouseTask, completeWarehouseTask } from '@/lib/supply-tasks';
 import { reconcileProjectEstimate } from '@/lib/estimateReconcile';
 import { canApproveTripDepartment } from '@/lib/tripRules';
-import { parseMoney, formatMoney } from '@/lib/formatters';
+import { parseMoney, formatMoney, formatDirectorSignature } from '@/lib/formatters';
 
 export async function GET(request: Request) {
   const user = await validateAuth(request);
@@ -294,7 +294,7 @@ export async function POST(request: Request) {
               inWorkAt: new Date(),
               approvedAt: new Date(),
               approvedById: user.id > 0 && user.id !== 999 ? user.id : null,
-              approvedByName: (user as any).name || 'Директор',
+              approvedByName: formatDirectorSignature((user as any).name, (user as any).title),
             }
           : (isDirectToSupply || (user.role === 'SUPPLY' && isDirectInvoiceToDirector))
             ? { inWorkAt: new Date() }
@@ -1057,7 +1057,7 @@ export async function PATCH(request: Request) {
       data.approvedAt = currentPurchase.approvedAt || new Date();
       if (user.role === 'ADMIN') {
         data.approvedById = user.id > 0 && user.id !== 999 ? user.id : currentPurchase.approvedById;
-        data.approvedByName = (user as any).name || currentPurchase.approvedByName || 'Директор';
+        data.approvedByName = formatDirectorSignature((user as any).name, (user as any).title);
       }
     }
     if (!isAdminRollback && (status === 'PAID_AND_ORDERED' || status === 'PAID' || status === 'PAID_EXPENSE')) {

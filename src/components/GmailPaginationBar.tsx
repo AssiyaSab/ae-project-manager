@@ -1,6 +1,7 @@
 'use client';
 
 import React from 'react';
+import { formatDirectorSignature } from '@/lib/formatters';
 
 interface GmailPaginationBarProps {
   projects?: any[];
@@ -117,7 +118,7 @@ export default function GmailPaginationBar({
                 .filter((u: any) => u.role === 'ADMIN' && (u.name?.includes('Канат') || u.name?.includes('Жанат')))
                 .map((d: any) => (
                   <option key={d.id} value={String(d.id)}>
-                    ✍️ {d.name}
+                    ✍️ {formatDirectorSignature(d.name, d.title)}
                   </option>
                 ))}
             </select>

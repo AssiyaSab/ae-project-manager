@@ -2,7 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import DatePicker from 'react-datepicker';
 import 'react-datepicker/dist/react-datepicker.css';
 import { ru } from 'date-fns/locale';
-import { formatDate, formatDateTime, formatMoney, parseMoney, parseReceiptFileUrls, buildPurchaseTimelineSteps, formatShortDateTime } from '@/lib/formatters';
+import { formatDate, formatDateTime, formatMoney, parseMoney, parseReceiptFileUrls, buildPurchaseTimelineSteps, formatShortDateTime, formatDirectorSignature } from '@/lib/formatters';
 import { useReactToPrint } from 'react-to-print';
 import { PRINT_PAGE_STYLE } from '@/lib/printStyles';
 import PrintPurchaseRequest from './PrintPurchaseRequest';
@@ -2746,7 +2746,7 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
                     {renderStatusBadge(p.status, p)}
                     {p.approvedByName && p.approvedAt && (
                       <div style={{ marginTop: '4px', fontSize: '0.7rem', color: '#34d399', fontWeight: 600 }}>
-                        ✅ Утверждено: {p.approvedByName} ({formatShortDateTime(p.approvedAt)})
+                        ✅ Утверждено: {formatDirectorSignature(p.approvedByName)} ({formatShortDateTime(p.approvedAt)})
                       </div>
                     )}
                     {p.isReimbursement && (

@@ -2,7 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import DatePicker from 'react-datepicker';
 import 'react-datepicker/dist/react-datepicker.css';
 import { ru } from 'date-fns/locale';
-import { formatDate, formatMoney, parseMoney, formatShortDateTime } from '@/lib/formatters';
+import { formatDate, formatMoney, parseMoney, formatShortDateTime, formatDirectorSignature } from '@/lib/formatters';
 import { useReactToPrint } from 'react-to-print';
 import PrintTripOrder from './PrintTripOrder';
 import PrintTripCertificate from './PrintTripCertificate';
@@ -1036,7 +1036,7 @@ export default function TripsTab({ currentUser, projects, users }: any) {
                     )}
                     {(t.approvedByName || t.directorName) && (t.directorApprovedAt || t.approvedAt) && (
                       <div style={{ fontSize: '0.74rem', color: '#34d399', marginTop: '4px', fontWeight: 600 }}>
-                        ✅ Утверждено: {t.approvedByName || t.directorName} ({formatShortDateTime(t.directorApprovedAt || t.approvedAt)})
+                        ✅ Утверждено: {formatDirectorSignature(t.approvedByName || t.directorName)} ({formatShortDateTime(t.directorApprovedAt || t.approvedAt)})
                       </div>
                     )}
                   </div>
@@ -1342,7 +1342,7 @@ export default function TripsTab({ currentUser, projects, users }: any) {
                             )}
                             {ar.approvedByName && ar.directorApprovedAt && (
                               <div style={{ fontSize: '0.7rem', color: '#34d399', fontWeight: 600, marginTop: '2px' }}>
-                                ✅ Утверждено: {ar.approvedByName} ({formatShortDateTime(ar.directorApprovedAt)})
+                                ✅ Утверждено: {formatDirectorSignature(ar.approvedByName)} ({formatShortDateTime(ar.directorApprovedAt)})
                               </div>
                             )}
                           </div>

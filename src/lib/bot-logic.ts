@@ -1,7 +1,7 @@
 import { prisma } from './db';
 import { analyzeReport } from './gemini';
 import { sendTelegramMessage, forwardTelegramMessage, editTelegramMessageText, editTelegramMessageReplyMarkup, uploadTelegramFileToBlob, getTelegramFileUrl } from './telegram';
-import { formatDate, formatMoney, parseMoney, parseReceiptFileUrls, serializeReceiptFileUrls } from './formatters';
+import { formatDate, formatMoney, parseMoney, parseReceiptFileUrls, serializeReceiptFileUrls, formatDirectorSignature } from './formatters';
 import { verifyReceiptBuffer } from './receipt-verify';
 import { createOrUpdateSupplyTask, completeSupplyTask, cancelSupplyTask, createOrUpdatePaymentTask, completePaymentTask, createOrUpdateWarehouseTask, completeWarehouseTask } from './supply-tasks';
 import { isChiefAccountantUser } from './auth';
@@ -60,11 +60,12 @@ function getMenuKeyboard(role?: string) {
 }
 
 async function notifyOtherDirectorsDecision(
-  actingUser: { id: number; name: string; role: string },
+  actingUser: { id: number; name: string; role: string; title?: string | null },
   entityLabel: string,
   actionWord: 'утверждена' | 'отклонена'
 ) {
   if (actingUser.role !== 'ADMIN') return;
+  const sig = formatDirectorSignature(actingUser.name, actingUser.title);
   const now = new Date();
   const dd = String(now.getDate()).padStart(2, '0');
   const mm = String(now.getMonth() + 1).padStart(2, '0');
@@ -84,7 +85,7 @@ async function notifyOtherDirectorsDecision(
     if (adm.telegramId) {
       await sendTelegramMessage(
         adm.telegramId,
-        `ℹ️ *${entityLabel}* уже ${actionWord}: *${actingUser.name}* (${stamp})`,
+        `ℹ️ *${entityLabel}* уже ${actionWord}: *${sig}* (${stamp})`,
         { parse_mode: 'Markdown' }
       ).catch(() => {});
     }
@@ -1672,7 +1673,7 @@ export async function handleIncomingBotMessage(
               status: 'APPROVED_FOR_PAYMENT',
               approvedAt: new Date(),
               approvedById: user.id,
-              approvedByName: user.name,
+              approvedByName: formatDirectorSignature(user.name, (user as any).title),
             }
           });
           await notifyOtherDirectorsDecision(user, `Закупка №${pur.id} (${pur.title})`, 'утверждена');
@@ -2835,7 +2836,7 @@ export async function handleIncomingBotMessage(
           status: 'APPROVED_BY_DIRECTOR',
           directorApprovedAt: new Date(),
           approvedById: user.id,
-          approvedByName: user.name,
+          approvedByName: formatDirectorSignature(user.name, (user as any).title),
         },
       });
       await notifyOtherDirectorsDecision(user, `Проживание №${accom.id} (командировка #${accom.tripId})`, 'утверждена');
@@ -3547,9 +3548,9 @@ export async function handleIncomingBotMessage(
           ? {
               approvedAt: new Date(),
               directorApprovedAt: new Date(),
-              directorName: user.name,
+              directorName: formatDirectorSignature(user.name, (user as any).title),
               approvedById: user.id,
-              approvedByName: user.name,
+              approvedByName: formatDirectorSignature(user.name, (user as any).title),
             }
           : {}),
       },
@@ -4130,7 +4131,7 @@ export async function handleIncomingBotMessage(
           status: 'APPROVED_FOR_PAYMENT',
           approvedAt: new Date(),
           approvedById: user.id,
-          approvedByName: user.name,
+          approvedByName: formatDirectorSignature(user.name, (user as any).title),
         }
       });
       await notifyOtherDirectorsDecision(user, `Закупка №${pur.id} (${pur.title})`, 'утверждена');
@@ -4988,14 +4989,15 @@ export async function handleIncomingBotMessage(
 
     combined.sort((x, y) => y.ts - x.ts);
     const top15 = combined.slice(0, 15);
+    const dirSig = formatDirectorSignature(user.name, (user as any).title);
     if (top15.length === 0) {
       return {
-        replyText: `📋 *Утверждённые вами заявки (${user.name}):*\n\nПока нет заявок с вашей визой.`,
+        replyText: `📋 *Утверждённые вами заявки (${dirSig}):*\n\nПока нет заявок с вашей визой.`,
         keyboard: getMenuKeyboard(user.role),
       };
     }
     return {
-      replyText: `📋 *Последние ${top15.length} заявок, утверждённых вами (${user.name}):*\n\n` + top15.map((x, idx) => `${idx + 1}. ${x.line}`).join('\n\n'),
+      replyText: `📋 *Последние ${top15.length} заявок, утверждённых вами (${dirSig}):*\n\n` + top15.map((x, idx) => `${idx + 1}. ${x.line}`).join('\n\n'),
       keyboard: getMenuKeyboard(user.role),
     };
   }

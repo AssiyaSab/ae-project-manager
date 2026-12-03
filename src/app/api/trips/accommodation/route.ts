@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/db';
 import { validateAuth, createAuditLog, isChiefAccountantUser } from '@/lib/auth';
 import { sendTelegramMessage } from '@/lib/telegram';
-import { parseMoney, formatMoney } from '@/lib/formatters';
+import { parseMoney, formatMoney, formatDirectorSignature } from '@/lib/formatters';
 
 export const dynamic = 'force-dynamic';
 
@@ -126,7 +126,7 @@ export async function PATCH(request: Request) {
           status: 'APPROVED_BY_DIRECTOR',
           directorApprovedAt: new Date(),
           approvedById: user.id > 0 && user.id !== 999 ? user.id : null,
-          approvedByName: (user as any).name || 'Директор',
+          approvedByName: formatDirectorSignature((user as any).name, (user as any).title),
         },
         include: { employee: { select: { id: true, name: true } } },
       });

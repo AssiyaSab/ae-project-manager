@@ -79,6 +79,17 @@ export function formatShortDateTime(d: string | Date | null | undefined): string
   return `${String(dt.getDate()).padStart(2, '0')}.${String(dt.getMonth() + 1).padStart(2, '0')} ${String(dt.getHours()).padStart(2, '0')}:${String(dt.getMinutes()).padStart(2, '0')}`;
 }
 
+export function formatDirectorSignature(name?: string | null, title?: string | null): string {
+  const cleanName = String(name || '').trim();
+  if (!cleanName) return 'Директор';
+  if (/^(Технический директор|Директор)\s+/i.test(cleanName)) return cleanName;
+  const cleanTitle = String(title || '').trim();
+  if (cleanTitle) return `${cleanTitle} ${cleanName}`;
+  if (cleanName.includes('Жанат')) return `Технический директор ${cleanName}`;
+  if (cleanName.includes('Канат')) return `Директор ${cleanName}`;
+  return `Директор ${cleanName}`;
+}
+
 export function buildPurchaseTimelineSteps(p: {
   createdAt?: string | Date | null;
   deptHeadApprovedAt?: string | Date | null;
@@ -107,7 +118,7 @@ export function buildPurchaseTimelineSteps(p: {
   if (p.approvedAt) {
     steps.push(
       p.approvedByName
-        ? `✅ Утверждено: ${p.approvedByName} (${formatShortDateTime(p.approvedAt)})`
+        ? `✅ Утверждено: ${formatDirectorSignature(p.approvedByName)} (${formatShortDateTime(p.approvedAt)})`
         : `Утверждена ${formatShortDateTime(p.approvedAt)}`
     );
   }

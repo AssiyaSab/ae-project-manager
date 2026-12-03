@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/db';
-import { formatDate, parseMoney, formatMoney } from '@/lib/formatters';
+import { formatDate, parseMoney, formatMoney, formatDirectorSignature } from '@/lib/formatters';
 
 export const dynamic = 'force-dynamic';
 
@@ -505,9 +505,10 @@ export async function PATCH(request: Request) {
     if (!isAdminTripRollback && status === 'APPROVED_BY_DIRECTOR' && user.role === 'ADMIN') {
       if (!existing.approvedAt) data.approvedAt = new Date();
       data.directorApprovedAt = new Date();
-      data.directorName = (user as any).name || 'Директор';
+      const dirSig = formatDirectorSignature((user as any).name, (user as any).title);
+      data.directorName = dirSig;
       data.approvedById = user.id > 0 && user.id !== 999 ? user.id : null;
-      data.approvedByName = (user as any).name || 'Директор';
+      data.approvedByName = dirSig;
     }
     if (body.department !== undefined && ['KIPIA', 'ELECTRIC', 'GENERAL'].includes(body.department)) {
       data.department = body.department;
