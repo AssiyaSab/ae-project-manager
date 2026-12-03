@@ -287,12 +287,23 @@ model BusinessTrip {
 }
 
 model TripParticipant {
-  id         Int          @id @default(autoincrement())
-  tripId     Int
-  trip       BusinessTrip @relation(fields: [tripId], references: [id], onDelete: Cascade)
-  employeeId Int
-  employee   User         @relation(fields: [employeeId], references: [id], onDelete: Cascade)
-  createdAt  DateTime     @default(now())
+  id                   Int          @id @default(autoincrement())
+  tripId               Int
+  trip                 BusinessTrip @relation(fields: [tripId], references: [id], onDelete: Cascade)
+  employeeId           Int
+  employee             User         @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  status               String       @default("PENDING") // "PENDING" | "DOCS_READY"
+  orderNumber          String?
+  certificateNumber    String?
+  dailyAllowanceTotal  Float        @default(0)
+  transportCost        Float        @default(0)
+  accommodationCost    Float        @default(0)
+  totalBudget          Float        @default(0)
+  requireCertificate   Boolean      @default(true)
+  requireTickets       Boolean      @default(false)
+  requireAccommodation Boolean      @default(false)
+  processedAt          DateTime?
+  createdAt            DateTime     @default(now())
 
   @@unique([tripId, employeeId])
 }

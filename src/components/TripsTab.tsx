@@ -97,6 +97,7 @@ export default function TripsTab({ currentUser, projects, users }: any) {
 
   // Модальное окно «Принять в работу» (Бухгалтерия: номера приказа/удостоверения + корректировка суточных/бюджета)
   const [inWorkTrip, setInWorkTrip] = useState<any>(null);
+  const [inWorkParticipant, setInWorkParticipant] = useState<any>(null);
   const [inWorkOrderNumber, setInWorkOrderNumber] = useState('');
   const [inWorkCertificateNumber, setInWorkCertificateNumber] = useState('');
   const [inWorkDailyAllowance, setInWorkDailyAllowance] = useState('');
@@ -105,6 +106,46 @@ export default function TripsTab({ currentUser, projects, users }: any) {
   const [inWorkBudget, setInWorkBudget] = useState('');
   const [inWorkRequireTickets, setInWorkRequireTickets] = useState(false);
   const [inWorkRequireAccommodation, setInWorkRequireAccommodation] = useState(false);
+
+  const openInWorkModalForParticipant = (t: any, participant: any | null, idx: number = 0) => {
+    const pCount = Math.max(1, Array.isArray(t.participants) && t.participants.length > 0 ? t.participants.length : 1);
+    const paidDays = t.allowanceMode === 'WEEKLY' ? Math.min(7, Number(t.daysCount) || 1) : (Number(t.daysCount) || 1);
+    const rate = Number(t.dailyAllowanceRate) || 10000;
+    const defaultDaily = participant?.dailyAllowanceTotal > 0 ? participant.dailyAllowanceTotal : rate * paidDays;
+    const defaultTrans =
+      participant?.transportCost > 0
+        ? participant.transportCost
+        : Math.round(((Number(t.transportCost) || 0) / pCount) * 100) / 100;
+    const defaultAccom =
+      participant?.accommodationCost > 0
+        ? participant.accommodationCost
+        : Math.round(((Number(t.accommodationCost) || 0) / pCount) * 100) / 100;
+    const defaultTotal =
+      participant?.totalBudget > 0
+        ? participant.totalBudget
+        : defaultDaily + defaultTrans + defaultAccom;
+
+    setInWorkTrip(t);
+    setInWorkParticipant(participant);
+    setInWorkOrderNumber(
+      participant?.orderNumber || (pCount > 1 ? `${t.id}-${idx + 1}-л/с` : t.orderNumber || `${t.id}-л/с`)
+    );
+    setInWorkCertificateNumber(
+      participant?.certificateNumber || (pCount > 1 ? `${t.id}/${idx + 1}` : t.certificateNumber || String(t.id))
+    );
+    setInWorkDailyAllowance(String(defaultDaily));
+    setInWorkTransportCost(String(defaultTrans));
+    setInWorkAccommodationCost(String(defaultAccom));
+    setInWorkBudget(String(defaultTotal));
+    setInWorkRequireTickets(
+      participant?.requireTickets !== undefined ? Boolean(participant.requireTickets) : Boolean(t.requireTickets)
+    );
+    setInWorkRequireAccommodation(
+      participant?.requireAccommodation !== undefined
+        ? Boolean(participant.requireAccommodation)
+        : Boolean(t.requireAccommodation)
+    );
+  };
 
   // Модальное окно «Авансовый отчет / Закрывающие документы»
   const [advanceReportTrip, setAdvanceReportTrip] = useState<any>(null);
@@ -1293,36 +1334,115 @@ export default function TripsTab({ currentUser, projects, users }: any) {
                     >
                       📄 Заявка на командирование
                     </button>
-                    {['DOCS_READY', 'PAID', 'DOCS_SUBMITTED', 'APPROVED_FOR_PAYMENT', 'APPROVED', 'COMPLETED'].includes(t.status) ? (
-                      <>
-                        <button
-                          onClick={() => generateTripPDF(t)}
-                          className="inline-btn"
-                          style={{ background: '#3b82f6', color: '#fff', fontSize: '0.75rem', padding: '5px 10px' }}
-                        >
-                          📄 Приказ о командировании (PDF)
-                        </button>
-                        <button
-                          onClick={() => generateTripCertificatePDF(t)}
-                          className="inline-btn"
-                          style={{ background: '#10b981', color: '#fff', fontSize: '0.75rem', padding: '5px 10px' }}
-                        >
-                          📄 Командировочное удостоверение (PDF)
-                        </button>
-                        {t.advanceReportFileUrl && isAccountingOrAdmin && (
-                          <button
-                            type="button"
-                            onClick={() => setPreviewFile({ url: formatTelegramOrFileUrl(t.advanceReportFileUrl), title: `📎 Авансовый отчет (Командировка #${t.id})` })}
-                            className="inline-btn"
-                            style={{ background: 'rgba(20, 184, 166, 0.16)', color: '#2dd4bf', fontSize: '0.75rem', padding: '5px 10px' }}
-                          >
-                            📎 Скан авансового отчета
-                          </button>
-                        )}
-                      </>
-                    ) : (
+                    {['APPROVED_BY_DIRECTOR', 'DOCS_READY', 'PAID', 'DOCS_SUBMITTED', 'APPROVED_FOR_PAYMENT', 'APPROVED', 'COMPLETED'].includes(t.status) ? (() => {
+                      const rawParts = Array.isArray(t.participants) && t.participants.length > 0
+                        ? t.participants
+                        : [{
+                            id: null,
+                            employeeId: t.employeeId,
+                            employee: t.employee,
+                            status: ['DOCS_READY', 'PAID', 'DOCS_SUBMITTED', 'APPROVED_FOR_PAYMENT', 'APPROVED', 'COMPLETED'].includes(t.status) ? 'DOCS_READY' : 'PENDING',
+                            orderNumber: t.orderNumber,
+                            certificateNumber: t.certificateNumber,
+                            totalBudget: t.totalBudget || t.budget || 0,
+                          }];
+                      const isLegacyTripDocsReady = ['DOCS_READY', 'PAID', 'DOCS_SUBMITTED', 'APPROVED_FOR_PAYMENT', 'APPROVED', 'COMPLETED'].includes(t.status);
+                      const readyCount = rawParts.filter((pt: any) => pt.status === 'DOCS_READY' || (!pt.id && isLegacyTripDocsReady) || (rawParts.length === 1 && isLegacyTripDocsReady && !pt.orderNumber && t.orderNumber)).length;
+                      return (
+                        <div style={{ width: '100%', display: 'flex', flexDirection: 'column', gap: '6px', marginTop: '4px' }}>
+                          {rawParts.length > 1 && (
+                            <div style={{ fontSize: '0.75rem', fontWeight: 700, color: readyCount === rawParts.length ? '#34d399' : '#60a5fa' }}>
+                              📋 Оформление по участникам: Принято {readyCount} из {rawParts.length}
+                            </div>
+                          )}
+                          {rawParts.map((pt: any, pIdx: number) => {
+                            const isPartReady =
+                              pt.status === 'DOCS_READY' ||
+                              (rawParts.length === 1 && isLegacyTripDocsReady && Boolean(pt.orderNumber || t.orderNumber));
+                            const partTripData = {
+                              ...t,
+                              employee: pt.employee || t.employee,
+                              orderNumber: pt.orderNumber || t.orderNumber,
+                              certificateNumber: pt.certificateNumber || t.certificateNumber,
+                            };
+                            return (
+                              <div
+                                key={pt.id || `legacy-${pt.employeeId}-${pIdx}`}
+                                style={{
+                                  display: 'flex',
+                                  justifyContent: 'space-between',
+                                  alignItems: 'center',
+                                  flexWrap: 'wrap',
+                                  gap: '8px',
+                                  padding: '6px 10px',
+                                  borderRadius: '8px',
+                                  background: isPartReady ? 'rgba(59, 130, 246, 0.08)' : 'rgba(255, 255, 255, 0.03)',
+                                  border: isPartReady ? '1px solid rgba(59, 130, 246, 0.25)' : '1px solid rgba(255, 255, 255, 0.08)',
+                                }}
+                              >
+                                <div style={{ fontSize: '0.78rem' }}>
+                                  <strong style={{ color: '#f8fafc' }}>{pt.employee?.name || 'Сотрудник'}</strong>
+                                  {pt.employee?.title && <span style={{ color: 'var(--text-muted)', marginLeft: '5px' }}>({pt.employee.title})</span>}
+                                  {isPartReady && (
+                                    <span style={{ color: '#93c5fd', marginLeft: '8px', fontSize: '0.74rem' }}>
+                                      Приказ №{partTripData.orderNumber || `${t.id}-л/с`} • Удост. №{partTripData.certificateNumber || t.id}
+                                      {isAccountingOrAdmin && (pt.totalBudget > 0 || t.totalBudget > 0) ? ` • ${formatMoney(pt.totalBudget > 0 ? pt.totalBudget : t.totalBudget)}` : ''}
+                                    </span>
+                                  )}
+                                </div>
+                                <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', alignItems: 'center' }}>
+                                  {isPartReady ? (
+                                    <>
+                                      <button
+                                        type="button"
+                                        onClick={() => generateTripPDF(partTripData)}
+                                        className="inline-btn"
+                                        style={{ background: '#3b82f6', color: '#fff', fontSize: '0.73rem', padding: '4px 9px' }}
+                                      >
+                                        📄 Приказ (PDF)
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => generateTripCertificatePDF(partTripData)}
+                                        className="inline-btn"
+                                        style={{ background: '#10b981', color: '#fff', fontSize: '0.73rem', padding: '4px 9px' }}
+                                      >
+                                        📄 Удостоверение (PDF)
+                                      </button>
+                                    </>
+                                  ) : isAccountingOrAdmin && ['APPROVED_BY_DIRECTOR', 'DOCS_READY'].includes(t.status) ? (
+                                    <button
+                                      type="button"
+                                      onClick={() => openInWorkModalForParticipant(t, pt, pIdx)}
+                                      className="inline-btn"
+                                      style={{ background: '#8b5cf6', color: '#fff', fontWeight: 600, fontSize: '0.74rem', padding: '4px 10px' }}
+                                    >
+                                      ⚙️ Принять в работу
+                                    </button>
+                                  ) : (
+                                    <span style={{ fontSize: '0.73rem', color: 'var(--text-muted)' }}>⏳ Ожидает оформления</span>
+                                  )}
+                                </div>
+                              </div>
+                            );
+                          })}
+                          {t.advanceReportFileUrl && isAccountingOrAdmin && (
+                            <div>
+                              <button
+                                type="button"
+                                onClick={() => setPreviewFile({ url: formatTelegramOrFileUrl(t.advanceReportFileUrl), title: `📎 Авансовый отчет (Командировка #${t.id})` })}
+                                className="inline-btn"
+                                style={{ background: 'rgba(20, 184, 166, 0.16)', color: '#2dd4bf', fontSize: '0.75rem', padding: '5px 10px' }}
+                              >
+                                📎 Скан авансового отчета
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })() : (
                       <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>
-                        ⏳ Приказ и удостоверение будут доступны после оформления бухгалтерией
+                        ⏳ Приказ и удостоверение будут доступны после утверждения и оформления бухгалтерией
                       </span>
                     )}
                   </div>
@@ -1383,25 +1503,7 @@ export default function TripsTab({ currentUser, projects, users }: any) {
                       </>
                     )}
 
-                    {t.status === 'APPROVED_BY_DIRECTOR' && isAccountingOrAdmin && (
-                      <button
-                        onClick={() => {
-                          setInWorkTrip(t);
-                          setInWorkOrderNumber(t.orderNumber || `${t.id}-л/с`);
-                          setInWorkCertificateNumber(t.certificateNumber || String(t.id));
-                          setInWorkDailyAllowance(String(t.dailyAllowanceTotal ?? 0));
-                          setInWorkTransportCost(String(t.transportCost ?? 0));
-                          setInWorkAccommodationCost(String(t.accommodationCost ?? 0));
-                          setInWorkBudget(String(t.totalBudget > 0 ? t.totalBudget : t.budget || 0));
-                          setInWorkRequireTickets(Boolean(t.requireTickets));
-                          setInWorkRequireAccommodation(Boolean(t.requireAccommodation));
-                        }}
-                        className="inline-btn"
-                        style={{ background: '#8b5cf6', color: '#fff', fontWeight: 600 }}
-                      >
-                        ⚙️ Принять в работу и оформить
-                      </button>
-                    )}
+                    {/* Per-participant «Принять в работу» buttons are rendered in the participants block above */}
 
                     {(t.status === 'DOCS_READY' || t.status === 'APPROVED_FOR_PAYMENT' || t.status === 'APPROVED') && isChiefAccountantOrAdmin && (() => {
                       const k = `trip_${t.id}_PAID`;
@@ -2107,14 +2209,15 @@ export default function TripsTab({ currentUser, projects, users }: any) {
           <div className="form-card" style={{ width: '460px', background: '#151b26' }}>
             <h3 style={{ marginTop: 0, marginBottom: '6px' }}>⚙️ Принять командировку в работу #{inWorkTrip.id}</h3>
             <p style={{ fontSize: '0.82rem', color: 'var(--text-muted)', marginTop: 0, marginBottom: '14px' }}>
-              {inWorkTrip.employee?.name} • {inWorkTrip.destination}
+              <strong>{inWorkParticipant?.employee?.name || inWorkTrip.employee?.name}</strong> · {inWorkTrip.destination}
             </p>
             <form
               onSubmit={async (e) => {
                 e.preventDefault();
                 const key = `trip_${inWorkTrip.id}_DOCS_READY`;
                 if (loadingKey === key) return;
-                if (!window.confirm(`Подтвердите действие: принять командировку #${inWorkTrip.id} в работу и оформить документы?`)) return;
+                const empName = inWorkParticipant?.employee?.name || inWorkTrip.employee?.name || 'сотрудника';
+                if (!window.confirm(`Подтвердите действие: принять в работу и оформить документы для ${empName} (Командировка #${inWorkTrip.id})?`)) return;
                 setLoadingKey(key);
                 try {
                   const res = await fetch('/api/trips', {
@@ -2122,6 +2225,7 @@ export default function TripsTab({ currentUser, projects, users }: any) {
                     headers: getAuthHeaders(),
                     body: JSON.stringify({
                       id: inWorkTrip.id,
+                      participantId: inWorkParticipant?.id || undefined,
                       status: 'DOCS_READY',
                       orderNumber: inWorkOrderNumber.trim(),
                       certificateNumber: inWorkCertificateNumber.trim(),

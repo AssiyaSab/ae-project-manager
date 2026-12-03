@@ -478,6 +478,7 @@ export async function PATCH(request: Request) {
       transitAmount,
       allowanceMode,
       employeeIds,
+      participantId,
     } = body;
     
     if (!id) {
@@ -546,8 +547,8 @@ export async function PATCH(request: Request) {
     if (body.department !== undefined && ['KIPIA', 'ELECTRIC', 'GENERAL'].includes(body.department)) {
       data.department = body.department;
     }
-    if (orderNumber !== undefined) data.orderNumber = orderNumber ? String(orderNumber).trim() : null;
-    if (certificateNumber !== undefined) data.certificateNumber = certificateNumber ? String(certificateNumber).trim() : null;
+    if (orderNumber !== undefined && !participantId) data.orderNumber = orderNumber ? String(orderNumber).trim() : null;
+    if (certificateNumber !== undefined && !participantId) data.certificateNumber = certificateNumber ? String(certificateNumber).trim() : null;
     if (employeeId !== undefined) data.employeeId = Number(employeeId);
     if (destination !== undefined) data.destination = destination;
     if (purpose !== undefined) data.purpose = purpose;
@@ -678,19 +679,74 @@ export async function PATCH(request: Request) {
     }
 
     // Бухгалтерия (ACCOUNTANT / CHIEF_ACCOUNTANT) и ADMIN могут скорректировать суточные и итоговую сумму
-    if (dailyAllowanceTotal !== undefined && !isNaN(Number(dailyAllowanceTotal)) && isAccountingOrAdmin) {
-      const nextDaily = Math.max(0, Number(dailyAllowanceTotal));
-      const nextTrans = transportCost !== undefined ? Number(transportCost) || 0 : (data.transportCost ?? existing.transportCost ?? 0);
-      const nextAccom = accommodationCost !== undefined ? Number(accommodationCost) || 0 : (data.accommodationCost ?? existing.accommodationCost ?? 0);
-      data.dailyAllowanceTotal = nextDaily;
-      data.totalBudget = nextDaily + nextTrans + nextAccom;
-      data.budget = data.totalBudget;
-    }
-
     const explicitBudget = totalBudget !== undefined ? Number(totalBudget) : (budget !== undefined ? Number(budget) : undefined);
-    if (explicitBudget !== undefined && !isNaN(explicitBudget) && isAccountingOrAdmin) {
-      data.totalBudget = explicitBudget;
-      data.budget = explicitBudget;
+    if (participantId && isAccountingOrAdmin) {
+      const nextDaily = dailyAllowanceTotal !== undefined && !isNaN(Number(dailyAllowanceTotal)) ? Math.max(0, Number(dailyAllowanceTotal)) : 0;
+      const nextTrans = transportCost !== undefined && !isNaN(Number(transportCost)) ? Math.max(0, Number(transportCost)) : 0;
+      const nextAccom = accommodationCost !== undefined && !isNaN(Number(accommodationCost)) ? Math.max(0, Number(accommodationCost)) : 0;
+      const partTotal = explicitBudget !== undefined && !isNaN(explicitBudget) ? explicitBudget : (nextDaily + nextTrans + nextAccom);
+
+      await prisma.tripParticipant.update({
+        where: { id: Number(participantId) },
+        data: {
+          status: 'DOCS_READY',
+          orderNumber: orderNumber ? String(orderNumber).trim() : null,
+          certificateNumber: certificateNumber ? String(certificateNumber).trim() : null,
+          dailyAllowanceTotal: nextDaily,
+          transportCost: nextTrans,
+          accommodationCost: nextAccom,
+          totalBudget: partTotal,
+          requireCertificate: requireCertificate !== undefined ? Boolean(requireCertificate) : true,
+          requireTickets: Boolean(requireTickets),
+          requireAccommodation: Boolean(requireAccommodation),
+          processedAt: new Date(),
+        },
+      });
+
+      const allParts = await prisma.tripParticipant.findMany({
+        where: { tripId: Number(id) },
+      });
+      if (allParts.length <= 1) {
+        data.orderNumber = orderNumber ? String(orderNumber).trim() : null;
+        data.certificateNumber = certificateNumber ? String(certificateNumber).trim() : null;
+        data.dailyAllowanceTotal = nextDaily;
+        data.transportCost = nextTrans;
+        data.accommodationCost = nextAccom;
+        data.totalBudget = partTotal;
+        data.budget = partTotal;
+      } else {
+        if (!existing.orderNumber && orderNumber) data.orderNumber = String(orderNumber).trim();
+        if (!existing.certificateNumber && certificateNumber) data.certificateNumber = String(certificateNumber).trim();
+        const readyParts = allParts.filter((pt) => pt.status === 'DOCS_READY');
+        if (readyParts.length === allParts.length) {
+          data.dailyAllowanceTotal = readyParts.reduce((s, pt) => s + (pt.dailyAllowanceTotal || 0), 0);
+          data.transportCost = readyParts.reduce((s, pt) => s + (pt.transportCost || 0), 0);
+          data.accommodationCost = readyParts.reduce((s, pt) => s + (pt.accommodationCost || 0), 0);
+          data.totalBudget = readyParts.reduce((s, pt) => s + (pt.totalBudget || 0), 0);
+          data.budget = data.totalBudget;
+        }
+      }
+      if (['PAID', 'DOCS_SUBMITTED'].includes(existing.status)) {
+        data.status = existing.status;
+      } else {
+        data.status = 'DOCS_READY';
+      }
+      if (requireTickets) data.requireTickets = true;
+      if (requireAccommodation) data.requireAccommodation = true;
+    } else {
+      if (dailyAllowanceTotal !== undefined && !isNaN(Number(dailyAllowanceTotal)) && isAccountingOrAdmin) {
+        const nextDaily = Math.max(0, Number(dailyAllowanceTotal));
+        const nextTrans = transportCost !== undefined ? Number(transportCost) || 0 : (data.transportCost ?? existing.transportCost ?? 0);
+        const nextAccom = accommodationCost !== undefined ? Number(accommodationCost) || 0 : (data.accommodationCost ?? existing.accommodationCost ?? 0);
+        data.dailyAllowanceTotal = nextDaily;
+        data.totalBudget = nextDaily + nextTrans + nextAccom;
+        data.budget = data.totalBudget;
+      }
+
+      if (explicitBudget !== undefined && !isNaN(explicitBudget) && isAccountingOrAdmin) {
+        data.totalBudget = explicitBudget;
+        data.budget = explicitBudget;
+      }
     }
 
     if (status === 'PAID' && !isChiefAccountantUser(user)) {
@@ -700,7 +756,7 @@ export async function PATCH(request: Request) {
       return NextResponse.json({ error: 'Только бухгалтерия может закрывать авансовый отчет' }, { status: 403 });
     }
 
-    if (isAccountingOrAdmin) {
+    if (isAccountingOrAdmin && !participantId) {
       if (requireCertificate !== undefined) data.requireCertificate = Boolean(requireCertificate);
       if (requireTickets !== undefined) data.requireTickets = Boolean(requireTickets);
       if (requireAccommodation !== undefined) data.requireAccommodation = Boolean(requireAccommodation);
@@ -751,7 +807,14 @@ export async function PATCH(request: Request) {
     const trip = await prisma.businessTrip.update({
       where: { id: Number(id) },
       data,
-      include: { employee: true, project: true },
+      include: {
+        employee: true,
+        project: true,
+        participants: {
+          include: { employee: { select: { id: true, name: true, role: true, title: true } } },
+          orderBy: { id: 'asc' },
+        },
+      },
     });
 
     if (
