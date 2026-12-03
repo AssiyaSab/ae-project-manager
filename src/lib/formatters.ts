@@ -81,7 +81,8 @@ export function formatShortDateTime(d: string | Date | null | undefined): string
 
 export function formatDirectorSignature(name?: string | null, title?: string | null): string {
   const cleanName = String(name || '').trim();
-  if (!cleanName) return 'Директор';
+  if (!cleanName || /^Директор$/i.test(cleanName)) return 'Директор';
+  if (/^Технический директор$/i.test(cleanName)) return 'Технический директор';
   if (/^(Технический директор|Директор)\s+/i.test(cleanName)) return cleanName;
   const cleanTitle = String(title || '').trim();
   if (cleanTitle) return `${cleanTitle} ${cleanName}`;
