@@ -527,6 +527,9 @@ export function isFsmCommandOrMenuButton(text: string): boolean {
   if (clean.startsWith('/')) return true;
   const menuButtons = [
     '📋 Утверждённые мной',
+    '📋 Утвержденные мной',
+    'Утверждённые мной',
+    'Утвержденные мной',
     '📦 К приемке на склад',
     '📝 Подать заявку на закупку',
     '✈️ Заявка на командировку',
@@ -1641,7 +1644,94 @@ export async function handleIncomingBotMessage(
 
     return {
       replyText: 'Операция отменена. Чем еще могу помочь?',
-      keyboard: defaultUserKeyboard,
+      keyboard: getMenuKeyboard(user.role),
+    };
+  }
+
+  if (
+    cleanText === '📋 Утверждённые мной' ||
+    cleanText === '📋 Утвержденные мной' ||
+    cleanText.toLowerCase() === 'утверждённые мной' ||
+    cleanText.toLowerCase() === 'утвержденные мной' ||
+    cleanText === '/approved' ||
+    cleanText === '/my_approved'
+  ) {
+    if (user.role !== 'ADMIN') {
+      return { replyText: '⛔ Этот раздел доступен только Директорам.', keyboard: getMenuKeyboard(user.role) };
+    }
+    const escMd = (s?: string | null) => String(s || '').replace(/[_*[\]`]/g, '');
+    const shortStr = (s?: string | null, max = 60) => {
+      const clean = escMd(s).trim();
+      return clean.length > max ? `${clean.slice(0, max - 1)}…` : clean;
+    };
+    const lastName = user.name.split(' ').filter(Boolean).pop() || user.name;
+    const [purs, trips, accoms] = await Promise.all([
+      prisma.purchaseRequest.findMany({
+        where: { approvedById: user.id },
+        include: { project: true },
+        orderBy: { approvedAt: 'desc' },
+        take: 15,
+      }),
+      prisma.businessTrip.findMany({
+        where: {
+          OR: [
+            { approvedById: user.id },
+            { approvedById: null, directorName: { contains: lastName, mode: 'insensitive' } },
+          ],
+        },
+        include: { project: true, employee: true },
+        orderBy: { directorApprovedAt: 'desc' },
+        take: 15,
+      }),
+      prisma.tripAccommodationRequest.findMany({
+        where: { approvedById: user.id },
+        include: { trip: { include: { project: true } }, employee: true },
+        orderBy: { directorApprovedAt: 'desc' },
+        take: 15,
+      }),
+    ]);
+
+    const combined: { ts: number; line: string }[] = [];
+    for (const p of purs) {
+      const dt = p.approvedAt || p.createdAt;
+      combined.push({
+        ts: new Date(dt).getTime(),
+        line: `🛒 *Закупка #${p.id}* (${shortStr(p.project?.name || 'Без проекта', 35)})\n   ${shortStr(p.title, 60)} • *${formatMoney(p.amount)}* • _${formatDate(dt)}_`,
+      });
+    }
+    for (const t of trips) {
+      const dt = t.directorApprovedAt || t.approvedAt || t.createdAt;
+      combined.push({
+        ts: new Date(dt).getTime(),
+        line: `✈️ *Командировка #${t.id}* (${shortStr(t.project?.name || 'Без проекта', 35)})\n   ${shortStr(t.employee?.name, 30)} → ${shortStr(t.destination, 30)} • *${formatMoney(t.totalBudget || t.budget)}* • _${formatDate(dt)}_`,
+      });
+    }
+    for (const a of accoms) {
+      const dt = a.directorApprovedAt || a.createdAt;
+      combined.push({
+        ts: new Date(dt).getTime(),
+        line: `🏠 *Проживание #${a.id}* (${shortStr(a.trip?.project?.name || a.trip?.destination || '', 35)})\n   ${shortStr(a.employee?.name, 30)} • *${formatMoney(a.amount)}* • _${formatDate(dt)}_`,
+      });
+    }
+
+    combined.sort((x, y) => y.ts - x.ts);
+    const top15 = combined.slice(0, 15);
+    const dirSig = formatDirectorSignature(user.name, (user as any).title);
+    if (top15.length === 0) {
+      return {
+        replyText: `📋 *Утверждённые вами заявки (${escMd(dirSig)}):*\n\nПока нет заявок с вашей визой.`,
+        keyboard: getMenuKeyboard(user.role),
+      };
+    }
+    let body = `📋 *Последние ${top15.length} заявок, утверждённых вами (${escMd(dirSig)}):*\n\n`;
+    for (let i = 0; i < top15.length; i++) {
+      const entry = `${i + 1}. ${top15[i].line}\n\n`;
+      if (body.length + entry.length > 3850) break;
+      body += entry;
+    }
+    return {
+      replyText: body.trim(),
+      keyboard: getMenuKeyboard(user.role),
     };
   }
 
@@ -4936,69 +5026,6 @@ export async function handleIncomingBotMessage(
     return {
       replyText: textOut,
       keyboard: inlineRows.length > 0 ? { inline_keyboard: inlineRows } : getMenuKeyboard(user.role),
-    };
-  }
-
-  if (cleanText === '📋 Утверждённые мной') {
-    if (user.role !== 'ADMIN') {
-      return { replyText: '⛔ Этот раздел доступен только Директорам.', keyboard: getMenuKeyboard(user.role) };
-    }
-    const [purs, trips, accoms] = await Promise.all([
-      prisma.purchaseRequest.findMany({
-        where: { approvedById: user.id },
-        include: { project: true },
-        orderBy: { approvedAt: 'desc' },
-        take: 15,
-      }),
-      prisma.businessTrip.findMany({
-        where: { approvedById: user.id },
-        include: { project: true, employee: true },
-        orderBy: { directorApprovedAt: 'desc' },
-        take: 15,
-      }),
-      prisma.tripAccommodationRequest.findMany({
-        where: { approvedById: user.id },
-        include: { trip: { include: { project: true } }, employee: true },
-        orderBy: { directorApprovedAt: 'desc' },
-        take: 15,
-      }),
-    ]);
-
-    const combined: { ts: number; line: string }[] = [];
-    for (const p of purs) {
-      const dt = p.approvedAt || p.createdAt;
-      combined.push({
-        ts: new Date(dt).getTime(),
-        line: `🛒 *Закупка #${p.id}* (${p.project?.name || 'Без проекта'})\n   ${p.title} • *${formatMoney(p.amount)}* • _${formatDate(dt)}_`,
-      });
-    }
-    for (const t of trips) {
-      const dt = t.directorApprovedAt || t.approvedAt || t.createdAt;
-      combined.push({
-        ts: new Date(dt).getTime(),
-        line: `✈️ *Командировка #${t.id}* (${t.project?.name || 'Без проекта'})\n   ${t.employee?.name || ''} → ${t.destination} • *${formatMoney(t.totalBudget || t.budget)}* • _${formatDate(dt)}_`,
-      });
-    }
-    for (const a of accoms) {
-      const dt = a.directorApprovedAt || a.createdAt;
-      combined.push({
-        ts: new Date(dt).getTime(),
-        line: `🏠 *Проживание #${a.id}* (${a.trip?.project?.name || a.trip?.destination || ''})\n   ${a.employee?.name || ''} • *${formatMoney(a.amount)}* • _${formatDate(dt)}_`,
-      });
-    }
-
-    combined.sort((x, y) => y.ts - x.ts);
-    const top15 = combined.slice(0, 15);
-    const dirSig = formatDirectorSignature(user.name, (user as any).title);
-    if (top15.length === 0) {
-      return {
-        replyText: `📋 *Утверждённые вами заявки (${dirSig}):*\n\nПока нет заявок с вашей визой.`,
-        keyboard: getMenuKeyboard(user.role),
-      };
-    }
-    return {
-      replyText: `📋 *Последние ${top15.length} заявок, утверждённых вами (${dirSig}):*\n\n` + top15.map((x, idx) => `${idx + 1}. ${x.line}`).join('\n\n'),
-      keyboard: getMenuKeyboard(user.role),
     };
   }
 
