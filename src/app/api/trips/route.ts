@@ -114,6 +114,10 @@ export async function GET(request: Request) {
           include: { requester: { select: { id: true, name: true } } },
           orderBy: { createdAt: 'desc' },
         },
+        comments: {
+          include: { user: { select: { id: true, name: true, role: true, title: true } } },
+          orderBy: { createdAt: 'asc' },
+        },
       },
       orderBy: { createdAt: 'desc' },
       skip: (safePage - 1) * limit,
@@ -174,6 +178,7 @@ export async function POST(request: Request) {
       ticketFileUrls,
       transitAmount,
       allowanceMode,
+      comment,
     } = body;
     let { employeeId } = body;
 
@@ -282,6 +287,19 @@ export async function POST(request: Request) {
         participants: {
           create: targetEmployeeIds.map((empId) => ({ employeeId: empId })),
         },
+        ...(comment && String(comment).trim()
+          ? {
+              comments: {
+                create: [
+                  {
+                    userId: user.id && user.id > 0 && user.id !== 999 ? user.id : null,
+                    authorName: (user as any).name || 'Сотрудник',
+                    text: String(comment).trim(),
+                  },
+                ],
+              },
+            }
+          : {}),
         ...(isDeptHeadDirect
           ? {
               deptHeadApprovedAt: now,
@@ -296,6 +314,10 @@ export async function POST(request: Request) {
         participants: { include: { employee: { select: { id: true, name: true, role: true, title: true } } } },
         accommodationRequests: { include: { employee: { select: { id: true, name: true } } } },
         weeklyTranches: { include: { requester: { select: { id: true, name: true } } } },
+        comments: {
+          include: { user: { select: { id: true, name: true, role: true, title: true } } },
+          orderBy: { createdAt: 'asc' },
+        },
       }
     });
 

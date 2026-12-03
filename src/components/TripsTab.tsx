@@ -78,6 +78,12 @@ export default function TripsTab({ currentUser, projects, users }: any) {
 
   const [editingTrip, setEditingTrip] = useState<any>(null);
   const [allowanceMode, setAllowanceMode] = useState<'FULL' | 'WEEKLY'>('FULL');
+  const [tripComment, setTripComment] = useState('');
+
+  // Модальное окно комментариев к командировке
+  const [commentsModalTrip, setCommentsModalTrip] = useState<any>(null);
+  const [newCommentText, setNewCommentText] = useState('');
+  const [isSubmittingComment, setIsSubmittingComment] = useState(false);
 
   // Модальное окно «💵 Запросить транш на неделю (суточные + жилье)»
   const [trancheModalTrip, setTrancheModalTrip] = useState<any>(null);
@@ -312,6 +318,7 @@ export default function TripsTab({ currentUser, projects, users }: any) {
           projectId: tripProject || null,
           department: tripDepartment,
           allowanceMode,
+          comment: tripComment.trim() || undefined,
         }),
       });
       if (!res.ok) {
@@ -341,6 +348,7 @@ export default function TripsTab({ currentUser, projects, users }: any) {
       setTripNeedsHousing(false);
       setTripProject('');
       setAllowanceMode('FULL');
+      setTripComment('');
       setTripDepartment(
         currentUser?.role === 'MANAGER' && ['KIPIA', 'ELECTRIC'].includes(currentUser?.department || '')
           ? (currentUser.department as 'KIPIA' | 'ELECTRIC')
@@ -484,6 +492,43 @@ export default function TripsTab({ currentUser, projects, users }: any) {
       showToast('Ошибка сети при создании транша', 'error');
     } finally {
       setIsSubmittingTranche(false);
+    }
+  };
+
+  const handleAddTripComment = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!commentsModalTrip || !newCommentText.trim() || isSubmittingComment) return;
+    setIsSubmittingComment(true);
+    try {
+      const res = await fetch('/api/trips/comments', {
+        method: 'POST',
+        headers: getAuthHeaders(),
+        body: JSON.stringify({
+          tripId: commentsModalTrip.id,
+          text: newCommentText.trim(),
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        showToast(data.error || 'Не удалось добавить комментарий', 'error');
+        return;
+      }
+      setCommentsModalTrip((prev: any) =>
+        prev ? { ...prev, comments: [...(prev.comments || []), data] } : prev
+      );
+      setTrips((prev: any[]) =>
+        prev.map((item: any) =>
+          item.id === commentsModalTrip.id
+            ? { ...item, comments: [...(item.comments || []), data] }
+            : item
+        )
+      );
+      setNewCommentText('');
+      showToast('💬 Комментарий добавлен', 'success');
+    } catch {
+      showToast('Ошибка сети при добавлении комментария', 'error');
+    } finally {
+      setIsSubmittingComment(false);
     }
   };
 
@@ -1004,6 +1049,20 @@ export default function TripsTab({ currentUser, projects, users }: any) {
             </label>
           </div>
 
+          <div style={{ width: '100%' }}>
+            <label style={{ display: 'block', fontSize: '0.75rem', color: 'var(--text-muted)', marginBottom: '4px' }}>
+              💬 Комментарий / примечание (опционально)
+            </label>
+            <textarea
+              className="form-input"
+              rows={2}
+              placeholder="Детали поездки, пожелания по билетам, жилью или обоснование..."
+              value={tripComment}
+              onChange={(e) => setTripComment(e.target.value)}
+              style={{ width: '100%', resize: 'vertical' }}
+            />
+          </div>
+
           <div style={{ display: 'flex', justifyContent: 'flex-end', alignItems: 'center', paddingTop: '6px', borderTop: '1px dashed var(--border-color)' }}>
             <button className="btn-submit" type="submit" style={{ margin: 0, padding: '10px 24px' }}>
               🚀 + Подать заявку на командировку
@@ -1410,6 +1469,29 @@ export default function TripsTab({ currentUser, projects, users }: any) {
                         💵 Запросить транш на неделю (суточные + жилье)
                       </button>
                     )}
+
+                    {(() => {
+                      const commentsCount = Array.isArray(t.comments) ? t.comments.length : 0;
+                      return (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setCommentsModalTrip(t);
+                            setNewCommentText('');
+                          }}
+                          className="inline-btn"
+                          style={{
+                            background: commentsCount > 0 ? 'rgba(245, 158, 11, 0.22)' : 'rgba(245, 158, 11, 0.12)',
+                            color: commentsCount > 0 ? '#fde68a' : '#fbbf24',
+                            border: commentsCount > 0 ? '1px solid rgba(245, 158, 11, 0.5)' : '1px solid rgba(245, 158, 11, 0.28)',
+                            fontSize: '0.76rem',
+                            fontWeight: 600,
+                          }}
+                        >
+                          💬 Комментарии{commentsCount > 0 ? ` (${commentsCount})` : ''}
+                        </button>
+                      );
+                    })()}
 
                     {(isAccountingOrAdmin ||
                       (currentUser?.role === 'MANAGER' &&
@@ -2570,6 +2652,94 @@ export default function TripsTab({ currentUser, projects, users }: any) {
                   }}
                 >
                   {loadingKey === `accom_create_${accomModalTrip.id}` ? '⏳ Отправка...' : '🏠 Отправить Директору'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {commentsModalTrip && (
+        <div style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, background: 'rgba(0,0,0,0.8)', display: 'flex', justifyContent: 'center', alignItems: 'center', zIndex: 1000, padding: '16px' }}>
+          <div className="form-card" style={{ width: '540px', maxWidth: '100%', maxHeight: '90vh', display: 'flex', flexDirection: 'column', gap: '12px', background: '#151b26' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
+              <div>
+                <h3 style={{ margin: 0 }}>💬 Комментарии к командировке #{commentsModalTrip.id}</h3>
+                <div style={{ fontSize: '0.8rem', color: 'var(--text-muted)', marginTop: '2px' }}>
+                  {commentsModalTrip.destination} • {formatDate(commentsModalTrip.startDate)} – {formatDate(commentsModalTrip.endDate)}
+                </div>
+              </div>
+              <button type="button" className="inline-btn" onClick={() => setCommentsModalTrip(null)}>✕</button>
+            </div>
+
+            <div style={{ flex: 1, overflowY: 'auto', maxHeight: '360px', display: 'flex', flexDirection: 'column', gap: '8px', padding: '4px 2px' }}>
+              {(!commentsModalTrip.comments || commentsModalTrip.comments.length === 0) ? (
+                <div style={{ padding: '20px', textAlign: 'center', color: 'var(--text-muted)', fontSize: '0.84rem', background: 'rgba(255,255,255,0.03)', borderRadius: '8px' }}>
+                  Пока нет комментариев. Напишите первый комментарий ниже.
+                </div>
+              ) : (
+                commentsModalTrip.comments.map((c: any) => {
+                  const roleLabelMap: Record<string, string> = {
+                    ADMIN: 'Директор',
+                    MANAGER: 'Руководитель',
+                    CHIEF_ACCOUNTANT: 'Гл. бухгалтер',
+                    ACCOUNTANT: 'Бухгалтер',
+                    SUPPLY: 'Снабжение',
+                    ENGINEER: 'Инженер',
+                    ASSEMBLER: 'Сборщик',
+                  };
+                  const authorTitle = c.user?.title || (c.user?.role ? roleLabelMap[c.user.role] || c.user.role : '');
+                  const dt = new Date(c.createdAt);
+                  const timeStr = `${formatDate(dt)} ${String(dt.getHours()).padStart(2, '0')}:${String(dt.getMinutes()).padStart(2, '0')}`;
+                  return (
+                    <div
+                      key={c.id}
+                      style={{
+                        padding: '10px 12px',
+                        borderRadius: '8px',
+                        background: 'rgba(245, 158, 11, 0.08)',
+                        border: '1px solid rgba(245, 158, 11, 0.25)',
+                      }}
+                    >
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', marginBottom: '4px', flexWrap: 'wrap' }}>
+                        <div style={{ fontSize: '0.82rem', fontWeight: 700, color: '#fde68a' }}>
+                          {c.user?.name || c.authorName || 'Сотрудник'}
+                          {authorTitle && (
+                            <span style={{ fontWeight: 400, color: 'var(--text-muted)', marginLeft: '6px', fontSize: '0.75rem' }}>
+                              ({authorTitle})
+                            </span>
+                          )}
+                        </div>
+                        <div style={{ fontSize: '0.73rem', color: 'var(--text-muted)' }}>{timeStr}</div>
+                      </div>
+                      <div style={{ fontSize: '0.85rem', color: '#f8fafc', whiteSpace: 'pre-wrap', lineHeight: 1.4 }}>
+                        {c.text}
+                      </div>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+
+            <form onSubmit={handleAddTripComment} style={{ display: 'flex', flexDirection: 'column', gap: '8px', borderTop: '1px solid var(--border-color)', paddingTop: '10px' }}>
+              <textarea
+                className="form-input"
+                rows={3}
+                placeholder="Написать комментарий по командировке..."
+                value={newCommentText}
+                onChange={(e) => setNewCommentText(e.target.value)}
+                required
+                style={{ width: '100%', resize: 'vertical' }}
+              />
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px' }}>
+                <button type="button" className="inline-btn" onClick={() => setCommentsModalTrip(null)}>Закрыть</button>
+                <button
+                  type="submit"
+                  disabled={isSubmittingComment || !newCommentText.trim()}
+                  className="btn-submit"
+                  style={{ margin: 0, background: '#f59e0b', color: '#0f172a', fontWeight: 700 }}
+                >
+                  {isSubmittingComment ? '⏳ Отправка...' : '💬 Отправить комментарий'}
                 </button>
               </div>
             </form>
