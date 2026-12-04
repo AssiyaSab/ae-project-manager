@@ -21,6 +21,14 @@ export async function GET(request: Request) {
             alerts: true,
           },
         },
+        _count: {
+          select: {
+            purchaseRequests: true,
+            businessTrips: true,
+            tasks: true,
+            estimateItems: true,
+          },
+        },
       },
       orderBy: { createdAt: 'desc' },
     });

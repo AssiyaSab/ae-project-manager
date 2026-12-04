@@ -58,6 +58,12 @@ interface Project {
   tasks: Task[];
   managerId: number | null;
   manager: User | null;
+  _count?: {
+    purchaseRequests?: number;
+    businessTrips?: number;
+    tasks?: number;
+    estimateItems?: number;
+  };
 }
 
 interface ChatMessage {
@@ -855,11 +861,85 @@ export default function Home() {
     }
   };
 
-  // Delete Project
-  const handleDeleteProject = async (projectId: number) => {
-    if (!window.confirm('Вы уверены, что хотите удалить этот проект и все его задачи?')) return;
+  const [mergeSourceProject, setMergeSourceProject] = useState<Project | null>(null);
+  const [mergeTargetId, setMergeTargetId] = useState<string>('');
+  const [isMergingProject, setIsMergingProject] = useState(false);
+
+  const openMergeProjectModal = (proj: Project) => {
+    setMergeSourceProject(proj);
+    const firstOther = projects.find((p) => p.id !== proj.id);
+    setMergeTargetId(firstOther ? String(firstOther.id) : '');
+  };
+
+  const handleMergeProjects = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!mergeSourceProject || !mergeTargetId) return;
+    const targetProj = projects.find((p) => p.id === Number(mergeTargetId));
+    if (!targetProj) return;
+    if (!window.confirm(`Перенести все закупки, командировки, задачи и смету из «${mergeSourceProject.name}» в «${targetProj.name}» и удалить дубликат «${mergeSourceProject.name}»?`)) {
+      return;
+    }
+    setIsMergingProject(true);
     try {
-      await fetch(`/api/projects?projectId=${projectId}`, {
+      const res = await fetch('/api/projects/merge', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-admin-password': adminPassword || '',
+          'x-auth-password': adminPassword || '',
+          'x-auth-login': localStorage.getItem('ae_auth_login') || '',
+        },
+        body: JSON.stringify({
+          sourceProjectId: mergeSourceProject.id,
+          targetProjectId: Number(mergeTargetId),
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        showToast(data.error || 'Не удалось объединить проекты', 'error');
+        return;
+      }
+      const m = data.moved || {};
+      showToast(
+        `✅ Перенесено в «${targetProj.name}»: закупок ${m.purchasesCount || 0}, командировок ${m.tripsCount || 0}, задач ${m.tasksCount || 0}`,
+        'success'
+      );
+      setMergeSourceProject(null);
+      setMergeTargetId('');
+      refreshData();
+    } catch (err) {
+      console.error(err);
+      showToast('Ошибка сети при объединении проектов', 'error');
+    } finally {
+      setIsMergingProject(false);
+    }
+  };
+
+  // Delete Project
+  const handleDeleteProject = async (project: Project) => {
+    const pCnt = project._count?.purchaseRequests || 0;
+    const trCnt = project._count?.businessTrips || 0;
+    const tCnt = project._count?.tasks ?? project.tasks?.length ?? 0;
+    const eCnt = project._count?.estimateItems || 0;
+    if (pCnt > 0 || trCnt > 0 || tCnt > 0 || eCnt > 0) {
+      if (
+        window.confirm(
+          `⚠️ В проекте «${project.name}» есть связанные данные:\n` +
+          `• Закупок ТМЦ/услуг: ${pCnt}\n` +
+          `• Командировок: ${trCnt}\n` +
+          `• Задач: ${tCnt}\n` +
+          `• Позиций сметы: ${eCnt}\n\n` +
+          `При удалении закупки, задачи и смета будут удалены безвозвратно!\n\n` +
+          `Нажмите «ОК», чтобы открыть «🔀 Объединить» и перенести всё в основной проект.`
+        )
+      ) {
+        openMergeProjectModal(project);
+      }
+      return;
+    }
+    if (!window.confirm(`Вы уверены, что хотите удалить пустой проект «${project.name}»?`)) return;
+    try {
+      await fetch(`/api/projects?projectId=${project.id}`, {
         method: 'DELETE',
         headers: { 'x-admin-password': adminPassword || '', 'x-auth-password': adminPassword || '', 'x-auth-login': localStorage.getItem('ae_auth_login') || '' }
       });
@@ -1714,7 +1794,16 @@ export default function Home() {
                                     ✏️
                                   </button>
                                   <button 
-                                    onClick={(e) => { e.stopPropagation(); handleDeleteProject(project.id); }}
+                                    type="button"
+                                    onClick={(e) => { e.stopPropagation(); openMergeProjectModal(project); }}
+                                    className="inline-btn"
+                                    style={{ fontSize: '0.73rem', padding: '3px 8px', background: 'rgba(56, 189, 248, 0.16)', color: '#38bdf8', border: '1px solid rgba(56, 189, 248, 0.35)', borderRadius: '6px' }}
+                                    title="Перенести все заявки и задачи в другой проект и удалить дубликат"
+                                  >
+                                    🔀 Объединить
+                                  </button>
+                                  <button 
+                                    onClick={(e) => { e.stopPropagation(); handleDeleteProject(project); }}
                                     style={{ background: 'transparent', border: 'none', cursor: 'pointer', fontSize: '0.95rem', opacity: 0.6, padding: '2px 6px', borderRadius: '4px', display: 'inline-flex', alignItems: 'center' }}
                                     title="Удалить проект"
                                   >
@@ -3212,6 +3301,83 @@ export default function Home() {
       )}
       {estimateProject && (
         <ProjectEstimateModal project={estimateProject} onClose={() => setEstimateProject(null)} />
+      )}
+      {mergeSourceProject && (
+        <div
+          onClick={(e) => { if (e.target === e.currentTarget && !isMergingProject) setMergeSourceProject(null); }}
+          style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.78)', display: 'flex', justifyContent: 'center', alignItems: 'center', zIndex: 1100, padding: '16px' }}
+        >
+          <div className="form-card" style={{ width: 'min(520px, 100%)', background: '#151b26', border: '1px solid rgba(255,255,255,0.12)', borderRadius: '12px', padding: '20px' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px' }}>
+              <h3 style={{ margin: 0, fontSize: '1.05rem' }}>🔀 Объединить проекты</h3>
+              <button
+                type="button"
+                disabled={isMergingProject}
+                onClick={() => setMergeSourceProject(null)}
+                className="inline-btn"
+                style={{ background: 'rgba(255,255,255,0.08)', color: 'var(--text-primary)', padding: '4px 10px' }}
+              >
+                ✕
+              </button>
+            </div>
+            <form onSubmit={handleMergeProjects} style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
+              <div style={{ padding: '10px 12px', borderRadius: '8px', background: 'rgba(239, 68, 68, 0.1)', border: '1px solid rgba(239, 68, 68, 0.3)' }}>
+                <div style={{ fontSize: '0.78rem', color: '#fca5a5', marginBottom: '4px', fontWeight: 600 }}>
+                  Откуда переносим (дубликат будет удалён):
+                </div>
+                <div style={{ fontWeight: 700, fontSize: '0.95rem', color: '#fff' }}>
+                  {mergeSourceProject.name}
+                </div>
+                <div style={{ fontSize: '0.78rem', color: '#cbd5e1', marginTop: '4px' }}>
+                  Закупок ТМЦ: <strong>{mergeSourceProject._count?.purchaseRequests || 0}</strong> ·
+                  Командировок: <strong>{mergeSourceProject._count?.businessTrips || 0}</strong> ·
+                  Задач: <strong>{mergeSourceProject._count?.tasks ?? mergeSourceProject.tasks?.length ?? 0}</strong> ·
+                  Позиций сметы: <strong>{mergeSourceProject._count?.estimateItems || 0}</strong>
+                </div>
+              </div>
+
+              <div>
+                <label style={{ display: 'block', fontSize: '0.8rem', color: 'var(--text-muted)', marginBottom: '6px' }}>
+                  В какой основной проект перенести все заявки и задачи:
+                </label>
+                <select
+                  className="form-select"
+                  value={mergeTargetId}
+                  onChange={(e) => setMergeTargetId(e.target.value)}
+                  required
+                >
+                  <option value="">-- Выберите основной проект --</option>
+                  {projects
+                    .filter((p) => p.id !== mergeSourceProject.id)
+                    .map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.name} (закупок: {p._count?.purchaseRequests || 0}, задач: {p._count?.tasks ?? p.tasks?.length ?? 0})
+                      </option>
+                    ))}
+                </select>
+              </div>
+
+              <div style={{ display: 'flex', gap: '10px', justifyContent: 'flex-end', marginTop: '6px' }}>
+                <button
+                  type="button"
+                  disabled={isMergingProject}
+                  onClick={() => setMergeSourceProject(null)}
+                  className="inline-btn"
+                >
+                  Отмена
+                </button>
+                <button
+                  type="submit"
+                  disabled={isMergingProject || !mergeTargetId}
+                  className="btn-submit"
+                  style={{ background: '#10b981', color: '#fff', fontWeight: 700 }}
+                >
+                  {isMergingProject ? '⏳ Перенос данных...' : '✅ Перенести заявки и удалить дубликат'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
       )}
     </div>
   );
