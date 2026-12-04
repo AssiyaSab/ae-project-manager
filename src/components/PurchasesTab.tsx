@@ -1313,7 +1313,7 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
 
     if (statusFilter === 'ALL') return true;
     if (statusFilter === 'SUPPLY_ALL') {
-      return ['NEW', 'IN_SUPPLY', 'IN_PROCUREMENT', 'PENDING_PAYMENT_APPROVAL', 'APPROVED_FOR_PAYMENT', 'PAID', 'PAID_AND_ORDERED', 'IN_PRODUCTION', 'ON_ORDER', 'POA_ISSUED', 'IN_TRANSIT', 'PARTIALLY_DELIVERED'].includes(p.status);
+      return ['NEW', 'IN_SUPPLY', 'IN_PROCUREMENT', 'PAID', 'PAID_AND_ORDERED', 'PARTIALLY_DELIVERED'].includes(p.status);
     }
     if (statusFilter === 'NEW') return p.status === 'NEW';
     if (statusFilter === 'PENDING_GIP') return ['PENDING_APPROVAL', 'PENDING', 'PENDING_EXPENSE'].includes(p.status);
@@ -2149,13 +2149,14 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
         </form>
         )}
 
-        {/* АНАЛИТИКА И ФИЛЬТР ПО НАПРАВЛЕНИЯМ (КИПиА / ЭЛЕКТРИКА) */}
-        <div style={{ display: 'flex', gap: '12px', marginTop: '20px', flexWrap: 'wrap', alignItems: 'center', padding: '12px 15px', background: 'var(--bg-input)', borderRadius: '10px', border: '1px solid var(--border-color)' }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-            <span style={{ fontSize: '0.82rem', color: 'var(--text-muted)', fontWeight: 600 }}>📊 Аналитика:</span>
+        {/* СТРОКА 1: АНАЛИТИКА И ФИЛЬТР ПО НАПРАВЛЕНИЯМ (ТОЛЬКО ДЛЯ ADMIN / MANAGER / CHIEF_ACCOUNTANT) */}
+        {['ADMIN', 'MANAGER', 'CHIEF_ACCOUNTANT'].includes(role) && (
+        <div style={{ display: 'flex', gap: '8px', marginTop: '12px', flexWrap: 'wrap', alignItems: 'center', padding: '8px 12px', background: 'var(--bg-input)', borderRadius: '8px', border: '1px solid var(--border-color)' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+            <span style={{ fontSize: '0.78rem', color: 'var(--text-muted)', fontWeight: 600 }}>📊 Аналитика:</span>
             <select 
               className="form-select" 
-              style={{ width: 'auto', minWidth: '190px', padding: '5px 10px', fontSize: '0.8rem', height: '32px' }}
+              style={{ width: 'auto', minWidth: '170px', padding: '4px 8px', fontSize: '0.78rem', height: '30px' }}
               value={projectFilter}
               onChange={e => setProjectFilter(e.target.value)}
             >
@@ -2164,20 +2165,20 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
             </select>
           </div>
 
-          <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center', flex: 1 }}>
+          <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', alignItems: 'center', flex: 1 }}>
             <button
               type="button"
               onClick={() => setDisciplineFilter('ALL')}
               className="inline-btn"
-              style={{ fontSize: '0.78rem', padding: '5px 12px', background: disciplineFilter === 'ALL' ? '#334155' : 'var(--bg-card)', color: disciplineFilter === 'ALL' ? '#fff' : 'var(--text-primary)', border: disciplineFilter === 'ALL' ? '1px solid #64748b' : '1px solid var(--border-color)' }}
+              style={{ fontSize: '0.75rem', padding: '4px 10px', background: disciplineFilter === 'ALL' ? '#334155' : 'var(--bg-card)', color: disciplineFilter === 'ALL' ? '#fff' : 'var(--text-primary)', border: disciplineFilter === 'ALL' ? '1px solid #64748b' : '1px solid var(--border-color)' }}
             >
-              Все направления
+              Все
             </button>
             <button
               type="button"
               onClick={() => setDisciplineFilter(disciplineFilter === 'KIP' ? 'ALL' : 'KIP')}
               className="inline-btn"
-              style={{ fontSize: '0.78rem', padding: '5px 12px', background: disciplineFilter === 'KIP' ? 'rgba(14, 165, 233, 0.25)' : 'rgba(14, 165, 233, 0.08)', color: '#0284c7', border: disciplineFilter === 'KIP' ? '1px solid #0ea5e9' : '1px solid rgba(14, 165, 233, 0.35)' }}
+              style={{ fontSize: '0.75rem', padding: '4px 10px', background: disciplineFilter === 'KIP' ? 'rgba(14, 165, 233, 0.25)' : 'rgba(14, 165, 233, 0.08)', color: '#0284c7', border: disciplineFilter === 'KIP' ? '1px solid #0ea5e9' : '1px solid rgba(14, 165, 233, 0.35)' }}
             >
               🎛️ КИПиА ({analytics.kipCount}): <strong>{analytics.kipSum.toLocaleString('ru-RU')} ₸</strong>
             </button>
@@ -2185,7 +2186,7 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
               type="button"
               onClick={() => setDisciplineFilter(disciplineFilter === 'ELECTRO' ? 'ALL' : 'ELECTRO')}
               className="inline-btn"
-              style={{ fontSize: '0.78rem', padding: '5px 12px', background: disciplineFilter === 'ELECTRO' ? 'rgba(245, 158, 11, 0.25)' : 'rgba(245, 158, 11, 0.08)', color: '#d97706', border: disciplineFilter === 'ELECTRO' ? '1px solid #f59e0b' : '1px solid rgba(245, 158, 11, 0.35)' }}
+              style={{ fontSize: '0.75rem', padding: '4px 10px', background: disciplineFilter === 'ELECTRO' ? 'rgba(245, 158, 11, 0.25)' : 'rgba(245, 158, 11, 0.08)', color: '#d97706', border: disciplineFilter === 'ELECTRO' ? '1px solid #f59e0b' : '1px solid rgba(245, 158, 11, 0.35)' }}
             >
               ⚡ Электрика ({analytics.electroCount}): <strong>{analytics.electroSum.toLocaleString('ru-RU')} ₸</strong>
             </button>
@@ -2193,17 +2194,18 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
               type="button"
               onClick={() => setDisciplineFilter(disciplineFilter === 'GENERAL' ? 'ALL' : 'GENERAL')}
               className="inline-btn"
-              style={{ fontSize: '0.78rem', padding: '5px 12px', background: disciplineFilter === 'GENERAL' ? '#475569' : 'var(--bg-card)', color: disciplineFilter === 'GENERAL' ? '#fff' : 'var(--text-secondary)', border: '1px solid var(--border-color)' }}
+              style={{ fontSize: '0.75rem', padding: '4px 10px', background: disciplineFilter === 'GENERAL' ? '#475569' : 'var(--bg-card)', color: disciplineFilter === 'GENERAL' ? '#fff' : 'var(--text-secondary)', border: '1px solid var(--border-color)' }}
             >
               📦 Общее ({analytics.generalCount}): <strong>{analytics.generalSum.toLocaleString('ru-RU')} ₸</strong>
             </button>
           </div>
         </div>
+        )}
 
-        {/* SEARCH BAR */}
-        <div style={{ display: 'flex', gap: '10px', marginTop: '14px', alignItems: 'center', flexWrap: 'wrap' }}>
-          <div style={{ position: 'relative', flex: '1 1 280px', minWidth: '220px' }}>
-            <span style={{ position: 'absolute', left: '12px', top: '50%', transform: 'translateY(-50%)', color: 'var(--text-muted)', pointerEvents: 'none', fontSize: '0.9rem' }}>
+        {/* СТРОКА 2: ПОИСК + ТИП */}
+        <div style={{ display: 'flex', gap: '8px', marginTop: '10px', alignItems: 'center', flexWrap: 'wrap' }}>
+          <div style={{ position: 'relative', flex: '1 1 260px', minWidth: '200px' }}>
+            <span style={{ position: 'absolute', left: '10px', top: '50%', transform: 'translateY(-50%)', color: 'var(--text-muted)', pointerEvents: 'none', fontSize: '0.85rem' }}>
               🔍
             </span>
             <input
@@ -2214,10 +2216,10 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
               onChange={e => setSearchQuery(e.target.value)}
               style={{
                 width: '100%',
-                paddingLeft: '36px',
-                paddingRight: searchQuery ? '36px' : '12px',
-                height: '38px',
-                fontSize: '0.88rem',
+                paddingLeft: '32px',
+                paddingRight: searchQuery ? '32px' : '10px',
+                height: '34px',
+                fontSize: '0.84rem',
               }}
             />
             {searchQuery && (
@@ -2227,15 +2229,15 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
                 title="Очистить поиск"
                 style={{
                   position: 'absolute',
-                  right: '8px',
+                  right: '6px',
                   top: '50%',
                   transform: 'translateY(-50%)',
                   background: 'transparent',
                   border: 'none',
                   color: 'var(--text-muted)',
                   cursor: 'pointer',
-                  fontSize: '0.95rem',
-                  padding: '4px 6px',
+                  fontSize: '0.9rem',
+                  padding: '2px 5px',
                 }}
               >
                 ✕
@@ -2243,144 +2245,114 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
             )}
           </div>
           {normalizedSearch && (
-            <span style={{ fontSize: '0.82rem', color: 'var(--text-muted)', whiteSpace: 'nowrap' }}>
+            <span style={{ fontSize: '0.78rem', color: 'var(--text-muted)', whiteSpace: 'nowrap' }}>
               Найдено: <strong style={{ color: 'var(--text-primary)' }}>{filteredPurchases.length}</strong>
             </span>
           )}
-        </div>
-
-        {/* FILTERS */}
-        <div style={{ display: 'flex', gap: '10px', marginTop: '14px', flexWrap: 'wrap', alignItems: 'center' }}>
-          <span style={{ fontSize: '0.85rem', color: 'var(--text-muted)', fontWeight: 600 }}>Фильтры:</span>
-          
-          {(role === 'SUPPLY' || role === 'ADMIN') && (
-            <button
-              onClick={() => setStatusFilter('SUPPLY_ALL')}
-              className="inline-btn"
-              style={{ background: statusFilter === 'SUPPLY_ALL' ? '#0ea5e9' : 'rgba(14, 165, 233, 0.14)', color: '#fff', fontWeight: 600 }}
-            >
-              📦 Все задачи снабжения
-            </button>
-          )}
-
-          <button 
-            onClick={() => setStatusFilter('ALL')} 
-            className="inline-btn" 
-            style={{ background: statusFilter === 'ALL' ? '#3b82f6' : 'rgba(255,255,255,0.05)', color: '#fff' }}
-          >
-            Все ({purchases.length})
-          </button>
-          
-          <button 
-            onClick={() => setStatusFilter('PENDING_GIP')} 
-            className="inline-btn" 
-            style={{ background: statusFilter === 'PENDING_GIP' ? '#f59e0b' : 'rgba(255,255,255,0.05)', color: '#fff' }}
-          >
-            ⏳ Ждут Директора
-          </button>
-          
-          <button 
-            onClick={() => setStatusFilter('SUPPLY')} 
-            className="inline-btn" 
-            style={{ background: statusFilter === 'SUPPLY' ? '#3b82f6' : 'rgba(255,255,255,0.05)', color: '#fff' }}
-          >
-            📦 В снабжении
-          </button>
-
-          <button 
-            onClick={() => setStatusFilter('GIP_INVOICE')} 
-            className="inline-btn" 
-            style={{ background: statusFilter === 'GIP_INVOICE' ? '#a855f7' : 'rgba(255,255,255,0.05)', color: '#fff' }}
-          >
-            📑 Утверждение счета
-          </button>
-
-          <button 
-            onClick={() => setStatusFilter('ACCOUNTANT')} 
-            className="inline-btn" 
-            style={{ background: statusFilter === 'ACCOUNTANT' ? '#f97316' : 'rgba(255,255,255,0.05)', color: '#fff' }}
-          >
-            💳 На оплате
-          </button>
-
-          <button 
-            onClick={() => setStatusFilter('POA_ISSUED')} 
-            className="inline-btn" 
-            style={{ background: statusFilter === 'POA_ISSUED' ? '#8b5cf6' : 'rgba(255,255,255,0.05)', color: '#fff' }}
-          >
-            📜 Доверенность Д-1
-          </button>
-
-          <button 
-            onClick={() => setStatusFilter('IN_TRANSIT')} 
-            className="inline-btn" 
-            style={{ background: statusFilter === 'IN_TRANSIT' ? '#3b82f6' : 'rgba(255,255,255,0.05)', color: '#fff' }}
-          >
-            🚚 В пути
-          </button>
-
-          <button 
-            onClick={() => setStatusFilter('DELIVERED')} 
-            className="inline-btn" 
-            style={{ background: statusFilter === 'DELIVERED' ? '#14b8a6' : 'rgba(255,255,255,0.05)', color: '#fff' }}
-          >
-            ✅ На складе
-          </button>
-
-          {/* Type filter dropdown */}
-          <select 
-            className="form-select" 
-            style={{ width: '160px', marginLeft: 'auto', padding: '6px 10px', fontSize: '0.8rem' }}
+          <select
+            className="form-select"
+            style={{ width: '150px', padding: '4px 8px', fontSize: '0.8rem', height: '34px' }}
             value={typeFilter}
             onChange={e => setTypeFilter(e.target.value)}
           >
-            <option value="ALL">Все типы</option>
-            <option value="INVOICE">🏢 Только Безнал</option>
-            <option value="EXPENSE">🧾 Только Подотчет</option>
+            <option value="ALL">🏷️ Все типы</option>
+            <option value="INVOICE">🏢 Безнал</option>
+            <option value="EXPENSE">🧾 Подотчет</option>
           </select>
         </div>
 
-        {(role === 'SUPPLY' || role === 'ADMIN') && (() => {
-          const cNew = purchases.filter((p) => p.status === 'NEW').length;
-          const cInSupply = purchases.filter((p) => ['IN_SUPPLY', 'IN_PROCUREMENT'].includes(p.status)).length;
-          const cPendingDir = purchases.filter((p) => p.status === 'PENDING_PAYMENT_APPROVAL').length;
-          const cApproved = purchases.filter((p) => p.status === 'APPROVED_FOR_PAYMENT').length;
-          const cPaid = purchases.filter((p) => ['PAID', 'PAID_AND_ORDERED'].includes(p.status)).length;
-          const cPartial = purchases.filter((p) => p.status === 'PARTIALLY_DELIVERED').length;
-          const pills = [
-            { key: 'NEW', label: `Новые: ${cNew}`, active: statusFilter === 'NEW', color: '#38bdf8' },
-            { key: 'SUPPLY', label: `В подборе счета: ${cInSupply}`, active: statusFilter === 'SUPPLY', color: '#60a5fa' },
-            { key: 'GIP_INVOICE', label: `Ждут директора: ${cPendingDir}`, active: statusFilter === 'GIP_INVOICE', color: '#a855f7' },
-            { key: 'ACCOUNTANT', label: `Ждут оплаты: ${cApproved}`, active: statusFilter === 'ACCOUNTANT', color: '#f97316' },
-            { key: 'POA_ISSUED', label: `Оплачено (в путь): ${cPaid}`, active: statusFilter === 'POA_ISSUED', color: '#10b981' },
-            { key: 'PARTIALLY_DELIVERED', label: `Частично: ${cPartial}`, active: statusFilter === 'PARTIALLY_DELIVERED', color: '#fbbf24' },
-          ];
+        {/* СТРОКА 3: КНОПКИ СТАТУСОВ СО СЧЁТЧИКАМИ */}
+        {(() => {
+          const cSupplyTodo = purchases.filter((p) => ['NEW', 'IN_SUPPLY', 'IN_PROCUREMENT', 'PAID', 'PAID_AND_ORDERED', 'PARTIALLY_DELIVERED'].includes(p.status)).length;
+          const cPendingGip = purchases.filter((p) => ['PENDING_APPROVAL', 'PENDING', 'PENDING_EXPENSE'].includes(p.status)).length;
+          const cInSupply = purchases.filter((p) => ['IN_SUPPLY', 'IN_PROCUREMENT', 'APPROVED'].includes(p.status)).length;
+          const cGipInvoice = purchases.filter((p) => p.status === 'PENDING_PAYMENT_APPROVAL').length;
+          const cAccountant = purchases.filter((p) => ['APPROVED_FOR_PAYMENT', 'APPROVED_EXPENSE'].includes(p.status)).length;
+          const cPoa = purchases.filter((p) => ['PAID_AND_ORDERED', 'PAID', 'POA_ISSUED'].includes(p.status)).length;
+          const cInTransit = purchases.filter((p) => ['IN_TRANSIT', 'POA_ISSUED', 'PAID_AND_ORDERED', 'PAID'].includes(p.status)).length;
+          const cDelivered = purchases.filter((p) => p.status === 'DELIVERED').length;
+
           return (
-            <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', marginTop: '10px', padding: '8px 10px', borderRadius: '8px', background: 'rgba(14, 165, 233, 0.06)', border: '1px solid rgba(14, 165, 233, 0.2)' }}>
-              {pills.map((pill) => (
+            <div style={{ display: 'flex', gap: '6px', marginTop: '8px', flexWrap: 'wrap', alignItems: 'center' }}>
+              {role === 'SUPPLY' && (
                 <button
-                  key={pill.key}
-                  type="button"
-                  onClick={() => setStatusFilter(statusFilter === pill.key ? 'SUPPLY_ALL' : pill.key)}
+                  onClick={() => setStatusFilter('SUPPLY_ALL')}
                   className="inline-btn"
-                  style={{
-                    fontSize: '0.75rem',
-                    padding: '4px 9px',
-                    background: pill.active ? pill.color : 'rgba(255,255,255,0.06)',
-                    color: pill.active ? '#0f172a' : '#e2e8f0',
-                    fontWeight: pill.active ? 700 : 600,
-                    border: `1px solid ${pill.active ? pill.color : 'rgba(255,255,255,0.12)'}`,
-                  }}
+                  style={{ background: statusFilter === 'SUPPLY_ALL' ? '#0ea5e9' : 'rgba(14, 165, 233, 0.14)', color: '#fff', fontWeight: 700, fontSize: '0.76rem', padding: '5px 10px' }}
                 >
-                  {pill.label}
+                  📦 К исполнению ({cSupplyTodo})
                 </button>
-              ))}
+              )}
+
+              <button
+                onClick={() => setStatusFilter('ALL')}
+                className="inline-btn"
+                style={{ background: statusFilter === 'ALL' ? '#3b82f6' : 'rgba(255,255,255,0.05)', color: '#fff', fontSize: '0.76rem', padding: '5px 10px' }}
+              >
+                Все ({purchases.length})
+              </button>
+
+              <button
+                onClick={() => setStatusFilter('PENDING_GIP')}
+                className="inline-btn"
+                style={{ background: statusFilter === 'PENDING_GIP' ? '#f59e0b' : 'rgba(255,255,255,0.05)', color: '#fff', fontSize: '0.76rem', padding: '5px 10px' }}
+              >
+                ⏳ Ждут Директора ({cPendingGip})
+              </button>
+
+              <button
+                onClick={() => setStatusFilter('SUPPLY')}
+                className="inline-btn"
+                style={{ background: statusFilter === 'SUPPLY' ? '#3b82f6' : 'rgba(255,255,255,0.05)', color: '#fff', fontSize: '0.76rem', padding: '5px 10px' }}
+              >
+                📦 В снабжении ({cInSupply})
+              </button>
+
+              <button
+                onClick={() => setStatusFilter('GIP_INVOICE')}
+                className="inline-btn"
+                style={{ background: statusFilter === 'GIP_INVOICE' ? '#a855f7' : 'rgba(255,255,255,0.05)', color: '#fff', fontSize: '0.76rem', padding: '5px 10px' }}
+              >
+                📑 Утверждение счета ({cGipInvoice})
+              </button>
+
+              <button
+                onClick={() => setStatusFilter('ACCOUNTANT')}
+                className="inline-btn"
+                style={{ background: statusFilter === 'ACCOUNTANT' ? '#f97316' : 'rgba(255,255,255,0.05)', color: '#fff', fontSize: '0.76rem', padding: '5px 10px' }}
+              >
+                💳 На оплате ({cAccountant})
+              </button>
+
+              <button
+                onClick={() => setStatusFilter('POA_ISSUED')}
+                className="inline-btn"
+                style={{ background: statusFilter === 'POA_ISSUED' ? '#8b5cf6' : 'rgba(255,255,255,0.05)', color: '#fff', fontSize: '0.76rem', padding: '5px 10px' }}
+              >
+                📜 Д-1 ({cPoa})
+              </button>
+
+              <button
+                onClick={() => setStatusFilter('IN_TRANSIT')}
+                className="inline-btn"
+                style={{ background: statusFilter === 'IN_TRANSIT' ? '#3b82f6' : 'rgba(255,255,255,0.05)', color: '#fff', fontSize: '0.76rem', padding: '5px 10px' }}
+              >
+                🚚 В пути ({cInTransit})
+              </button>
+
+              <button
+                onClick={() => setStatusFilter('DELIVERED')}
+                className="inline-btn"
+                style={{ background: statusFilter === 'DELIVERED' ? '#14b8a6' : 'rgba(255,255,255,0.05)', color: '#fff', fontSize: '0.76rem', padding: '5px 10px' }}
+              >
+                ✅ На складе ({cDelivered})
+              </button>
             </div>
           );
         })()}
 
         {/* GMAIL PAGINATION & PROJECT/EMPLOYEE FILTERS (TOP) */}
-        <div style={{ marginTop: '14px' }}>
+        <div style={{ marginTop: '8px' }}>
           <GmailPaginationBar
             projects={projects}
             users={users}
