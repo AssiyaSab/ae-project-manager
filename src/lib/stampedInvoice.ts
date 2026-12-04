@@ -5,6 +5,7 @@ import fontkit from '@pdf-lib/fontkit';
 import { put } from '@vercel/blob';
 import { prisma } from '@/lib/db';
 import { getTelegramFileUrl } from '@/lib/telegram';
+import { archivePdfToTelegram } from '@/lib/telegram';
 import { officeToPdf } from '@/lib/officeToPdf';
 import { deleteBlobIfUnused } from '@/lib/blobCleanup';
 
@@ -345,6 +346,13 @@ export async function generateAndSaveStampedInvoice(
         await prisma.purchaseRequest.update({ where: { id }, data: { stampedFileUrl: blob.url } }).catch(() => {});
       }
       await deleteBlobIfUnused(previousStampedUrl, blob.url);
+      await archivePdfToTelegram(
+        outBuffer,
+        kind === 'subinvoice' ? 'Счет (подсчет)' : 'Счет со штампом',
+        id,
+        projectName,
+        `${kind}_${id}_stamped.pdf`
+      );
       return { url: blob.url, buffer: outBuffer };
     }
 
@@ -469,6 +477,13 @@ export async function generateAndSaveBakedReceiptPdf(
         data: { stampedFileUrl: blob.url },
       }).catch(() => {});
       await deleteBlobIfUnused(previousStampedUrl, blob.url);
+      await archivePdfToTelegram(
+        outBuffer,
+        'Чек (подотчет)',
+        purchase.id,
+        purchase.project?.name,
+        `receipt_${purchase.id}.pdf`
+      );
       return { url: blob.url, buffer: outBuffer };
     }
     return { url: null, buffer: outBuffer };

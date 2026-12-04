@@ -10,7 +10,7 @@ function isAsiyaAccount(u: any): boolean {
 }
 
 import { validateAuth, createAuditLog, isChiefAccountantUser } from '@/lib/auth';
-import { sendTelegramMessage } from '@/lib/telegram';
+import { sendTelegramMessage, notifyTelegramUsersParallel, archivePdfToTelegram } from '@/lib/telegram';
 import { createOrUpdateSupplyTask, completeSupplyTask, cancelSupplyTask, createOrUpdatePaymentTask, completePaymentTask, createOrUpdateWarehouseTask, completeWarehouseTask } from '@/lib/supply-tasks';
 import { reconcileProjectEstimate } from '@/lib/estimateReconcile';
 import { canApproveTripDepartment } from '@/lib/tripRules';
@@ -419,6 +419,47 @@ export async function POST(request: Request) {
         for (const d of directors) {
           if (d.telegramId) await sendTelegramMessage(d.telegramId, msg, { parse_mode: 'Markdown', reply_markup: keyboard });
         }
+      } else if (!isReimb && initialStatus === 'PENDING_PAYMENT_APPROVAL') {
+        const directors = await prisma.user.findMany({
+          where: {
+            role: 'ADMIN',
+            id: { not: 17 },
+            login: { not: 'as.bykayeva' },
+            telegramId: { not: null },
+          },
+          select: { telegramId: true },
+        });
+        const publicBaseUrl = process.env.NEXT_PUBLIC_APP_URL || 'https://ae-project-manager-nu.vercel.app';
+        const tgInvoiceLink = purchase.invoiceFileUrl
+          ? (purchase.invoiceFileUrl.startsWith('data:')
+              ? `${publicBaseUrl}/api/purchases/invoice-file?id=${purchase.id}`
+              : purchase.invoiceFileUrl)
+          : '';
+        const dirMsg =
+          `📄 *Новый счёт на утверждение по Заявке #${purchase.id}*\n` +
+          `🏗 *Проект:* ${purchase.project?.name || 'Не указан'}\n` +
+          `🏢 *Поставщик:* ${purchase.supplierName || 'Не указан'}\n` +
+          `💰 *Сумма:* ${purchase.amount.toLocaleString('ru-RU')} ₸\n` +
+          `👤 *Инициатор:* ${purchase.requester?.name || (user as any).name || 'Сотрудник'}`;
+        const dirKeyboard = {
+          inline_keyboard: [
+            [
+              { text: '✅ Утвердить счет', callback_data: `pur_approve_inv_${purchase.id}` },
+              { text: '❌ Отклонить', callback_data: `pur_reject_${purchase.id}` },
+            ],
+            [
+              { text: '🔗 Открыть в приложении', url: `${publicBaseUrl}/?tab=purchases&purchaseId=${purchase.id}` },
+              ...(tgInvoiceLink && /^https?:\/\//i.test(tgInvoiceLink)
+                ? [{ text: '📄 Скан счёта', url: tgInvoiceLink }]
+                : []),
+            ],
+          ],
+        };
+        await notifyTelegramUsersParallel(
+          directors.map((d) => d.telegramId),
+          dirMsg,
+          { parse_mode: 'Markdown', reply_markup: dirKeyboard }
+        );
       } else if (isDirectorDirectApproved) {
         // Директор создал заявку сразу со счетом -> APPROVED_FOR_PAYMENT (Главбуху на оплату + Бухгалтеру на Д-1 при ТМЦ)
         await createOrUpdatePaymentTask(purchase.id);
@@ -831,16 +872,22 @@ export async function PATCH(request: Request) {
         try {
           const accUsers = await prisma.user.findMany({
             where: { role: { in: ['ACCOUNTANT', 'CHIEF_ACCOUNTANT'] }, telegramId: { not: null } },
+            select: { telegramId: true },
           });
+          const publicBaseUrl = process.env.NEXT_PUBLIC_APP_URL || 'https://ae-project-manager-nu.vercel.app';
           const accMsg =
-            `📑 *Товар по заявке #${updated.id} принят — ожидает закрытия накладной*\n\n` +
-            `*Проект:* ${updated.project?.name || 'Без проекта'}\n` +
-            `*ТМЦ:* ${updated.title}\n` +
-            `*Поставщик:* ${updated.supplierName || 'Не указан'}\n` +
-            `*Принял:* ${actorName}`;
-          for (const acc of accUsers) {
-            if (acc.telegramId) await sendTelegramMessage(acc.telegramId, accMsg, { parse_mode: 'Markdown' }).catch(() => {});
-          }
+            `📦 *Товар по Заявке #${updated.id} (${updated.project?.name || 'Без проекта'}, поставщик ${updated.supplierName || 'Не указан'}) принят по факту (${actorName}).*\n` +
+            `Требуется подтвердить наличие накладной (ЭДО или бумажный оригинал от складовщика).`;
+          await notifyTelegramUsersParallel(
+            accUsers.map((a) => a.telegramId),
+            accMsg,
+            {
+              parse_mode: 'Markdown',
+              reply_markup: {
+                inline_keyboard: [[{ text: '🔗 Открыть в приложении', url: `${publicBaseUrl}/?tab=purchases&purchaseId=${updated.id}` }]],
+              },
+            }
+          );
           await sendWebPushByRoles(['ACCOUNTANT', 'CHIEF_ACCOUNTANT'], {
             title: `📑 Заявка #${updated.id} ожидает накладную`,
             body: `${updated.title} — товар принят (${actorName}), отметьте ЭДО или бумажную накладную`,
@@ -926,6 +973,27 @@ export async function PATCH(request: Request) {
         'CONFIRM_CLOSING_DOCS',
         `Закрыта накладная по заявке #${purchaseIdNum}: ${docLabel} (${actorName})`
       );
+
+      try {
+        const supplyUsers = await prisma.user.findMany({
+          where: { role: 'SUPPLY', telegramId: { not: null } },
+          select: { telegramId: true },
+        });
+        const publicBaseUrl = process.env.NEXT_PUBLIC_APP_URL || 'https://ae-project-manager-nu.vercel.app';
+        const closeMsg = `📑 *Заявка #${updated.id} (${updated.project?.name || 'Без проекта'}) полностью закрыта бухгалтерией:* накладная подтверждена (${docLabel}).`;
+        await notifyTelegramUsersParallel(
+          [updated.requester?.telegramId, ...supplyUsers.map((s) => s.telegramId)],
+          closeMsg,
+          {
+            parse_mode: 'Markdown',
+            reply_markup: {
+              inline_keyboard: [[{ text: '🔗 Открыть в приложении', url: `${publicBaseUrl}/?tab=purchases&purchaseId=${updated.id}` }]],
+            },
+          }
+        );
+      } catch (closeTgErr) {
+        console.error('TG notify CONFIRM_CLOSING_DOCS error:', closeTgErr);
+      }
       return NextResponse.json(updated);
     }
 
@@ -1181,20 +1249,86 @@ export async function PATCH(request: Request) {
       if (nextStatus === 'IN_TRANSIT') {
         await createOrUpdateWarehouseTask(updated.id).catch(() => {});
         await completeSupplyTask(updated.id).catch(() => {});
+        try {
+          const publicBaseUrl = process.env.NEXT_PUBLIC_APP_URL || 'https://ae-project-manager-nu.vercel.app';
+          const openKb = {
+            inline_keyboard: [[{ text: '🔗 Открыть в приложении', url: `${publicBaseUrl}/?tab=purchases&purchaseId=${updated.id}` }]],
+          };
+          if (updated.requester?.telegramId) {
+            await sendTelegramMessage(
+              updated.requester.telegramId,
+              `🧾 *Заявка #${updated.id} (${updated.project?.name || 'Без проекта'}) куплена за наличные по чеку (${formatMoney(updated.amount)}) и передаётся на склад/объект.*`,
+              { parse_mode: 'Markdown', reply_markup: openKb }
+            ).catch(() => {});
+          }
+          const accUsers = await prisma.user.findMany({
+            where: { role: { in: ['ACCOUNTANT', 'CHIEF_ACCOUNTANT'] }, telegramId: { not: null } },
+            select: { telegramId: true },
+          });
+          await notifyTelegramUsersParallel(
+            accUsers.map((a) => a.telegramId),
+            `🧾 *Заявка #${updated.id} (${updated.project?.name || 'Без проекта'}) закрыта чеком из подотчётных наличных на сумму ${formatMoney(updated.amount)} (${actorName}).*\nОплата с расчётного счёта не требуется (чек добавлен для авансового отчёта).`,
+            { parse_mode: 'Markdown', reply_markup: openKb }
+          );
+        } catch (cashTgErr) {
+          console.error('TG notify SUPPLY_CASH error:', cashTgErr);
+        }
       } else if (nextStatus === 'PENDING_PAYMENT_APPROVAL') {
         try {
-          const admins = await prisma.user.findMany({ where: { role: 'ADMIN', telegramId: { not: null } } });
+          const publicBaseUrl = process.env.NEXT_PUBLIC_APP_URL || 'https://ae-project-manager-nu.vercel.app';
+          const openKb = {
+            inline_keyboard: [[{ text: '🔗 Открыть в приложении', url: `${publicBaseUrl}/?tab=purchases&purchaseId=${updated.id}` }]],
+          };
+          const [admins, supplyUsers] = await Promise.all([
+            prisma.user.findMany({
+              where: { role: 'ADMIN', id: { not: 17 }, login: { not: 'as.bykayeva' }, telegramId: { not: null } },
+              select: { telegramId: true },
+            }),
+            prisma.user.findMany({
+              where: { role: 'SUPPLY', telegramId: { not: null } },
+              select: { telegramId: true },
+            }),
+          ]);
           const msg =
             `💳 *Заявка #${updated.id} переведена на возмещение (за свой счёт)*\n\n` +
             `*Проект:* ${updated.project?.name || 'Без проекта'}\n` +
             `*Позиция:* ${updated.title}\n` +
             `*Сумма:* ${formatMoney(updated.amount)}\n` +
             `*Получатель:* ${updated.requester?.name || actorName}`;
-          for (const a of admins) {
-            if (a.telegramId) await sendTelegramMessage(a.telegramId, msg, { parse_mode: 'Markdown' }).catch(() => {});
+          await notifyTelegramUsersParallel(
+            admins.map((a) => a.telegramId),
+            msg,
+            { parse_mode: 'Markdown', reply_markup: openKb }
+          );
+          if (isAuthor) {
+            await notifyTelegramUsersParallel(
+              supplyUsers.map((s) => s.telegramId),
+              `🔄 Заявка #${updated.id} (${updated.project?.name || 'Без проекта'}) переведена заявителем на наличный расчёт по чеку — подбор безналичного счёта больше не требуется.`,
+              { parse_mode: 'Markdown', reply_markup: openKb }
+            );
           }
         } catch (tgErr) {
           console.error('TG notify CONVERT_TO_CASH error:', tgErr);
+        }
+      } else if (isAuthor) {
+        try {
+          const publicBaseUrl = process.env.NEXT_PUBLIC_APP_URL || 'https://ae-project-manager-nu.vercel.app';
+          const supplyUsers = await prisma.user.findMany({
+            where: { role: 'SUPPLY', telegramId: { not: null } },
+            select: { telegramId: true },
+          });
+          await notifyTelegramUsersParallel(
+            supplyUsers.map((s) => s.telegramId),
+            `🔄 Заявка #${updated.id} (${updated.project?.name || 'Без проекта'}) переведена заявителем на наличный расчёт по чеку — подбор безналичного счёта больше не требуется.`,
+            {
+              parse_mode: 'Markdown',
+              reply_markup: {
+                inline_keyboard: [[{ text: '🔗 Открыть в приложении', url: `${publicBaseUrl}/?tab=purchases&purchaseId=${updated.id}` }]],
+              },
+            }
+          );
+        } catch (tgErr) {
+          console.error('TG notify CONVERT_TO_CASH supply error:', tgErr);
         }
       }
 
@@ -1995,6 +2129,17 @@ export async function PATCH(request: Request) {
 
         for (const tgId of tgRecipients) {
           await sendTelegramMessage(tgId, poaAttachMsg, { parse_mode: 'Markdown' }).catch(() => {});
+        }
+        if (process.env.TELEGRAM_ARCHIVE_CHAT_ID && /^https?:\/\//i.test(updated.poaFileUrl)) {
+          try {
+            const poaRes = await fetch(updated.poaFileUrl, { signal: AbortSignal.timeout(12000) });
+            if (poaRes.ok && (poaRes.headers.get('content-type') || '').includes('pdf')) {
+              const poaBuf = Buffer.from(await poaRes.arrayBuffer());
+              await archivePdfToTelegram(poaBuf, 'Доверенность Д-1', updated.id, updated.project?.name, `poa_${updated.id}.pdf`);
+            }
+          } catch {
+            // ignore archive fetch errors
+          }
         }
 
         const pushBody = `По заявке №${updated.id}${inTransitTag} бухгалтерия прикрепила доверенность Д-1`;

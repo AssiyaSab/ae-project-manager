@@ -6,6 +6,7 @@ import { put } from '@vercel/blob';
 import { prisma } from '@/lib/db';
 import { getWeeklyInitialPeriod } from '@/lib/tripRules';
 import { deleteBlobIfUnused } from '@/lib/blobCleanup';
+import { archivePdfToTelegram } from '@/lib/telegram';
 
 const ROLE_LABELS: Record<string, string> = {
   ADMIN: 'Директор',
@@ -268,6 +269,13 @@ export async function generateAndSaveTripRequestPdf(tripId: number): Promise<str
         data: { requestPdfUrl: blob.url },
       }).catch(() => {});
       await deleteBlobIfUnused(prevUrl, blob.url);
+      await archivePdfToTelegram(
+        outBuf,
+        'Заявка на командировку',
+        trip.id,
+        trip.project?.name,
+        `trip_request_${trip.id}.pdf`
+      );
       return blob.url;
     }
     return null;
@@ -406,6 +414,13 @@ export async function generateAndSaveTranchePdf(trancheId: number): Promise<stri
         data: { pdfUrl: blob.url },
       }).catch(() => {});
       await deleteBlobIfUnused(prevUrl, blob.url);
+      await archivePdfToTelegram(
+        outBuf,
+        'Недельный транш',
+        tranche.id,
+        tranche.trip?.project?.name,
+        `tranche_${tranche.id}.pdf`
+      );
       return blob.url;
     }
     return null;

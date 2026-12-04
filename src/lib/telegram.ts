@@ -305,3 +305,79 @@ export async function setTelegramBotCommands() {
     return null;
   }
 }
+
+export async function notifyTelegramUsersParallel(
+  chatIds: Array<string | number | null | undefined>,
+  text: string,
+  options?: {
+    parse_mode?: 'Markdown' | 'HTML';
+    reply_markup?: any;
+  }
+): Promise<void> {
+  const uniqueIds = Array.from(
+    new Set(
+      chatIds
+        .filter((id): id is string | number => id !== null && id !== undefined && String(id).trim() !== '')
+        .map((id) => String(id).trim())
+    )
+  );
+  if (uniqueIds.length === 0) return;
+  await Promise.allSettled(
+    uniqueIds.map((id) => sendTelegramMessage(id, text, options))
+  );
+}
+
+export async function sendTelegramDocument(
+  chatId: string | number,
+  documentBuffer: Buffer,
+  filename: string,
+  caption?: string
+) {
+  const token = process.env.TELEGRAM_BOT_TOKEN;
+  if (!token) return null;
+
+  try {
+    const fd = new FormData();
+    fd.append('chat_id', String(chatId));
+    if (caption) fd.append('caption', caption.slice(0, 1024));
+    fd.append(
+      'document',
+      new Blob([new Uint8Array(documentBuffer)], { type: 'application/pdf' }),
+      filename
+    );
+
+    const response = await fetch(`${TELEGRAM_API_BASE}${token}/sendDocument`, {
+      method: 'POST',
+      body: fd,
+      signal: AbortSignal.timeout(20000),
+    });
+    return await response.json();
+  } catch (error) {
+    console.error('❌ Failed to call Telegram sendDocument:', error);
+    return null;
+  }
+}
+
+export async function archivePdfToTelegram(
+  documentBuffer: Buffer,
+  docType: string,
+  id: number,
+  projectName?: string | null,
+  filename?: string
+): Promise<void> {
+  const archiveChatId = process.env.TELEGRAM_ARCHIVE_CHAT_ID?.trim();
+  if (!archiveChatId) return;
+
+  try {
+    const dateStr = new Date().toLocaleDateString('ru-RU');
+    const caption = `🗄 Архив PDF | ${docType} #${id} | ${projectName || 'Без проекта'} | ${dateStr}`;
+    await sendTelegramDocument(
+      archiveChatId,
+      documentBuffer,
+      filename || `${docType.replace(/[^a-zA-Z0-9_-]/g, '_')}_${id}.pdf`,
+      caption
+    );
+  } catch (error) {
+    console.error('archivePdfToTelegram error:', error);
+  }
+}
