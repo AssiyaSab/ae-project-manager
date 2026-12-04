@@ -37,6 +37,12 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: 'Admin only' }, { status: 403 });
   }
 
+  const { searchParams } = new URL(request.url);
+  const body = await request.json().catch(() => ({}));
+  const forceAll = searchParams.get('force') === 'true' || body?.force === true;
+  const forceOffice = searchParams.get('force') === 'office' || body?.force === 'office';
+  const targetIds: number[] = Array.isArray(body?.ids) ? body.ids.map(Number).filter(Boolean) : [];
+
   const purchases = await prisma.purchaseRequest.findMany({
     where: {
       invoiceFileUrl: { not: null },
@@ -78,8 +84,11 @@ export async function POST(request: Request) {
   const failed: any[] = [];
 
   for (const p of purchases) {
+    if (targetIds.length > 0 && !targetIds.includes(p.id)) continue;
     totalChecked++;
-    if (await isValidBlobUrl(p.stampedFileUrl, p.invoiceFileUrl)) {
+    const isOffice = /\.(xlsx?|docx?)(\?|$)/i.test(p.invoiceFileUrl || '');
+    const shouldForce = forceAll || (forceOffice && isOffice) || targetIds.includes(p.id);
+    if (!shouldForce && (await isValidBlobUrl(p.stampedFileUrl, p.invoiceFileUrl))) {
       alreadyValid++;
       continue;
     }
@@ -92,8 +101,11 @@ export async function POST(request: Request) {
   }
 
   for (const inv of subInvoices) {
+    if (targetIds.length > 0 && !targetIds.includes(inv.purchaseId)) continue;
     totalChecked++;
-    if (await isValidBlobUrl(inv.stampedFileUrl, inv.fileUrl)) {
+    const isOffice = /\.(xlsx?|docx?)(\?|$)/i.test(inv.fileUrl || '');
+    const shouldForce = forceAll || (forceOffice && isOffice) || targetIds.includes(inv.purchaseId);
+    if (!shouldForce && (await isValidBlobUrl(inv.stampedFileUrl, inv.fileUrl))) {
       alreadyValid++;
       continue;
     }
