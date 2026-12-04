@@ -140,6 +140,19 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
   const [inTransitModalPurchase, setInTransitModalPurchase] = useState<any>(null);
   const [expectedDeliveryDate, setExpectedDeliveryDate] = useState('');
   const [inlineDeliveryDates, setInlineDeliveryDates] = useState<Record<number, string>>({});
+  const [replaceInvModal, setReplaceInvModal] = useState<{
+    kind: 'main' | 'sub';
+    purchaseId: number;
+    invoiceId?: number;
+    fileUrl: string;
+    amount: string;
+    supplierName: string;
+    invoiceNumber: string;
+    comment: string;
+    wasApproved: boolean;
+  } | null>(null);
+  const [isReplacingInvFile, setIsReplacingInvFile] = useState(false);
+  const [isSavingReplaceInv, setIsSavingReplaceInv] = useState(false);
   const [previewFile, setPreviewFile] = useState<{
     url: string;
     title: string;
@@ -848,6 +861,89 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
   };
 
   const canCommentInvoice = ['MANAGER', 'SUPPLY', 'ADMIN', 'ACCOUNTANT', 'CHIEF_ACCOUNTANT'].includes(currentUser?.role || '');
+
+  const handleDeleteInvoice = async (kind: 'main' | 'sub', purchaseId: number, invoiceId?: number) => {
+    if (!window.confirm('Удалить ошибочно загруженный счёт? Если это последний счёт, заявка вернётся в работу снабжению.')) return;
+    try {
+      const res =
+        kind === 'sub' && invoiceId
+          ? await fetch(`/api/purchases/invoices?invoiceId=${invoiceId}`, {
+              method: 'DELETE',
+              headers: getAuthHeaders(),
+            })
+          : await fetch('/api/purchases', {
+              method: 'PATCH',
+              headers: getAuthHeaders(),
+              body: JSON.stringify({ id: purchaseId, action: 'DELETE_MAIN_INVOICE' }),
+            });
+      const d = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        showToast(d.error || 'Не удалось удалить счёт', 'error');
+        return;
+      }
+      showToast('🗑️ Счёт удалён', 'success');
+      fetchData();
+    } catch {
+      showToast('Ошибка сети при удалении счёта', 'error');
+    }
+  };
+
+  const handleSubmitReplaceInvoice = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!replaceInvModal || isSavingReplaceInv) return;
+    if (!replaceInvModal.fileUrl.trim()) {
+      showToast('Загрузите новый файл счёта', 'error');
+      return;
+    }
+    setIsSavingReplaceInv(true);
+    try {
+      const res =
+        replaceInvModal.kind === 'sub' && replaceInvModal.invoiceId
+          ? await fetch('/api/purchases/invoices', {
+              method: 'PATCH',
+              headers: getAuthHeaders(),
+              body: JSON.stringify({
+                invoiceId: replaceInvModal.invoiceId,
+                action: 'REPLACE',
+                fileUrl: replaceInvModal.fileUrl.trim(),
+                amount: replaceInvModal.amount,
+                supplierName: replaceInvModal.supplierName,
+                invoiceNumber: replaceInvModal.invoiceNumber,
+                comment: replaceInvModal.comment,
+              }),
+            })
+          : await fetch('/api/purchases', {
+              method: 'PATCH',
+              headers: getAuthHeaders(),
+              body: JSON.stringify({
+                id: replaceInvModal.purchaseId,
+                action: 'REPLACE_MAIN_INVOICE',
+                invoiceFileUrl: replaceInvModal.fileUrl.trim(),
+                amount: replaceInvModal.amount,
+                supplierName: replaceInvModal.supplierName,
+                invoiceNumber: replaceInvModal.invoiceNumber,
+                invoiceComment: replaceInvModal.comment,
+              }),
+            });
+      const d = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        showToast(d.error || 'Не удалось заменить счёт', 'error');
+        return;
+      }
+      showToast(
+        replaceInvModal.wasApproved
+          ? '🔄 Счёт заменён, утверждение директора сброшено'
+          : '🔄 Счёт успешно заменён',
+        'success'
+      );
+      setReplaceInvModal(null);
+      fetchData();
+    } catch {
+      showToast('Ошибка сети при замене счёта', 'error');
+    } finally {
+      setIsSavingReplaceInv(false);
+    }
+  };
 
   const handleEditMainInvoiceComment = async (p: any) => {
     const next = window.prompt(`💬 Комментарий к счету (Заявка #${p.id}):`, p.invoiceComment || '');
@@ -2890,6 +2986,38 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
                                   💬 Комментарий к счету
                                 </button>
                               )}
+                              {['SUPPLY', 'ADMIN'].includes(role) &&
+                                !['PAID', 'PAID_AND_ORDERED', 'IN_TRANSIT', 'PARTIALLY_DELIVERED', 'DELIVERED', 'AWAITING_ACT', 'COMPLETED'].includes(p.status) && (
+                                <>
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setReplaceInvModal({
+                                        kind: 'main',
+                                        purchaseId: p.id,
+                                        fileUrl: p.invoiceFileUrl || '',
+                                        amount: String(p.amount ?? ''),
+                                        supplierName: p.supplierName || '',
+                                        invoiceNumber: p.invoiceNumber || '',
+                                        comment: p.invoiceComment || '',
+                                        wasApproved: p.status === 'APPROVED_FOR_PAYMENT',
+                                      })
+                                    }
+                                    className="inline-btn"
+                                    style={{ background: 'rgba(56, 189, 248, 0.14)', color: '#38bdf8', fontSize: '0.71rem', padding: '3px 7px' }}
+                                  >
+                                    🔄 Заменить счёт
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleDeleteInvoice('main', p.id)}
+                                    className="inline-btn"
+                                    style={{ background: 'rgba(239, 68, 68, 0.14)', color: '#f87171', fontSize: '0.71rem', padding: '3px 7px' }}
+                                  >
+                                    🗑️ Удалить
+                                  </button>
+                                </>
+                              )}
                             </div>
                             {p.invoiceComment && (
                               <div style={{ fontSize: '0.74rem', color: '#fde68a', background: 'rgba(245, 158, 11, 0.1)', border: '1px solid rgba(245, 158, 11, 0.25)', borderRadius: '5px', padding: '3px 7px' }}>
@@ -3388,6 +3516,40 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
                                     >
                                       💬 Комментарий к счету
                                     </button>
+                                  )}
+                                  {['SUPPLY', 'ADMIN'].includes(role) &&
+                                    inv.status !== 'PAID' &&
+                                    !['PAID', 'PAID_AND_ORDERED', 'IN_TRANSIT', 'PARTIALLY_DELIVERED', 'DELIVERED', 'AWAITING_ACT', 'COMPLETED'].includes(p.status) && (
+                                    <>
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          setReplaceInvModal({
+                                            kind: 'sub',
+                                            purchaseId: p.id,
+                                            invoiceId: inv.id,
+                                            fileUrl: inv.fileUrl || '',
+                                            amount: String(inv.amount ?? ''),
+                                            supplierName: inv.supplierName || '',
+                                            invoiceNumber: inv.invoiceNumber || '',
+                                            comment: inv.comment || '',
+                                            wasApproved: inv.status === 'APPROVED_FOR_PAYMENT' || p.status === 'APPROVED_FOR_PAYMENT',
+                                          })
+                                        }
+                                        className="inline-btn"
+                                        style={{ background: 'rgba(56, 189, 248, 0.14)', color: '#38bdf8', fontSize: '0.71rem', padding: '2px 7px' }}
+                                      >
+                                        🔄 Заменить счёт
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => handleDeleteInvoice('sub', p.id, inv.id)}
+                                        className="inline-btn"
+                                        style={{ background: 'rgba(239, 68, 68, 0.14)', color: '#f87171', fontSize: '0.71rem', padding: '2px 7px' }}
+                                      >
+                                        🗑️ Удалить
+                                      </button>
+                                    </>
                                   )}
                                   {inv.status === 'PENDING_APPROVAL' && role === 'ADMIN' && (
                                     <>
@@ -4416,6 +4578,101 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
                   style={{ background: '#10b981' }}
                 >
                   {loadingKey === `pur_${actModalPurchase.id}_ACCEPT_ACT` ? '⏳ Сохранение...' : '✅ Подтвердить приемку услуги'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {replaceInvModal && (
+        <div style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, background: 'rgba(0,0,0,0.8)', display: 'flex', justifyContent: 'center', alignItems: 'center', zIndex: 1000, padding: '16px' }}>
+          <div className="form-card" style={{ width: '480px', maxWidth: '100%', background: '#151b26' }}>
+            <h3 style={{ marginTop: 0, marginBottom: '8px' }}>
+              🔄 Заменить счёт (Заявка #{replaceInvModal.purchaseId})
+            </h3>
+            {replaceInvModal.wasApproved && (
+              <div style={{ marginBottom: '12px', padding: '8px 10px', borderRadius: '6px', background: 'rgba(245, 158, 11, 0.14)', border: '1px solid rgba(245, 158, 11, 0.35)', color: '#fde68a', fontSize: '0.78rem' }}>
+                ⚠️ Заявка уже утверждена директором. После замены счёта виза одобрения будет автоматически сброшена, и заявка уйдёт на повторное утверждение.
+              </div>
+            )}
+            <form onSubmit={handleSubmitReplaceInvoice} style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+              <div>
+                <label style={{ display: 'block', fontSize: '0.76rem', color: 'var(--text-muted)', marginBottom: '4px' }}>
+                  Новый файл счёта (PDF / фото) *
+                </label>
+                <input
+                  type="file"
+                  accept=".pdf,image/*,.doc,.docx,.xls,.xlsx"
+                  disabled={isReplacingInvFile}
+                  onChange={async (e) => {
+                    const f = e.target.files?.[0];
+                    if (!f) return;
+                    setIsReplacingInvFile(true);
+                    try {
+                      const url = await uploadFileCompressed(f, 'invoices', getAuthHeaders());
+                      setReplaceInvModal((prev) => (prev ? { ...prev, fileUrl: url } : prev));
+                      showToast('📎 Новый файл счёта загружен в Vercel Blob', 'success');
+                    } catch {
+                      showToast('Ошибка загрузки файла', 'error');
+                    } finally {
+                      setIsReplacingInvFile(false);
+                    }
+                  }}
+                />
+                {isReplacingInvFile && <div style={{ fontSize: '0.74rem', color: '#38bdf8', marginTop: '4px' }}>⏳ Загрузка файла...</div>}
+                {replaceInvModal.fileUrl && !isReplacingInvFile && (
+                  <div style={{ fontSize: '0.74rem', color: '#34d399', marginTop: '4px' }}>✅ Файл прикреплён</div>
+                )}
+              </div>
+              <div style={{ display: 'flex', gap: '8px' }}>
+                <div style={{ flex: 1 }}>
+                  <label style={{ display: 'block', fontSize: '0.75rem', color: 'var(--text-muted)', marginBottom: '3px' }}>Сумма (₸) *</label>
+                  <input
+                    className="form-input"
+                    type="number"
+                    step="0.01"
+                    min="0"
+                    value={replaceInvModal.amount}
+                    onChange={(e) => setReplaceInvModal({ ...replaceInvModal, amount: e.target.value })}
+                    required
+                  />
+                </div>
+                <div style={{ flex: 1 }}>
+                  <label style={{ display: 'block', fontSize: '0.75rem', color: 'var(--text-muted)', marginBottom: '3px' }}>Номер счёта</label>
+                  <input
+                    className="form-input"
+                    value={replaceInvModal.invoiceNumber}
+                    onChange={(e) => setReplaceInvModal({ ...replaceInvModal, invoiceNumber: e.target.value })}
+                  />
+                </div>
+              </div>
+              <div>
+                <label style={{ display: 'block', fontSize: '0.75rem', color: 'var(--text-muted)', marginBottom: '3px' }}>Поставщик</label>
+                <input
+                  className="form-input"
+                  value={replaceInvModal.supplierName}
+                  onChange={(e) => setReplaceInvModal({ ...replaceInvModal, supplierName: e.target.value })}
+                />
+              </div>
+              <div>
+                <label style={{ display: 'block', fontSize: '0.75rem', color: 'var(--text-muted)', marginBottom: '3px' }}>Комментарий к замене</label>
+                <input
+                  className="form-input"
+                  placeholder="Причина замены или примечание"
+                  value={replaceInvModal.comment}
+                  onChange={(e) => setReplaceInvModal({ ...replaceInvModal, comment: e.target.value })}
+                />
+              </div>
+              <div style={{ display: 'flex', gap: '10px', marginTop: '6px' }}>
+                <button type="button" className="inline-btn" onClick={() => setReplaceInvModal(null)}>Отмена</button>
+                <button
+                  type="submit"
+                  disabled={isReplacingInvFile || isSavingReplaceInv}
+                  className="btn-submit"
+                  style={{ background: '#0ea5e9', color: '#fff' }}
+                >
+                  {isSavingReplaceInv ? '⏳ Сохранение...' : '🔄 Сохранить замену'}
                 </button>
               </div>
             </form>

@@ -4,6 +4,7 @@ import { validateAuth, createAuditLog, isChiefAccountantUser } from '@/lib/auth'
 import { sendTelegramMessage } from '@/lib/telegram';
 import { createOrUpdatePaymentTask, completePaymentTask } from '@/lib/supply-tasks';
 import { generateAndSaveStampedInvoice } from '@/lib/stampedInvoice';
+import { sendWebPushByRoles } from '@/lib/webPush';
 import { reconcileProjectEstimate } from '@/lib/estimateReconcile';
 import { parseMoney, formatMoney } from '@/lib/formatters';
 
@@ -274,9 +275,148 @@ export async function PATCH(request: Request) {
       return NextResponse.json(updated);
     }
 
+    if (action === 'REPLACE') {
+      if (!['SUPPLY', 'ADMIN'].includes(user.role)) {
+        return NextResponse.json({ error: 'Только Снабженец или Директор может заменить счет' }, { status: 403 });
+      }
+      const paidStatuses = ['PAID', 'PAID_AND_ORDERED', 'IN_TRANSIT', 'PARTIALLY_DELIVERED', 'DELIVERED', 'AWAITING_ACT', 'COMPLETED'];
+      if (invoice.status === 'PAID' || paidStatuses.includes(invoice.purchase.status)) {
+        return NextResponse.json({ error: 'Нельзя заменить уже оплаченный счёт' }, { status: 400 });
+      }
+
+      const now = new Date();
+      const dd = String(now.getDate()).padStart(2, '0');
+      const mm = String(now.getMonth() + 1).padStart(2, '0');
+      const yyyy = now.getFullYear();
+      const hh = String(now.getHours()).padStart(2, '0');
+      const min = String(now.getMinutes()).padStart(2, '0');
+      const actorName = (user as any).name || user.role;
+      const auditNote = `🔄 Счёт заменён (${actorName} — ${dd}.${mm}.${yyyy} ${hh}:${min})`;
+
+      const nextAmount = body.amount !== undefined && body.amount !== '' ? parseMoney(body.amount) : invoice.amount;
+      const nextFileUrl = body.fileUrl ? String(body.fileUrl).trim() : invoice.fileUrl;
+      const nextSupplier = body.supplierName !== undefined ? (String(body.supplierName).trim() || null) : invoice.supplierName;
+      const nextNumber = body.invoiceNumber !== undefined ? (String(body.invoiceNumber).trim() || null) : invoice.invoiceNumber;
+      const baseComment = body.comment !== undefined ? String(body.comment).trim() : (invoice.comment || '');
+      const nextComment = [baseComment, auditNote].filter(Boolean).join('\n');
+
+      const wasApproved = invoice.status === 'APPROVED_FOR_PAYMENT' || invoice.purchase.status === 'APPROVED_FOR_PAYMENT';
+
+      const updated = await prisma.purchaseInvoice.update({
+        where: { id: invoice.id },
+        data: {
+          fileUrl: nextFileUrl,
+          amount: nextAmount,
+          supplierName: nextSupplier,
+          invoiceNumber: nextNumber,
+          comment: nextComment,
+          stampedFileUrl: null,
+          status: 'PENDING_APPROVAL',
+        },
+        include: { items: true },
+      });
+
+      if (wasApproved) {
+        await prisma.purchaseRequest.update({
+          where: { id: invoice.purchaseId },
+          data: {
+            status: 'PENDING_PAYMENT_APPROVAL',
+            approvedById: null,
+            approvedByName: null,
+            approvedAt: null,
+            stampedFileUrl: null,
+            invoiceComment: [invoice.purchase.invoiceComment, auditNote].filter(Boolean).join('\n'),
+          },
+        });
+
+        try {
+          const admins = await prisma.user.findMany({ where: { role: 'ADMIN', telegramId: { not: null } } });
+          const msg =
+            `🔄 *В заявке №${invoice.purchaseId} снабженец заменил счёт — требуется повторное утверждение*\n\n` +
+            `• *Позиция:* ${invoice.purchase.title}\n` +
+            `• *Поставщик:* ${nextSupplier || 'Не указан'}\n` +
+            `• *Сумма:* ${formatMoney(nextAmount)}\n` +
+            `• *Кто заменил:* ${actorName}`;
+          const kb = {
+            inline_keyboard: [[
+              { text: '✅ Утвердить счет к оплате', callback_data: `pur_approve_inv_${invoice.purchaseId}` },
+              { text: '❌ Отклонить', callback_data: `pur_reject_${invoice.purchaseId}` },
+            ]],
+          };
+          for (const a of admins) {
+            if (a.telegramId) await sendTelegramMessage(a.telegramId, msg, { parse_mode: 'Markdown', reply_markup: kb }).catch(() => {});
+          }
+          await sendWebPushByRoles(['ADMIN'], {
+            title: `🔄 Заменён счёт в заявке №${invoice.purchaseId}`,
+            body: `${invoice.purchase.title} (${formatMoney(nextAmount)}) — требуется повторное утверждение`,
+            url: '/?tab=purchases',
+          });
+        } catch (tgErr) {
+          console.error('TG notify REPLACE invoice error:', tgErr);
+        }
+      }
+
+      await createAuditLog(user.id || null, 'REPLACE_PURCHASE_INVOICE', `Заменен счет #${invoice.id} по заявке #${invoice.purchaseId} (${actorName})`);
+      return NextResponse.json(updated);
+    }
+
     return NextResponse.json({ error: 'Unknown action' }, { status: 400 });
   } catch (error) {
     console.error('PATCH /api/purchases/invoices error:', error);
     return NextResponse.json({ error: 'Failed to update purchase invoice' }, { status: 500 });
+  }
+}
+
+export async function DELETE(request: Request) {
+  const user = await validateAuth(request);
+  if (!user || !['SUPPLY', 'ADMIN'].includes(user.role)) {
+    return NextResponse.json({ error: 'Только Снабженец или Директор может удалить счет' }, { status: 403 });
+  }
+
+  try {
+    const { searchParams } = new URL(request.url);
+    const invoiceId = Number(searchParams.get('invoiceId'));
+    if (!invoiceId) {
+      return NextResponse.json({ error: 'invoiceId is required' }, { status: 400 });
+    }
+
+    const invoice = await prisma.purchaseInvoice.findUnique({
+      where: { id: invoiceId },
+      include: { purchase: true },
+    });
+    if (!invoice) {
+      return NextResponse.json({ error: 'Счет не найден' }, { status: 404 });
+    }
+
+    const paidStatuses = ['PAID', 'PAID_AND_ORDERED', 'IN_TRANSIT', 'PARTIALLY_DELIVERED', 'DELIVERED', 'AWAITING_ACT', 'COMPLETED'];
+    if (invoice.status === 'PAID' || paidStatuses.includes(invoice.purchase.status)) {
+      return NextResponse.json({ error: 'Нельзя удалить уже оплаченный счёт' }, { status: 400 });
+    }
+
+    await prisma.purchaseItem.updateMany({
+      where: { invoiceId: invoice.id },
+      data: { sourceType: 'PENDING', invoiceId: null, isPaid: false },
+    });
+    await prisma.purchaseInvoice.delete({ where: { id: invoice.id } });
+
+    const remainingCount = await prisma.purchaseInvoice.count({ where: { purchaseId: invoice.purchaseId } });
+    if (remainingCount === 0 && !invoice.purchase.invoiceFileUrl) {
+      await prisma.purchaseRequest.update({
+        where: { id: invoice.purchaseId },
+        data: {
+          status: 'IN_SUPPLY',
+          approvedById: null,
+          approvedByName: null,
+          approvedAt: null,
+          stampedFileUrl: null,
+        },
+      });
+    }
+
+    await createAuditLog(user.id || null, 'DELETE_PURCHASE_INVOICE', `Удален счет #${invoice.id} по заявке #${invoice.purchaseId}`);
+    return NextResponse.json({ ok: true });
+  } catch (error) {
+    console.error('DELETE /api/purchases/invoices error:', error);
+    return NextResponse.json({ error: 'Failed to delete purchase invoice' }, { status: 500 });
   }
 }
