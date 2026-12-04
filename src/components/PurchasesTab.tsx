@@ -3354,8 +3354,8 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
                         </>
                       )}
 
-                      {/* 3. DIRECTOR (ADMIN ONLY) APPROVAL OF INVOICE */}
-                      {p.status === 'PENDING_PAYMENT_APPROVAL' && role === 'ADMIN' && (
+                      {/* 3. DIRECTOR (ADMIN ONLY, EXCLUDING ASIYA) APPROVAL OF INVOICE */}
+                      {p.status === 'PENDING_PAYMENT_APPROVAL' && role === 'ADMIN' && !Boolean(currentUser && (String(currentUser.login || '').toLowerCase() === 'as.bykayeva' || currentUser.id === 17 || String(currentUser.name || '').toLowerCase().includes('асия'))) && (
                         <>
                           {(() => {
                             const k = `pur_${p.id}_APPROVED_FOR_PAYMENT`;
@@ -3752,7 +3752,7 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
                                       {loadingKey === `replace_pdf_subinvoice_${inv.id}` ? '⏳...' : '📄 Заменить файл на PDF'}
                                     </button>
                                   )}
-                                  {inv.status === 'PENDING_APPROVAL' && role === 'ADMIN' && (
+                                  {inv.status === 'PENDING_APPROVAL' && role === 'ADMIN' && !Boolean(currentUser && (String(currentUser.login || '').toLowerCase() === 'as.bykayeva' || currentUser.id === 17 || String(currentUser.name || '').toLowerCase().includes('асия'))) && (
                                     <>
                                       <button
                                         disabled={loadingKey === `inv_${inv.id}_APPROVE`}

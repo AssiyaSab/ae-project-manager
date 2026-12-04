@@ -163,8 +163,11 @@ export async function PATCH(request: Request) {
     }
 
     if (action === 'APPROVE') {
-      if (user.role !== 'ADMIN') {
-        return NextResponse.json({ error: 'Только Директор может утверждать счет к оплате' }, { status: 403 });
+      const login = String((user as any).login || '').toLowerCase().trim();
+      const name = String((user as any).name || '').toLowerCase().trim();
+      const isAsiya = login === 'as.bykayeva' || user.id === 17 || name.includes('асия');
+      if (user.role !== 'ADMIN' || isAsiya) {
+        return NextResponse.json({ error: 'Только Директор (Быкаев Канат или Быкаев Жанат) может утверждать счет к оплате' }, { status: 403 });
       }
       if (invoice.amount >= 500000) {
         const dbUser = await prisma.user.findUnique({ where: { id: user.id } });

@@ -3,6 +3,12 @@ import { prisma } from '@/lib/db';
 
 export const dynamic = 'force-dynamic';
 
+function isAsiyaAccount(u: any): boolean {
+  const login = String(u?.login || '').toLowerCase().trim();
+  const name = String(u?.name || '').toLowerCase().trim();
+  return login === 'as.bykayeva' || u?.id === 17 || name.includes('асия');
+}
+
 import { validateAuth, createAuditLog, isChiefAccountantUser } from '@/lib/auth';
 import { sendTelegramMessage } from '@/lib/telegram';
 import { createOrUpdateSupplyTask, completeSupplyTask, cancelSupplyTask, createOrUpdatePaymentTask, completePaymentTask, createOrUpdateWarehouseTask, completeWarehouseTask } from '@/lib/supply-tasks';
@@ -228,15 +234,17 @@ export async function POST(request: Request) {
       );
     }
 
+    const isAsiya = isAsiyaAccount(user);
     const isDirectorDirectApproved =
       !isReimb &&
       requestType === 'INVOICE' &&
       user.role === 'ADMIN' &&
+      !isAsiya &&
       Boolean(directToDirector || invoiceFileUrl);
     const isDirectInvoiceToDirector =
       !isReimb &&
       requestType === 'INVOICE' &&
-      ['MANAGER', 'SUPPLY'].includes(user.role) &&
+      (['MANAGER', 'SUPPLY'].includes(user.role) || (user.role === 'ADMIN' && isAsiya)) &&
       Boolean(directToDirector || invoiceFileUrl);
     const isDeptHead =
       user.role === 'MANAGER' &&
@@ -1167,8 +1175,8 @@ export async function PATCH(request: Request) {
           return NextResponse.json({ error: 'Только Снабженец или Директор может передавать счет на утверждение' }, { status: 403 });
         }
       }
-      if (status === 'APPROVED_FOR_PAYMENT' && user.role !== 'ADMIN') {
-        return NextResponse.json({ error: 'Только Директор имеет право утверждать счета к оплате' }, { status: 403 });
+      if (status === 'APPROVED_FOR_PAYMENT' && (user.role !== 'ADMIN' || isAsiyaAccount(user))) {
+        return NextResponse.json({ error: 'Только Директор (Быкаев Канат или Быкаев Жанат) имеет право утверждать счета к оплате' }, { status: 403 });
       }
       if (status === 'REJECTED' && currentPurchase.status === 'PENDING_PAYMENT_APPROVAL' && user.role !== 'ADMIN') {
         return NextResponse.json({ error: 'Только Директор имеет право отклонять счет на утверждении' }, { status: 403 });
