@@ -233,6 +233,9 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
   // Warehouse Delivery Note & In-Transit Modals State
   const [deliveryModalPurchase, setDeliveryModalPurchase] = useState<any>(null);
   const [deliveryNoteUrl, setDeliveryNoteUrl] = useState('');
+  const [deliveryComment, setDeliveryComment] = useState('');
+  const [closingDocFiles, setClosingDocFiles] = useState<Record<number, string>>({});
+  const [isUploadingClosingDocId, setIsUploadingClosingDocId] = useState<number | null>(null);
   const [deliveryWaybillNumber, setDeliveryWaybillNumber] = useState('');
   const [deliveryItemQtys, setDeliveryItemQtys] = useState<Record<number, string>>({});
   const [actModalPurchase, setActModalPurchase] = useState<any>(null);
@@ -1150,12 +1153,7 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
   const handleDeliveryConfirm = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!deliveryModalPurchase) return;
-    const isEdoPoa = Boolean(deliveryModalPurchase.poaIsEdo || deliveryModalPurchase.poaDeliveryMethod === 'EDO');
-    if (!isEdoPoa && !deliveryNoteUrl.trim()) {
-      showToast('При бумажной (общепринятой) доверенности Д-1 обязательно прикрепите фото или скан накладной', 'error');
-      return;
-    }
-    if (!window.confirm(`Подтвердите действие: принять поставку на склад по заявке #${deliveryModalPurchase.id}?`)) return;
+    if (!window.confirm(`Подтвердите факт приёмки ТМЦ по заявке #${deliveryModalPurchase.id}?`)) return;
     const key = `pur_${deliveryModalPurchase.id}_RECEIVE_DELIVERY`;
     if (loadingKey === key) return;
     setLoadingKey(key);
@@ -1172,6 +1170,7 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
           action: 'RECEIVE_DELIVERY',
           waybillNumber: deliveryWaybillNumber.trim() || null,
           fileUrl: deliveryNoteUrl.trim() || null,
+          comment: deliveryComment.trim() || undefined,
           receivedItems,
         }),
       });
@@ -1183,14 +1182,55 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
       showToast(
         data.status === 'PARTIALLY_DELIVERED'
           ? '📦 Принято частично (ожидается довоз)'
-          : '✅ Поставка полностью принята на склад',
+          : '📦 Товар принят по факту — ожидает подтверждения накладной в бухгалтерии',
         'success'
       );
       setDeliveryModalPurchase(null);
       setDeliveryNoteUrl('');
+      setDeliveryComment('');
       fetchData();
     } catch (err) {
       console.error(err);
+    } finally {
+      setLoadingKey(null);
+    }
+  };
+
+  const handleConfirmClosingDocs = async (purchaseId: number, closingDocType: 'EDO' | 'PAPER_FROM_WAREHOUSE') => {
+    const label = closingDocType === 'EDO' ? 'получена по ЭДО' : 'бумажная накладная сдана складовщиком';
+    if (!window.confirm(`Подтвердить закрытие накладной по заявке #${purchaseId} (${label})?`)) return;
+    const key = `pur_${purchaseId}_CLOSE_${closingDocType}`;
+    if (loadingKey === key) return;
+    setLoadingKey(key);
+    try {
+      const res = await fetch('/api/purchases', {
+        method: 'PATCH',
+        headers: { ...getAuthHeaders(), 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          id: purchaseId,
+          action: 'CONFIRM_CLOSING_DOCS',
+          closingDocType,
+          closingDocFileUrl: closingDocFiles[purchaseId] || undefined,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        showToast(data.error || 'Не удалось закрыть накладную', 'error');
+        return;
+      }
+      showToast(
+        closingDocType === 'EDO' ? '🌐 Закрыто по ЭДО' : '📄 Бумажная накладная подтверждена',
+        'success'
+      );
+      setClosingDocFiles((prev) => {
+        const next = { ...prev };
+        delete next[purchaseId];
+        return next;
+      });
+      fetchData();
+    } catch (err) {
+      console.error(err);
+      showToast('Ошибка сети при закрытии документов', 'error');
     } finally {
       setLoadingKey(null);
     }
@@ -1348,6 +1388,11 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
         bg = 'rgba(20, 184, 166, 0.2)';
         color = '#2dd4bf';
         break;
+      case 'RECEIVED_PENDING_DOCS':
+        text = '📦 ПРИНЯТ (ЖДЁТ НАКЛАДНУЮ)';
+        bg = 'rgba(245, 158, 11, 0.22)';
+        color = '#fbbf24';
+        break;
       case 'PENDING_EXPENSE':
         text = 'ПОДОТЧЕТ (ЖДЕТ ДИРЕКТОРА)';
         bg = 'rgba(245, 158, 11, 0.2)';
@@ -1439,7 +1484,8 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
     if (statusFilter === 'POA_ISSUED') return ['PAID_AND_ORDERED', 'PAID', 'POA_ISSUED'].includes(p.status);
     if (statusFilter === 'IN_TRANSIT') return ['IN_TRANSIT', 'POA_ISSUED', 'PAID_AND_ORDERED', 'PAID'].includes(p.status);
     if (statusFilter === 'PARTIALLY_DELIVERED') return p.status === 'PARTIALLY_DELIVERED';
-    if (statusFilter === 'DELIVERED') return p.status === 'DELIVERED';
+    if (statusFilter === 'RECEIVED_PENDING_DOCS') return p.status === 'RECEIVED_PENDING_DOCS';
+    if (statusFilter === 'DELIVERED') return ['DELIVERED', 'RECEIVED_PENDING_DOCS', 'COMPLETED'].includes(p.status);
     if (statusFilter === 'REJECTED') return p.status === 'REJECTED';
     return true;
   });
@@ -2453,7 +2499,8 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
           const cAccountant = purchases.filter((p) => ['APPROVED_FOR_PAYMENT', 'APPROVED_EXPENSE'].includes(p.status)).length;
           const cPoa = purchases.filter((p) => ['PAID_AND_ORDERED', 'PAID', 'POA_ISSUED'].includes(p.status)).length;
           const cInTransit = purchases.filter((p) => ['IN_TRANSIT', 'POA_ISSUED', 'PAID_AND_ORDERED', 'PAID'].includes(p.status)).length;
-          const cDelivered = purchases.filter((p) => p.status === 'DELIVERED').length;
+          const cPendingDocs = purchases.filter((p) => p.status === 'RECEIVED_PENDING_DOCS').length;
+          const cDelivered = purchases.filter((p) => ['DELIVERED', 'RECEIVED_PENDING_DOCS', 'COMPLETED'].includes(p.status)).length;
 
           return (
             <div style={{ display: 'flex', gap: '6px', marginTop: '8px', flexWrap: 'wrap', alignItems: 'center' }}>
@@ -2522,6 +2569,16 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
               >
                 🚚 В пути ({cInTransit})
               </button>
+
+              {['ACCOUNTANT', 'CHIEF_ACCOUNTANT', 'ADMIN'].includes(role) && (
+                <button
+                  onClick={() => setStatusFilter('RECEIVED_PENDING_DOCS')}
+                  className="inline-btn"
+                  style={{ background: statusFilter === 'RECEIVED_PENDING_DOCS' ? '#f59e0b' : 'rgba(245, 158, 11, 0.14)', color: '#fff', fontSize: '0.76rem', padding: '5px 10px', fontWeight: 600 }}
+                >
+                  📑 Ожидают накладную ({cPendingDocs})
+                </button>
+              )}
 
               <button
                 onClick={() => setStatusFilter('DELIVERED')}
@@ -3524,17 +3581,77 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
                           </button>
                         )}
 
-                      {/* 7. WAREHOUSE / SUPPLY / POA EMPLOYEE: RECEIVE AT WAREHOUSE ON IN_TRANSIT / PARTIALLY_DELIVERED */}
-                      {(p.status === 'IN_TRANSIT' || p.status === 'PARTIALLY_DELIVERED') &&
-                        (isWarehouse || isSupply || (p.poaEmployeeId && currentUser?.id === p.poaEmployeeId)) && (
+                      {/* 7. WAREHOUSE / SUPPLY / POA EMPLOYEE / REQUESTER: CONFIRM PHYSICAL RECEIPT WITHOUT MANDATORY WAYBILL */}
+                      {!p.isService &&
+                        ['IN_TRANSIT', 'PARTIALLY_DELIVERED', 'PAID', 'PAID_AND_ORDERED', 'READY_FOR_PICKUP'].includes(p.status) &&
+                        (isWarehouse || isSupply || role === 'ADMIN' || (p.poaEmployeeId && currentUser?.id === p.poaEmployeeId) || (p.requesterId && currentUser?.id === p.requesterId)) && (
                         <button
                           onClick={() => openDeliveryModal(p)}
                           className="inline-btn"
                           style={{ background: '#14b8a6', color: '#fff', fontWeight: 600 }}
-                          title="Принять поставку (частично или полностью) с загрузкой накладной"
+                          title="Подтвердить фактическое получение товара (накладная не обязательна)"
                         >
-                          📥 Принять на склад
+                          📦 Подтвердить приёмку ТМЦ
                         </button>
+                      )}
+
+                      {/* 7.2. ACCOUNTING: CONFIRM CLOSING DOCS ON RECEIVED_PENDING_DOCS */}
+                      {p.status === 'RECEIVED_PENDING_DOCS' && ['ACCOUNTANT', 'CHIEF_ACCOUNTANT', 'ADMIN'].includes(role) && (
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', padding: '8px', borderRadius: '8px', background: 'rgba(245, 158, 11, 0.08)', border: '1px solid rgba(245, 158, 11, 0.35)', width: '100%' }}>
+                          <div style={{ fontSize: '0.74rem', color: '#fde68a', fontWeight: 600 }}>
+                            📑 Закрытие первичных документов (Бухгалтерия):
+                          </div>
+                          <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', alignItems: 'center' }}>
+                            <button
+                              type="button"
+                              disabled={loadingKey === `pur_${p.id}_CLOSE_EDO`}
+                              onClick={() => handleConfirmClosingDocs(p.id, 'EDO')}
+                              className="inline-btn"
+                              style={{ background: '#0ea5e9', color: '#fff', fontSize: '0.74rem', fontWeight: 600 }}
+                            >
+                              {loadingKey === `pur_${p.id}_CLOSE_EDO` ? '⏳...' : '🌐 Накладная получена по ЭДО'}
+                            </button>
+                            <button
+                              type="button"
+                              disabled={loadingKey === `pur_${p.id}_CLOSE_PAPER_FROM_WAREHOUSE`}
+                              onClick={() => handleConfirmClosingDocs(p.id, 'PAPER_FROM_WAREHOUSE')}
+                              className="inline-btn"
+                              style={{ background: '#10b981', color: '#fff', fontSize: '0.74rem', fontWeight: 600 }}
+                            >
+                              {loadingKey === `pur_${p.id}_CLOSE_PAPER_FROM_WAREHOUSE` ? '⏳...' : '📄 Бумажная накладная сдана (принёс складовщик)'}
+                            </button>
+                            <label style={{ fontSize: '0.72rem', color: '#cbd5e1', cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: '4px', padding: '3px 8px', borderRadius: '6px', background: 'rgba(255,255,255,0.06)', border: '1px solid rgba(255,255,255,0.14)' }}>
+                              {isUploadingClosingDocId === p.id ? '⏳ Загрузка...' : closingDocFiles[p.id] ? '✅ Скан подшит' : '📎 Подшить скан (опц.)'}
+                              <input
+                                type="file"
+                                accept=".pdf,image/jpeg,image/png,image/webp"
+                                style={{ display: 'none' }}
+                                onChange={async (e) => {
+                                  const f = e.target.files?.[0];
+                                  if (!f) return;
+                                  setIsUploadingClosingDocId(p.id);
+                                  try {
+                                    const url = await uploadFileCompressed(f, 'waybills', getAuthHeaders());
+                                    setClosingDocFiles((prev) => ({ ...prev, [p.id]: url }));
+                                    showToast('📎 Скан накладной прикреплён', 'success');
+                                  } catch {
+                                    showToast('Ошибка загрузки скана', 'error');
+                                  } finally {
+                                    setIsUploadingClosingDocId(null);
+                                  }
+                                }}
+                              />
+                            </label>
+                          </div>
+                        </div>
+                      )}
+
+                      {p.status === 'COMPLETED' && p.closingDocType && (
+                        <span style={{ fontSize: '0.74rem', fontWeight: 600, padding: '4px 8px', borderRadius: '6px', background: 'rgba(16, 185, 129, 0.16)', color: '#6ee7b7', border: '1px solid rgba(16, 185, 129, 0.35)' }}>
+                          {p.closingDocType === 'EDO'
+                            ? '🌐 Закрыто по ЭДО (подтвердила бухгалтерия)'
+                            : '📄 Бумажная накладная сдана в бухгалтерию'}
+                        </span>
                       )}
 
                       {/* 7.5. SERVICE AVR ACCEPTANCE (Strictly requester or ADMIN) */}
@@ -4676,13 +4793,19 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
               )}
               <input
                 className="form-input"
-                placeholder="Номер накладной (опционально)"
+                placeholder="Комментарий при приёмке (необязательно, например: Принято в полном объёме)"
+                value={deliveryComment}
+                onChange={(e) => setDeliveryComment(e.target.value)}
+              />
+              <input
+                className="form-input"
+                placeholder="Номер накладной (необязательно)"
                 value={deliveryWaybillNumber}
                 onChange={(e) => setDeliveryWaybillNumber(e.target.value)}
               />
               <div>
-                <label style={{ display: 'block', fontSize: '0.78rem', color: isEdoPoa ? 'var(--text-muted)' : '#fca5a5', marginBottom: '4px', fontWeight: isEdoPoa ? 400 : 600 }}>
-                  Фото / PDF накладной {isEdoPoa ? '(необязательно при ЭДО)' : '* Обязательно при бумажной доверенности'}
+                <label style={{ display: 'block', fontSize: '0.78rem', color: 'var(--text-muted)', marginBottom: '4px' }}>
+                  Фото товара / упаковки или скан накладной (необязательно)
                 </label>
                 <input
                   type="file"
@@ -4692,29 +4815,22 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
                     if (!f) return;
                     const url = await uploadFileCompressed(f, 'waybills', getAuthHeaders());
                     setDeliveryNoteUrl(url);
-                    showToast('📎 Накладная сжата и загружена в облако', 'info');
+                    showToast('📎 Файл сжат и загружен в облако', 'info');
                   }}
                 />
               </div>
-              <input
-                className="form-input"
-                placeholder={isEdoPoa ? 'Или вставьте ссылку на накладную (опционально)' : 'Или вставьте ссылку на накладную *'}
-                value={deliveryNoteUrl}
-                onChange={(e) => setDeliveryNoteUrl(e.target.value)}
-              />
               <div style={{ display: 'flex', gap: '10px', marginTop: '8px' }}>
                 <button type="button" className="inline-btn" onClick={() => setDeliveryModalPurchase(null)}>Отмена</button>
                 <button
                   type="submit"
-                  disabled={loadingKey === `pur_${deliveryModalPurchase.id}_RECEIVE_DELIVERY` || waybillMissing}
+                  disabled={loadingKey === `pur_${deliveryModalPurchase.id}_RECEIVE_DELIVERY`}
                   className="btn-submit"
                   style={{
-                    background: waybillMissing ? 'rgba(20, 184, 166, 0.35)' : '#14b8a6',
-                    cursor: waybillMissing ? 'not-allowed' : 'pointer',
+                    background: '#14b8a6',
+                    cursor: 'pointer',
                   }}
-                  title={waybillMissing ? 'Сначала прикрепите фото или скан накладной' : 'Подтвердить приёмку на склад'}
                 >
-                  {loadingKey === `pur_${deliveryModalPurchase.id}_RECEIVE_DELIVERY` ? '⏳ Сохранение...' : '✅ Подтвердить приемку на склад'}
+                  {loadingKey === `pur_${deliveryModalPurchase.id}_RECEIVE_DELIVERY` ? '⏳ Сохранение...' : '📦 Подтвердить приёмку ТМЦ'}
                 </button>
               </div>
             </form>

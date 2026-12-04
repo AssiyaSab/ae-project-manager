@@ -96,7 +96,7 @@ export async function GET(request: Request) {
       } else if (statusParam === 'IN_TRANSIT') {
         extraFilters.push({ status: { in: ['IN_TRANSIT', 'POA_ISSUED', 'PAID_AND_ORDERED', 'PAID', 'IN_PRODUCTION', 'ON_ORDER'] } });
       } else if (statusParam === 'DELIVERED') {
-        extraFilters.push({ status: { in: ['DELIVERED', 'COMPLETED'] } });
+        extraFilters.push({ status: { in: ['DELIVERED', 'RECEIVED_PENDING_DOCS', 'COMPLETED'] } });
       } else {
         extraFilters.push({ status: statusParam });
       }
@@ -740,24 +740,17 @@ export async function PATCH(request: Request) {
         return NextResponse.json({ error: 'Заявка не найдена' }, { status: 404 });
       }
       const isPoaAssignee = Boolean(targetPurchase.poaEmployeeId && user.id === targetPurchase.poaEmployeeId);
-      if (!['WAREHOUSE', 'SUPPLY', 'ADMIN'].includes(user.role) && !isPoaAssignee) {
+      const isRequester = Boolean(targetPurchase.requesterId && user.id === targetPurchase.requesterId);
+      if (!['WAREHOUSE', 'SUPPLY', 'ADMIN'].includes(user.role) && !isPoaAssignee && !isRequester) {
         return NextResponse.json({ error: 'Недостаточно прав для приемки поставки на склад' }, { status: 403 });
       }
 
-      const isEdoPoa = Boolean(targetPurchase.poaIsEdo || targetPurchase.poaDeliveryMethod === 'EDO');
-      if (!isEdoPoa && (!fileUrl || !String(fileUrl).trim())) {
-        return NextResponse.json(
-          { error: 'При бумажной (общепринятой) доверенности Д-1 обязательно прикрепите фото или скан накладной' },
-          { status: 400 }
-        );
-      }
-
-      if (fileUrl) {
+      if (fileUrl && String(fileUrl).trim()) {
         await prisma.purchaseWaybill.create({
           data: {
             purchaseId: purchaseIdNum,
             waybillNumber: waybillNumber ? String(waybillNumber).trim() : null,
-            fileUrl: String(fileUrl),
+            fileUrl: String(fileUrl).trim(),
             receivedBy: (user as any).name || (user as any).login || 'Кладовщик',
           },
         });
@@ -782,12 +775,30 @@ export async function PATCH(request: Request) {
         refreshedItems.length > 0 &&
         refreshedItems.some((it) => (Number(it.deliveredQty) || 0) < (Number(it.quantity) || 0));
 
-      const nextStatus = hasRemaining ? 'PARTIALLY_DELIVERED' : 'DELIVERED';
+      const nowAlmaty = new Date(Date.now() + 5 * 60 * 60 * 1000);
+      const dd = String(nowAlmaty.getUTCDate()).padStart(2, '0');
+      const mm = String(nowAlmaty.getUTCMonth() + 1).padStart(2, '0');
+      const hh = String(nowAlmaty.getUTCHours()).padStart(2, '0');
+      const min = String(nowAlmaty.getUTCMinutes()).padStart(2, '0');
+      const actorName = (user as any).name || user.role;
+      const deliveryComment = typeof body.comment === 'string' ? body.comment.trim() : '';
+
+      const nextStatus = hasRemaining ? 'PARTIALLY_DELIVERED' : 'RECEIVED_PENDING_DOCS';
+      const receiveNote = !hasRemaining
+        ? `📦 Товар принят по факту (${actorName} — ${dd}.${mm} ${hh}:${min}). Ожидается подтверждение накладной бухгалтерией${deliveryComment ? ` (${deliveryComment})` : ''}`
+        : deliveryComment
+          ? `📦 Частичная приёмка (${actorName} — ${dd}.${mm} ${hh}:${min}): ${deliveryComment}`
+          : '';
+      const nextInvoiceComment = receiveNote
+        ? [targetPurchase.invoiceComment, receiveNote].filter(Boolean).join('\n')
+        : targetPurchase.invoiceComment;
+
       const updated = await prisma.purchaseRequest.update({
         where: { id: purchaseIdNum },
         data: {
           status: nextStatus,
-          ...(fileUrl ? { deliveryNoteUrl: String(fileUrl) } : {}),
+          ...(nextInvoiceComment !== undefined ? { invoiceComment: nextInvoiceComment } : {}),
+          ...(fileUrl && String(fileUrl).trim() ? { deliveryNoteUrl: String(fileUrl).trim() } : {}),
           ...(!hasRemaining
             ? {
                 deliveredAt: new Date(),
@@ -813,16 +824,107 @@ export async function PATCH(request: Request) {
         if (updated.requester?.telegramId) {
           await sendTelegramMessage(
             updated.requester.telegramId,
-            `🎉 *Материалы полностью приняты на склад!*\n\n*Проект:* ${updated.project?.name || ''}\n*Заявка:* ${updated.title}`,
+            `📦 *Товар по заявке #${updated.id} принят по факту!*\n\n*Проект:* ${updated.project?.name || ''}\n*Заявка:* ${updated.title}\n⏳ Ожидается подтверждение накладной бухгалтерией.`,
             { parse_mode: 'Markdown' }
           ).catch(() => {});
+        }
+        try {
+          const accUsers = await prisma.user.findMany({
+            where: { role: { in: ['ACCOUNTANT', 'CHIEF_ACCOUNTANT'] }, telegramId: { not: null } },
+          });
+          const accMsg =
+            `📑 *Товар по заявке #${updated.id} принят — ожидает закрытия накладной*\n\n` +
+            `*Проект:* ${updated.project?.name || 'Без проекта'}\n` +
+            `*ТМЦ:* ${updated.title}\n` +
+            `*Поставщик:* ${updated.supplierName || 'Не указан'}\n` +
+            `*Принял:* ${actorName}`;
+          for (const acc of accUsers) {
+            if (acc.telegramId) await sendTelegramMessage(acc.telegramId, accMsg, { parse_mode: 'Markdown' }).catch(() => {});
+          }
+          await sendWebPushByRoles(['ACCOUNTANT', 'CHIEF_ACCOUNTANT'], {
+            title: `📑 Заявка #${updated.id} ожидает накладную`,
+            body: `${updated.title} — товар принят (${actorName}), отметьте ЭДО или бумажную накладную`,
+            url: '/?tab=purchases',
+          });
+        } catch (accErr) {
+          console.error('Notify accountants on RECEIVED_PENDING_DOCS error:', accErr);
         }
       }
 
       await createAuditLog(
         user.id || null,
         'RECEIVE_PURCHASE_DELIVERY',
-        `Приемка на склад по заявке #${purchaseIdNum} (${nextStatus})`
+        `Приемка ТМЦ по заявке #${purchaseIdNum} (${nextStatus})`
+      );
+      return NextResponse.json(updated);
+    }
+
+    if (action === 'CONFIRM_CLOSING_DOCS') {
+      if (!['ACCOUNTANT', 'CHIEF_ACCOUNTANT', 'ADMIN'].includes(user.role)) {
+        return NextResponse.json({ error: 'Доступно только для бухгалтерии или директора' }, { status: 403 });
+      }
+      const purchaseIdNum = Number(id);
+      const targetPurchase = await prisma.purchaseRequest.findUnique({
+        where: { id: purchaseIdNum },
+      });
+      if (!targetPurchase) {
+        return NextResponse.json({ error: 'Заявка не найдена' }, { status: 404 });
+      }
+      if (!['RECEIVED_PENDING_DOCS', 'DELIVERED'].includes(targetPurchase.status)) {
+        return NextResponse.json({ error: 'Подтверждение накладной доступно после фактической приёмки товара' }, { status: 400 });
+      }
+
+      const closingDocType = body.closingDocType === 'PAPER_FROM_WAREHOUSE' ? 'PAPER_FROM_WAREHOUSE' : 'EDO';
+      const closingDocFileUrl = typeof body.closingDocFileUrl === 'string' && body.closingDocFileUrl.trim()
+        ? body.closingDocFileUrl.trim()
+        : null;
+
+      if (closingDocFileUrl) {
+        await prisma.purchaseWaybill.create({
+          data: {
+            purchaseId: purchaseIdNum,
+            waybillNumber: closingDocType === 'EDO' ? 'ЭДО' : 'Бумажная накладная',
+            fileUrl: closingDocFileUrl,
+            receivedBy: (user as any).name || user.role,
+          },
+        });
+      }
+
+      const nowAlmaty = new Date(Date.now() + 5 * 60 * 60 * 1000);
+      const dd = String(nowAlmaty.getUTCDate()).padStart(2, '0');
+      const mm = String(nowAlmaty.getUTCMonth() + 1).padStart(2, '0');
+      const hh = String(nowAlmaty.getUTCHours()).padStart(2, '0');
+      const min = String(nowAlmaty.getUTCMinutes()).padStart(2, '0');
+      const actorName = (user as any).name || user.role;
+      const docLabel = closingDocType === 'EDO' ? 'по ЭДО' : 'бумажный оригинал от складовщика';
+      const closeNote = `📑 Бухгалтерия подтвердила наличие накладной: ${docLabel} (${actorName} — ${dd}.${mm} ${hh}:${min})`;
+      const nextInvoiceComment = [targetPurchase.invoiceComment, closeNote].filter(Boolean).join('\n');
+
+      const updated = await prisma.purchaseRequest.update({
+        where: { id: purchaseIdNum },
+        data: {
+          status: 'COMPLETED',
+          closingDocType,
+          closingConfirmedByName: actorName,
+          closingConfirmedAt: new Date(),
+          invoiceComment: nextInvoiceComment,
+          ...(closingDocFileUrl ? { deliveryNoteUrl: closingDocFileUrl } : {}),
+        },
+        include: {
+          project: true,
+          requester: true,
+          supplyUser: true,
+          receivedByUser: true,
+          items: { include: { invoice: true }, orderBy: { id: 'asc' } },
+          invoices: { include: { items: true }, orderBy: { createdAt: 'asc' } },
+          waybills: { orderBy: { receivedAt: 'desc' } },
+        },
+      });
+
+      await createAuditLog(
+        user.id || null,
+        'CONFIRM_CLOSING_DOCS',
+        `Закрыта накладная по заявке #${purchaseIdNum}: ${docLabel} (${actorName})`
       );
       return NextResponse.json(updated);
     }
@@ -1141,6 +1243,7 @@ export async function PATCH(request: Request) {
         case 'IN_TRANSIT':
         case 'PARTIALLY_DELIVERED': return 6;
         case 'DELIVERED':
+        case 'RECEIVED_PENDING_DOCS':
         case 'COMPLETED': return 7;
         default: return -1;
       }

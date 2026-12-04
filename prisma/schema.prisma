@@ -163,11 +163,14 @@ model PurchaseRequest {
   actAcceptedAt        DateTime? // Дата и время приемки услуги по АВР
   
   // Логистика и приемка
-  inTransitAt         DateTime? // Когда снабженец забрал товар / груз в пути
-  deliveredAt         DateTime?
-  deliveryNoteUrl     String?   // Фото / PDF накладной при приемке на склад
-  receivedByUserId    Int?
-  receivedByUser      User?     @relation("ReceivedBy", fields: [receivedByUserId], references: [id])
+  inTransitAt             DateTime? // Когда снабженец забрал товар / груз в пути
+  deliveredAt             DateTime?
+  deliveryNoteUrl         String?   // Фото / PDF накладной при приемке на склад
+  receivedByUserId        Int?
+  receivedByUser          User?     @relation("ReceivedBy", fields: [receivedByUserId], references: [id])
+  closingDocType          String?   // "EDO" | "PAPER_FROM_WAREHOUSE"
+  closingConfirmedByName  String?   // ФИО бухгалтера/директора, закрывшего накладную
+  closingConfirmedAt      DateTime? // Дата закрытия первичных документов
   
   // Связь с задачами проекта: снабжение и оплата
   taskId              Int?
