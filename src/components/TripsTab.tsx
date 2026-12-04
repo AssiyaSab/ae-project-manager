@@ -79,6 +79,34 @@ export default function TripsTab({ currentUser, projects, users }: any) {
   const [editingTrip, setEditingTrip] = useState<any>(null);
   const [allowanceMode, setAllowanceMode] = useState<'FULL' | 'WEEKLY'>('FULL');
   const [tripComment, setTripComment] = useState('');
+  const [createBreakdown, setCreateBreakdown] = useState<Record<number, { daily: string; trans: string; accom: string }>>({});
+
+  const getCreateBreakdownRow = (empId: number) => {
+    const existing = createBreakdown[empId];
+    const empObj = users.find((u: any) => Number(u.id) === Number(empId));
+    let defaultDaily = 0;
+    if (tripStart && tripEnd) {
+      const calc = calculateTripBudget({
+        startDate: tripStart,
+        endDate: tripEnd,
+        employeeName: empObj?.name,
+        rates,
+        transportCost: 0,
+        accommodationCost: 0,
+      });
+      const paidDays = allowanceMode === 'WEEKLY' ? Math.min(7, calc.daysCount) : calc.daysCount;
+      defaultDaily = calc.dailyAllowanceRate * paidDays;
+    }
+    const isTicket = tripTransportMode === 'TRAIN' || tripTransportMode === 'PLANE';
+    const totalTransInput = isTicket ? (Number(tripTicketAmount) || 0) : (Number(tripTransitAmount) || 0);
+    const pCount = Math.max(1, tripEmployeeIds.length);
+    const defaultTrans = Math.round((totalTransInput / pCount) * 100) / 100;
+    return {
+      daily: existing?.daily !== undefined ? existing.daily : String(defaultDaily),
+      trans: existing?.trans !== undefined ? existing.trans : String(defaultTrans),
+      accom: existing?.accom !== undefined ? existing.accom : '0',
+    };
+  };
 
   // Модальное окно комментариев к командировке
   const [commentsModalTrip, setCommentsModalTrip] = useState<any>(null);
@@ -360,6 +388,19 @@ export default function TripsTab({ currentUser, projects, users }: any) {
           department: tripDepartment,
           allowanceMode,
           comment: tripComment.trim() || undefined,
+          ...(canGroupSelect && targetIds.length >= 2
+            ? {
+                participantsBreakdown: targetIds.map((empId) => {
+                  const row = getCreateBreakdownRow(empId);
+                  return {
+                    employeeId: empId,
+                    dailyAllowanceTotal: Number(row.daily) || 0,
+                    transportCost: Number(row.trans) || 0,
+                    accommodationCost: Number(row.accom) || 0,
+                  };
+                }),
+              }
+            : {}),
         }),
       });
       if (!res.ok) {
@@ -390,6 +431,7 @@ export default function TripsTab({ currentUser, projects, users }: any) {
       setTripProject('');
       setAllowanceMode('FULL');
       setTripComment('');
+      setCreateBreakdown({});
       setTripDepartment(
         currentUser?.role === 'MANAGER' && ['KIPIA', 'ELECTRIC'].includes(currentUser?.department || '')
           ? (currentUser.department as 'KIPIA' | 'ELECTRIC')
@@ -735,6 +777,16 @@ export default function TripsTab({ currentUser, projects, users }: any) {
                 ...(editingTrip.manualOverrideBudget !== undefined
                   ? { totalBudget: Number(editingTrip.manualOverrideBudget) }
                   : {}),
+              }
+            : {}),
+          ...(Array.isArray(editingTrip.participantsBreakdown) && editingTrip.participantsBreakdown.length > 0
+            ? {
+                participantsBreakdown: editingTrip.participantsBreakdown.map((r: any) => ({
+                  employeeId: Number(r.employeeId),
+                  dailyAllowanceTotal: Number(r.dailyAllowanceTotal) || 0,
+                  transportCost: Number(r.transportCost) || 0,
+                  accommodationCost: Number(r.accommodationCost) || 0,
+                })),
               }
             : {}),
           ...(currentUser?.role === 'ADMIN' ? { status: editingTrip.status, manualStatusOverride: true } : {}),
@@ -1089,6 +1141,85 @@ export default function TripsTab({ currentUser, projects, users }: any) {
               🏨 Требуется жилье / гостиница
             </label>
           </div>
+
+          {canGroupSelect && tripEmployeeIds.length >= 2 && (
+            <div style={{ width: '100%', padding: '10px 12px', borderRadius: '8px', background: 'rgba(56, 189, 248, 0.06)', border: '1px solid rgba(56, 189, 248, 0.25)', overflowX: 'auto' }}>
+              <div style={{ fontSize: '0.8rem', fontWeight: 700, color: '#38bdf8', marginBottom: '8px' }}>
+                📊 Индивидуальный расчёт по каждому участнику ({tripEmployeeIds.length} чел.)
+              </div>
+              <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.78rem' }}>
+                <thead>
+                  <tr style={{ borderBottom: '1px solid rgba(255,255,255,0.12)', color: 'var(--text-muted)', textAlign: 'left' }}>
+                    <th style={{ padding: '5px 6px' }}>Сотрудник (ФИО)</th>
+                    <th style={{ padding: '5px 6px' }}>Суточные (₸)</th>
+                    <th style={{ padding: '5px 6px' }}>Билеты / проезд (₸)</th>
+                    <th style={{ padding: '5px 6px' }}>Проживание (₸)</th>
+                    <th style={{ padding: '5px 6px', textAlign: 'right' }}>Итого (₸)</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {tripEmployeeIds.map((empId) => {
+                    const empObj = users.find((u: any) => Number(u.id) === Number(empId));
+                    const row = getCreateBreakdownRow(empId);
+                    const rowTotal = (Number(row.daily) || 0) + (Number(row.trans) || 0) + (Number(row.accom) || 0);
+                    return (
+                      <tr key={empId} style={{ borderBottom: '1px solid rgba(255,255,255,0.06)' }}>
+                        <td style={{ padding: '5px 6px', fontWeight: 600 }}>{empObj?.name || `ID ${empId}`}</td>
+                        <td style={{ padding: '4px 6px' }}>
+                          <input
+                            className="form-input"
+                            type="number"
+                            min="0"
+                            style={{ padding: '4px 6px', fontSize: '0.78rem', width: '105px' }}
+                            value={row.daily}
+                            onChange={(e) => setCreateBreakdown((prev) => ({ ...prev, [empId]: { ...row, daily: e.target.value } }))}
+                          />
+                        </td>
+                        <td style={{ padding: '4px 6px' }}>
+                          <input
+                            className="form-input"
+                            type="number"
+                            min="0"
+                            style={{ padding: '4px 6px', fontSize: '0.78rem', width: '105px' }}
+                            value={row.trans}
+                            onChange={(e) => setCreateBreakdown((prev) => ({ ...prev, [empId]: { ...row, trans: e.target.value } }))}
+                          />
+                        </td>
+                        <td style={{ padding: '4px 6px' }}>
+                          <input
+                            className="form-input"
+                            type="number"
+                            min="0"
+                            style={{ padding: '4px 6px', fontSize: '0.78rem', width: '105px' }}
+                            value={row.accom}
+                            onChange={(e) => setCreateBreakdown((prev) => ({ ...prev, [empId]: { ...row, accom: e.target.value } }))}
+                          />
+                        </td>
+                        <td style={{ padding: '5px 6px', textAlign: 'right', fontWeight: 700, color: '#34d399' }}>
+                          {formatMoney(rowTotal)}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+                <tfoot>
+                  <tr>
+                    <td colSpan={4} style={{ padding: '6px', textAlign: 'right', fontWeight: 700, color: '#fbbf24' }}>
+                      Итого по заявке:
+                    </td>
+                    <td style={{ padding: '6px', textAlign: 'right', fontWeight: 700, color: '#fbbf24' }}>
+                      {formatMoney(
+                        tripEmployeeIds.reduce((sum, empId) => {
+                          const r = getCreateBreakdownRow(empId);
+                          return sum + (Number(r.daily) || 0) + (Number(r.trans) || 0) + (Number(r.accom) || 0);
+                        }, 0)
+                      )}
+                    </td>
+                  </tr>
+                </tfoot>
+              </table>
+            </div>
+          )}
 
           <div style={{ width: '100%' }}>
             <label style={{ display: 'block', fontSize: '0.75rem', color: 'var(--text-muted)', marginBottom: '4px' }}>
@@ -1600,12 +1731,54 @@ export default function TripsTab({ currentUser, projects, users }: any) {
                         (canApproveTripDepartment(currentUser, t.department) || currentUser?.id === t.employeeId) &&
                         !['PAID', 'DOCS_SUBMITTED'].includes(t.status))) && (
                       <button
-                        onClick={() =>
+                        onClick={() => {
+                          const rawParts =
+                            Array.isArray(t.participants) && t.participants.length > 0
+                              ? t.participants
+                              : [{ employeeId: t.employeeId, employee: t.employee, dailyAllowanceTotal: 0, transportCost: 0, accommodationCost: 0, totalBudget: 0 }];
+                          const pCount = Math.max(1, rawParts.length);
+                          const hasStoredBreakdown = rawParts.some(
+                            (pt: any) =>
+                              (Number(pt.dailyAllowanceTotal) || 0) > 0 ||
+                              (Number(pt.transportCost) || 0) > 0 ||
+                              (Number(pt.accommodationCost) || 0) > 0
+                          );
+                          const baseDaily = Number(t.dailyAllowanceTotal) || 0;
+                          const baseTrans = Number(t.transportCost) || 0;
+                          const baseAccom = Number(t.accommodationCost) || 0;
+                          const evenD = Math.round((baseDaily / pCount) * 100) / 100;
+                          const evenT = Math.round((baseTrans / pCount) * 100) / 100;
+                          const evenA = Math.round((baseAccom / pCount) * 100) / 100;
+
+                          const initBreakdown = rawParts.map((pt: any, idx: number) => {
+                            const d = hasStoredBreakdown
+                              ? Number(pt.dailyAllowanceTotal) || 0
+                              : idx === pCount - 1
+                                ? Math.max(0, Math.round((baseDaily - evenD * (pCount - 1)) * 100) / 100)
+                                : evenD;
+                            const tr = hasStoredBreakdown
+                              ? Number(pt.transportCost) || 0
+                              : idx === pCount - 1
+                                ? Math.max(0, Math.round((baseTrans - evenT * (pCount - 1)) * 100) / 100)
+                                : evenT;
+                            const ac = hasStoredBreakdown
+                              ? Number(pt.accommodationCost) || 0
+                              : idx === pCount - 1
+                                ? Math.max(0, Math.round((baseAccom - evenA * (pCount - 1)) * 100) / 100)
+                                : evenA;
+                            return {
+                              employeeId: pt.employeeId,
+                              name: pt.employee?.name || users.find((u: any) => u.id === pt.employeeId)?.name || `ID ${pt.employeeId}`,
+                              dailyAllowanceTotal: d,
+                              transportCost: tr,
+                              accommodationCost: ac,
+                            };
+                          });
+
                           setEditingTrip({
                             ...t,
-                            employeeIds: Array.isArray(t.participants) && t.participants.length > 0
-                              ? t.participants.map((pt: any) => pt.employeeId)
-                              : [t.employeeId],
+                            employeeIds: rawParts.map((pt: any) => pt.employeeId),
+                            participantsBreakdown: initBreakdown,
                             allowanceMode: t.allowanceMode || 'FULL',
                             ticketAmount: t.ticketAmount ?? 0,
                             requireAccommodation: Boolean(t.requireAccommodation),
@@ -1613,8 +1786,8 @@ export default function TripsTab({ currentUser, projects, users }: any) {
                             certificateNumber: t.certificateNumber || String(t.id),
                             dailyAllowanceTotal: t.dailyAllowanceTotal ?? 0,
                             manualOverrideBudget: t.totalBudget > 0 ? t.totalBudget : t.budget || 0,
-                          })
-                        }
+                          });
+                        }}
                         className="inline-btn"
                         style={{ background: 'rgba(59, 130, 246, 0.14)', color: '#60a5fa', fontSize: '0.76rem' }}
                         title="Редактировать данные командировки"
@@ -2078,6 +2251,65 @@ export default function TripsTab({ currentUser, projects, users }: any) {
                 <option value="FULL">Расчет суточных: Весь срок сразу</option>
                 <option value="WEEKLY">Расчет суточных: Еженедельно (по 7 дней)</option>
               </select>
+
+              {isAccountingOrAdmin && Array.isArray(editingTrip.participantsBreakdown) && editingTrip.participantsBreakdown.length >= 1 && (
+                <div style={{ padding: '8px 10px', borderRadius: '8px', background: 'rgba(56, 189, 248, 0.06)', border: '1px solid rgba(56, 189, 248, 0.25)', overflowX: 'auto' }}>
+                  <div style={{ fontSize: '0.76rem', fontWeight: 700, color: '#38bdf8', marginBottom: '6px' }}>
+                    📊 Разбивка сумм по участникам (₸)
+                  </div>
+                  <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.75rem' }}>
+                    <thead>
+                      <tr style={{ borderBottom: '1px solid rgba(255,255,255,0.12)', color: 'var(--text-muted)', textAlign: 'left' }}>
+                        <th style={{ padding: '4px' }}>Сотрудник</th>
+                        <th style={{ padding: '4px' }}>Суточные</th>
+                        <th style={{ padding: '4px' }}>Билеты/проезд</th>
+                        <th style={{ padding: '4px' }}>Жилье</th>
+                        <th style={{ padding: '4px', textAlign: 'right' }}>Итого</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {editingTrip.participantsBreakdown.map((row: any, rIdx: number) => {
+                        const rTot = (Number(row.dailyAllowanceTotal) || 0) + (Number(row.transportCost) || 0) + (Number(row.accommodationCost) || 0);
+                        const updateRowField = (field: string, val: string) => {
+                          const nextRows = editingTrip.participantsBreakdown.map((r: any, idx: number) =>
+                            idx === rIdx ? { ...r, [field]: val } : r
+                          );
+                          const sumD = nextRows.reduce((s: number, r: any) => s + (Number(r.dailyAllowanceTotal) || 0), 0);
+                          const sumT = nextRows.reduce((s: number, r: any) => s + (Number(r.transportCost) || 0), 0);
+                          const sumA = nextRows.reduce((s: number, r: any) => s + (Number(r.accommodationCost) || 0), 0);
+                          const sumAll = Math.round((sumD + sumT + sumA) * 100) / 100;
+                          setEditingTrip({
+                            ...editingTrip,
+                            participantsBreakdown: nextRows,
+                            dailyAllowanceTotal: sumD,
+                            transportCost: sumT,
+                            ticketAmount: ['TRAIN', 'PLANE'].includes(editingTrip.transportType || 'TRAIN') ? sumT : editingTrip.ticketAmount,
+                            accommodationCost: sumA,
+                            manualOverrideBudget: sumAll,
+                          });
+                        };
+                        return (
+                          <tr key={row.employeeId} style={{ borderBottom: '1px solid rgba(255,255,255,0.06)' }}>
+                            <td style={{ padding: '4px', fontWeight: 600 }}>{row.name}</td>
+                            <td style={{ padding: '3px 4px' }}>
+                              <input className="form-input" type="number" min="0" style={{ padding: '3px 5px', fontSize: '0.75rem', width: '78px' }} value={row.dailyAllowanceTotal} onChange={(e) => updateRowField('dailyAllowanceTotal', e.target.value)} />
+                            </td>
+                            <td style={{ padding: '3px 4px' }}>
+                              <input className="form-input" type="number" min="0" style={{ padding: '3px 5px', fontSize: '0.75rem', width: '78px' }} value={row.transportCost} onChange={(e) => updateRowField('transportCost', e.target.value)} />
+                            </td>
+                            <td style={{ padding: '3px 4px' }}>
+                              <input className="form-input" type="number" min="0" style={{ padding: '3px 5px', fontSize: '0.75rem', width: '78px' }} value={row.accommodationCost} onChange={(e) => updateRowField('accommodationCost', e.target.value)} />
+                            </td>
+                            <td style={{ padding: '4px', textAlign: 'right', fontWeight: 700, color: '#34d399' }}>
+                              {formatMoney(rTot)}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
 
               {isAccountingOrAdmin && (
                 <>

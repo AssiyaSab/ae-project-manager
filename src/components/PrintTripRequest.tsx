@@ -150,6 +150,86 @@ const PrintTripRequest = forwardRef<HTMLDivElement, PrintTripRequestProps>(({ tr
           <div style={{ marginBottom: '8px', fontWeight: 'bold', fontSize: '13px' }}>
             Расчет командировочных расходов:
           </div>
+          {Array.isArray(trip.participants) && trip.participants.length >= 2 ? (() => {
+            const parts = trip.participants;
+            const pCount = parts.length;
+            const hasStored = parts.some(
+              (pt: any) =>
+                (Number(pt.dailyAllowanceTotal) || 0) > 0 ||
+                (Number(pt.transportCost) || 0) > 0 ||
+                (Number(pt.accommodationCost) || 0) > 0
+            );
+            const evenD = Math.round((dailyTotal / pCount) * 100) / 100;
+            const evenT = Math.round((transCost / pCount) * 100) / 100;
+            const evenA = Math.round((accomCost / pCount) * 100) / 100;
+            const rows = parts.map((pt: any, idx: number) => {
+              const d = hasStored
+                ? Number(pt.dailyAllowanceTotal) || 0
+                : idx === pCount - 1
+                  ? Math.max(0, Math.round((dailyTotal - evenD * (pCount - 1)) * 100) / 100)
+                  : evenD;
+              const tr = hasStored
+                ? Number(pt.transportCost) || 0
+                : idx === pCount - 1
+                  ? Math.max(0, Math.round((transCost - evenT * (pCount - 1)) * 100) / 100)
+                  : evenT;
+              const ac = hasStored
+                ? Number(pt.accommodationCost) || 0
+                : idx === pCount - 1
+                  ? Math.max(0, Math.round((accomCost - evenA * (pCount - 1)) * 100) / 100)
+                  : evenA;
+              const emp = pt.employee;
+              const pos = emp?.title || (emp?.role ? ROLE_LABELS[emp.role] || '' : '');
+              return {
+                name: `${emp?.name || 'Сотрудник'}${pos ? ` (${pos})` : ''}`,
+                daily: d,
+                trans: tr,
+                accom: ac,
+                total: Math.round((d + tr + ac) * 100) / 100,
+              };
+            });
+            const sumDaily = rows.reduce((s: number, r: any) => s + r.daily, 0);
+            const sumTrans = rows.reduce((s: number, r: any) => s + r.trans, 0);
+            const sumAccom = rows.reduce((s: number, r: any) => s + r.accom, 0);
+            const sumAll = rows.reduce((s: number, r: any) => s + r.total, 0);
+            return (
+              <table style={{ width: '100%', borderCollapse: 'collapse', marginBottom: '24px', border: '1px solid #000' }}>
+                <thead>
+                  <tr style={{ backgroundColor: '#f1f5f9', fontSize: '11.5px' }}>
+                    <th style={{ border: '1px solid #000', padding: '6px', width: '32px', textAlign: 'center' }}>№</th>
+                    <th style={{ border: '1px solid #000', padding: '6px', textAlign: 'left' }}>Сотрудник (ФИО / должность)</th>
+                    <th style={{ border: '1px solid #000', padding: '6px', textAlign: 'right' }}>
+                      {trip.allowanceMode === 'WEEKLY'
+                        ? `Суточные (${Math.min(7, daysCount)}/${daysCount} дн.)`
+                        : `Суточные (${daysCount} дн.)`}
+                    </th>
+                    <th style={{ border: '1px solid #000', padding: '6px', textAlign: 'right' }}>Билеты / проезд</th>
+                    <th style={{ border: '1px solid #000', padding: '6px', textAlign: 'right' }}>Проживание</th>
+                    <th style={{ border: '1px solid #000', padding: '6px', textAlign: 'right' }}>Итого (₸)</th>
+                  </tr>
+                </thead>
+                <tbody style={{ fontSize: '12px' }}>
+                  {rows.map((r: any, idx: number) => (
+                    <tr key={idx}>
+                      <td style={{ border: '1px solid #000', padding: '6px', textAlign: 'center' }}>{idx + 1}</td>
+                      <td style={{ border: '1px solid #000', padding: '6px' }}>{r.name}</td>
+                      <td className="tabular-nums" style={{ border: '1px solid #000', padding: '6px', textAlign: 'right' }}>{formatMoney(r.daily)}</td>
+                      <td className="tabular-nums" style={{ border: '1px solid #000', padding: '6px', textAlign: 'right' }}>{formatMoney(r.trans)}</td>
+                      <td className="tabular-nums" style={{ border: '1px solid #000', padding: '6px', textAlign: 'right' }}>{formatMoney(r.accom)}</td>
+                      <td className="tabular-nums" style={{ border: '1px solid #000', padding: '6px', textAlign: 'right', fontWeight: 'bold' }}>{formatMoney(r.total)}</td>
+                    </tr>
+                  ))}
+                  <tr style={{ backgroundColor: '#f8fafc', fontWeight: 'bold' }}>
+                    <td colSpan={2} style={{ border: '1px solid #000', padding: '6px', textAlign: 'right' }}>Итого по заявке:</td>
+                    <td className="tabular-nums" style={{ border: '1px solid #000', padding: '6px', textAlign: 'right' }}>{formatMoney(sumDaily)}</td>
+                    <td className="tabular-nums" style={{ border: '1px solid #000', padding: '6px', textAlign: 'right' }}>{formatMoney(sumTrans)}</td>
+                    <td className="tabular-nums" style={{ border: '1px solid #000', padding: '6px', textAlign: 'right' }}>{formatMoney(sumAccom)}</td>
+                    <td className="tabular-nums" style={{ border: '1px solid #000', padding: '6px', textAlign: 'right' }}>{formatMoney(sumAll)}</td>
+                  </tr>
+                </tbody>
+              </table>
+            );
+          })() : (
           <table style={{ width: '100%', borderCollapse: 'collapse', marginBottom: '24px', border: '1px solid #000' }}>
             <thead>
               <tr style={{ backgroundColor: '#f1f5f9', fontSize: '12px' }}>
@@ -188,6 +268,7 @@ const PrintTripRequest = forwardRef<HTMLDivElement, PrintTripRequestProps>(({ tr
               </tr>
             </tbody>
           </table>
+          )}
         </>
       )}
 

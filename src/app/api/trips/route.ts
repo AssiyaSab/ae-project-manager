@@ -179,6 +179,7 @@ export async function POST(request: Request) {
       transitAmount,
       allowanceMode,
       comment,
+      participantsBreakdown,
     } = body;
     let { employeeId } = body;
 
@@ -218,8 +219,23 @@ export async function POST(request: Request) {
 
     const effAllowanceMode = allowanceMode === 'WEEKLY' ? 'WEEKLY' : 'FULL';
     const rates = await getTripRatesFromDb();
+    const breakdownMap = new Map<number, any>();
+    if (Array.isArray(participantsBreakdown)) {
+      for (const row of participantsBreakdown) {
+        const eid = Number(row?.employeeId);
+        if (eid > 0) breakdownMap.set(eid, row);
+      }
+    }
+
+    const pCount = Math.max(1, targetEmployeeIds.length);
+    const evenTrans = Math.round((effTransportCost / pCount) * 100) / 100;
+    const evenAccom = Math.round(((Number(accommodationCost) || 0) / pCount) * 100) / 100;
+
     let groupDailyTotal = 0;
-    for (const empId of targetEmployeeIds) {
+    let groupTransportTotal = 0;
+    let groupAccomTotal = 0;
+
+    const participantCreateRows = targetEmployeeIds.map((empId, idx) => {
       const empObj = targetEmployees.find((e) => e.id === empId);
       const empCalc = calculateTripBudget({
         startDate,
@@ -230,17 +246,43 @@ export async function POST(request: Request) {
         accommodationCost: 0,
       });
       const paidDays = effAllowanceMode === 'WEEKLY' ? Math.min(7, empCalc.daysCount) : empCalc.daysCount;
-      groupDailyTotal += empCalc.dailyAllowanceRate * paidDays;
-    }
+      const defaultDaily = empCalc.dailyAllowanceRate * paidDays;
+      const bd = breakdownMap.get(empId);
+      const pDaily = bd && bd.dailyAllowanceTotal !== undefined ? Math.max(0, Number(bd.dailyAllowanceTotal) || 0) : defaultDaily;
+      const pTrans =
+        bd && bd.transportCost !== undefined
+          ? Math.max(0, Number(bd.transportCost) || 0)
+          : (idx === pCount - 1 ? Math.max(0, Math.round((effTransportCost - evenTrans * (pCount - 1)) * 100) / 100) : evenTrans);
+      const pAccom =
+        bd && bd.accommodationCost !== undefined
+          ? Math.max(0, Number(bd.accommodationCost) || 0)
+          : (idx === pCount - 1 ? Math.max(0, Math.round(((Number(accommodationCost) || 0) - evenAccom * (pCount - 1)) * 100) / 100) : evenAccom);
+      const pTotal = Math.round((pDaily + pTrans + pAccom) * 100) / 100;
+
+      groupDailyTotal += pDaily;
+      groupTransportTotal += pTrans;
+      groupAccomTotal += pAccom;
+
+      return {
+        employeeId: empId,
+        dailyAllowanceTotal: pDaily,
+        transportCost: pTrans,
+        accommodationCost: pAccom,
+        totalBudget: pTotal,
+      };
+    });
+
     const calc = calculateTripBudget({
       startDate,
       endDate,
       employeeName: primaryEmployee?.name,
       rates,
-      transportCost: effTransportCost,
-      accommodationCost,
+      transportCost: groupTransportTotal,
+      accommodationCost: groupAccomTotal,
     });
-    const finalTotalBudget = groupDailyTotal + calc.transportCost + calc.accommodationCost;
+    const finalTotalBudget = Math.round((groupDailyTotal + groupTransportTotal + groupAccomTotal) * 100) / 100;
+    const finalTicketAmount = isTicketTransport ? groupTransportTotal : effTicketAmount;
+    const finalTransitAmount = !isTicketTransport ? groupTransportTotal : effTransitAmount;
 
     const userDept = (user as any).department;
     const dept = ['KIPIA', 'ELECTRIC', 'GENERAL'].includes(department)
@@ -280,12 +322,12 @@ export async function POST(request: Request) {
         status: initialStatus,
         groupId,
         transportType: effTransportType,
-        ticketAmount: effTicketAmount,
+        ticketAmount: finalTicketAmount,
         ticketFileUrls: effTicketFiles,
-        transitAmount: effTransitAmount,
+        transitAmount: finalTransitAmount,
         requireTickets: isTicketTransport,
         participants: {
-          create: targetEmployeeIds.map((empId) => ({ employeeId: empId })),
+          create: participantCreateRows,
         },
         ...(comment && String(comment).trim()
           ? {
@@ -479,6 +521,7 @@ export async function PATCH(request: Request) {
       allowanceMode,
       employeeIds,
       participantId,
+      participantsBreakdown,
     } = body;
     
     if (!id) {
@@ -571,10 +614,19 @@ export async function PATCH(request: Request) {
     if (Array.isArray(employeeIds) && nextEmployeeIds.length > 0) {
       data.employeeId = nextEmployeeIds[0];
       data.groupId = nextEmployeeIds.length > 1 ? (existing.groupId || `GRP-${Date.now()}`) : null;
-      await prisma.tripParticipant.deleteMany({ where: { tripId: existing.id } });
-      await prisma.tripParticipant.createMany({
-        data: nextEmployeeIds.map((empId) => ({ tripId: existing.id, employeeId: empId })),
-      });
+      const currentEmpIds = (existingWithParticipants?.participants || []).map((p) => p.employeeId);
+      const removedIds = currentEmpIds.filter((eid) => !nextEmployeeIds.includes(eid));
+      const addedIds = nextEmployeeIds.filter((eid) => !currentEmpIds.includes(eid));
+      if (removedIds.length > 0) {
+        await prisma.tripParticipant.deleteMany({
+          where: { tripId: existing.id, employeeId: { in: removedIds } },
+        });
+      }
+      if (addedIds.length > 0) {
+        await prisma.tripParticipant.createMany({
+          data: addedIds.map((empId) => ({ tripId: existing.id, employeeId: empId })),
+        });
+      }
     }
 
     if (
@@ -747,6 +799,48 @@ export async function PATCH(request: Request) {
         data.totalBudget = explicitBudget;
         data.budget = explicitBudget;
       }
+
+      if (Array.isArray(participantsBreakdown) && participantsBreakdown.length > 0 && (isAccountingOrAdmin || !['PAID', 'DOCS_SUBMITTED'].includes(existing.status))) {
+        let sumDaily = 0;
+        let sumTrans = 0;
+        let sumAccom = 0;
+        for (const row of participantsBreakdown) {
+          const empId = Number(row?.employeeId);
+          if (!empId) continue;
+          const pDaily = Math.max(0, Number(row.dailyAllowanceTotal) || 0);
+          const pTrans = Math.max(0, Number(row.transportCost) || 0);
+          const pAccom = Math.max(0, Number(row.accommodationCost) || 0);
+          const pTotal = Math.round((pDaily + pTrans + pAccom) * 100) / 100;
+          sumDaily += pDaily;
+          sumTrans += pTrans;
+          sumAccom += pAccom;
+          await prisma.tripParticipant.upsert({
+            where: { tripId_employeeId: { tripId: existing.id, employeeId: empId } },
+            update: {
+              dailyAllowanceTotal: pDaily,
+              transportCost: pTrans,
+              accommodationCost: pAccom,
+              totalBudget: pTotal,
+            },
+            create: {
+              tripId: existing.id,
+              employeeId: empId,
+              dailyAllowanceTotal: pDaily,
+              transportCost: pTrans,
+              accommodationCost: pAccom,
+              totalBudget: pTotal,
+            },
+          });
+        }
+        data.dailyAllowanceTotal = Math.round(sumDaily * 100) / 100;
+        data.transportCost = Math.round(sumTrans * 100) / 100;
+        data.accommodationCost = Math.round(sumAccom * 100) / 100;
+        data.totalBudget = Math.round((sumDaily + sumTrans + sumAccom) * 100) / 100;
+        data.budget = data.totalBudget;
+        if (['TRAIN', 'PLANE'].includes(data.transportType || existing.transportType)) {
+          data.ticketAmount = data.transportCost;
+        }
+      }
     }
 
     if (status === 'PAID' && !isChiefAccountantUser(user)) {
@@ -770,8 +864,8 @@ export async function PATCH(request: Request) {
           data.requireTickets = true;
         }
       }
-      if (ticketAmount !== undefined) data.ticketAmount = Math.max(0, Number(ticketAmount) || 0);
-      if (transitAmount !== undefined) data.transitAmount = Math.max(0, Number(transitAmount) || 0);
+      if (ticketAmount !== undefined && !Array.isArray(participantsBreakdown)) data.ticketAmount = Math.max(0, Number(ticketAmount) || 0);
+      if (transitAmount !== undefined && !Array.isArray(participantsBreakdown)) data.transitAmount = Math.max(0, Number(transitAmount) || 0);
       if (Array.isArray(ticketFileUrls)) {
         data.ticketFileUrls = ticketFileUrls.map((u: any) => String(u).trim()).filter(Boolean);
       }
@@ -816,6 +910,32 @@ export async function PATCH(request: Request) {
         },
       },
     });
+
+    const isAmountEdited =
+      Array.isArray(participantsBreakdown) ||
+      dailyAllowanceTotal !== undefined ||
+      transportCost !== undefined ||
+      accommodationCost !== undefined ||
+      ticketAmount !== undefined ||
+      totalBudget !== undefined ||
+      budget !== undefined;
+    if (isAccountingOrAdmin && isAmountEdited && !participantId) {
+      const nowLog = new Date();
+      const dd = String(nowLog.getDate()).padStart(2, '0');
+      const mm = String(nowLog.getMonth() + 1).padStart(2, '0');
+      const hh = String(nowLog.getHours()).padStart(2, '0');
+      const min = String(nowLog.getMinutes()).padStart(2, '0');
+      const authorId = user.id && user.id > 0 && user.id !== 999 ? user.id : null;
+      const authorName = (user as any).name || 'Бухгалтерия';
+      await prisma.businessTripComment.create({
+        data: {
+          tripId: trip.id,
+          userId: authorId,
+          authorName,
+          text: `✏️ Суммы скорректированы бухгалтерией (${authorName} — ${dd}.${mm} ${hh}:${min})`,
+        },
+      }).catch(() => {});
+    }
 
     if (
       status &&
