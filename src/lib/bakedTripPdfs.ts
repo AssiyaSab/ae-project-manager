@@ -4,6 +4,7 @@ import { PDFDocument, rgb } from 'pdf-lib';
 import fontkit from '@pdf-lib/fontkit';
 import { put } from '@vercel/blob';
 import { prisma } from '@/lib/db';
+import { getWeeklyInitialPeriod } from '@/lib/tripRules';
 
 const ROLE_LABELS: Record<string, string> = {
   ADMIN: 'Директор',
@@ -156,11 +157,15 @@ export async function generateAndSaveTripRequestPdf(tripId: number): Promise<str
     y -= 24;
 
     const deptLabel = trip.department === 'KIPIA' ? 'КИПиА' : trip.department === 'ELECTRIC' ? 'Электрика' : 'Общие';
+    const { initialDays, initialEnd } = getWeeklyInitialPeriod(trip.startDate, trip.endDate);
     const infoLines = [
       `Проект / объект: ${trip.project?.name || 'Общие работы / Вне проекта'}`,
       `Направление: ${deptLabel}`,
       `Город / место назначения: ${trip.destination}`,
       `Сроки командировки: с ${fmtDate(trip.startDate)} по ${fmtDate(trip.endDate)} (${trip.daysCount} дн.)`,
+      ...(trip.allowanceMode === 'WEEKLY'
+        ? [`Стартовый период суточных: с ${fmtDate(trip.startDate)} по ${fmtDate(initialEnd)} (${initialDays} дн. до первого вс из ${trip.daysCount} дн.)`]
+        : []),
       `Цель и транспорт: ${trip.purpose}`,
     ];
     if (trip.orderNumber) {
@@ -228,48 +233,7 @@ export async function generateAndSaveTripRequestPdf(tripId: number): Promise<str
       drawRow([pt.employee?.name || 'Сотрудник', fmtMoney(d), fmtMoney(tr), fmtMoney(ac), fmtMoney(tot)]);
     });
     drawRow(['Итого по заявке:', fmtMoney(sumD), fmtMoney(sumT), fmtMoney(sumA), fmtMoney(sumAll)], true, true);
-    y -= 14;
-
-    // Weekly Tranches Section
-    if (trip.weeklyTranches && trip.weeklyTranches.length > 0) {
-      ensureSpace(60);
-      page.drawText('Дополнительные недельные транши (суточные / проживание):', { x: left, y, size: 11, font: fontBold, color: black });
-      y -= 16;
-      drawRow(['Период / Статус', 'Суточные', 'Проживание', 'Утвердил', 'Итого'], true, true);
-      for (const tr of trip.weeklyTranches) {
-        const stLabel =
-          tr.status === 'PAID'
-            ? 'ОПЛАЧЕН'
-            : tr.status === 'APPROVED_BY_DIRECTOR'
-              ? 'ОДОБРЕН'
-              : tr.status === 'REJECTED'
-                ? 'ОТКЛОНЕН'
-                : 'ЖДЕТ ДИР.';
-        const approverShort = tr.approvedByName ? `${tr.approvedByName} (${fmtDateTime(tr.directorApprovedAt)})` : '—';
-        drawRow([
-          `${tr.weekLabel} (${tr.daysCount} дн.) [${stLabel}]`,
-          fmtMoney(tr.dailyAllowance),
-          fmtMoney(tr.accommodationCost + tr.otherExpenses),
-          approverShort.slice(0, 18),
-          fmtMoney(tr.totalAmount),
-        ]);
-        if (tr.status === 'APPROVED_BY_DIRECTOR' || tr.status === 'PAID') {
-          ensureSpace(62);
-          drawApprovalStamp(
-            page,
-            fontBold,
-            fontReg,
-            left,
-            y - 52,
-            `ТРАНШ #${tr.id}: ОДОБРЕНО (${tr.weekLabel})`,
-            tr.approvedByName || 'Директор',
-            fmtDateTime(tr.directorApprovedAt || tr.createdAt)
-          );
-          y -= 62;
-        }
-      }
-      y -= 10;
-    }
+    y -= 20;
 
     // Main Trip Approval Stamp
     const isApproved = ['APPROVED_BY_DIRECTOR', 'DOCS_READY', 'APPROVED_FOR_PAYMENT', 'APPROVED', 'PAID', 'DOCS_SUBMITTED', 'COMPLETED'].includes(trip.status);
@@ -371,23 +335,43 @@ export async function generateAndSaveTranchePdf(trancheId: number): Promise<stri
     }
     y -= 12;
 
-    const rows = [
-      ['1. Суточные на группу', fmtMoney(tranche.dailyAllowance)],
-      ['2. Проживание / аренда на неделю', fmtMoney(tranche.accommodationCost)],
-      ['3. Прочие расходы', fmtMoney(tranche.otherExpenses)],
-      ['ИТОГО К ВЫДАЧЕ ПО ТРАНШУ:', fmtMoney(tranche.totalAmount)],
-    ];
-    rows.forEach(([label, val], idx) => {
-      const isLast = idx === rows.length - 1;
-      if (isLast) {
-        page.drawRectangle({ x: left, y: y - 5, width: right - left, height: 20, color: rgb(0.94, 0.96, 0.98) });
+    const trParts =
+      tranche.trip.participants.length > 0
+        ? tranche.trip.participants
+        : [{ employee: tranche.trip.employee }];
+    const tpCount = Math.max(1, trParts.length);
+    const totalD = Number(tranche.dailyAllowance) || 0;
+    const totalA = Number(tranche.accommodationCost) || 0;
+    const totalO = Number(tranche.otherExpenses) || 0;
+    const evenD = Math.round((totalD / tpCount) * 100) / 100;
+    const evenA = Math.round((totalA / tpCount) * 100) / 100;
+    const evenO = Math.round((totalO / tpCount) * 100) / 100;
+
+    const drawTrRow = (cols: string[], bold = false, bg = false) => {
+      if (bg) {
+        page.drawRectangle({ x: left, y: y - 4, width: right - left, height: 18, color: rgb(0.94, 0.96, 0.98) });
       }
-      page.drawText(label, { x: left + 6, y, size: 10, font: isLast ? fontBold : fontReg, color: black });
-      page.drawText(val, { x: right - 110, y, size: 10, font: isLast ? fontBold : fontReg, color: black });
-      page.drawLine({ start: { x: left, y: y - 5 }, end: { x: right, y: y - 5 }, thickness: 0.6, color: rgb(0.75, 0.78, 0.82) });
-      y -= 20;
+      const f = bold ? fontBold : fontReg;
+      const xs = [left + 4, left + 200, left + 290, left + 380, left + 465];
+      cols.forEach((c, idx) => {
+        page.drawText(c.slice(0, idx === 0 ? 34 : 16), { x: xs[idx], y, size: 8.5, font: f, color: black });
+      });
+      page.drawLine({ start: { x: left, y: y - 4 }, end: { x: right, y: y - 4 }, thickness: 0.5, color: rgb(0.75, 0.78, 0.82) });
+      y -= 18;
+    };
+
+    drawTrRow(['Сотрудник (ФИО)', 'Суточные', 'Проживание', 'Прочие', 'Итого'], true, true);
+    let sD = 0, sA = 0, sO = 0, sAll = 0;
+    trParts.forEach((pt: any, idx: number) => {
+      const d = idx === tpCount - 1 ? Math.max(0, Math.round((totalD - evenD * (tpCount - 1)) * 100) / 100) : evenD;
+      const a = idx === tpCount - 1 ? Math.max(0, Math.round((totalA - evenA * (tpCount - 1)) * 100) / 100) : evenA;
+      const o = idx === tpCount - 1 ? Math.max(0, Math.round((totalO - evenO * (tpCount - 1)) * 100) / 100) : evenO;
+      const tot = Math.round((d + a + o) * 100) / 100;
+      sD += d; sA += a; sO += o; sAll += tot;
+      drawTrRow([pt.employee?.name || 'Сотрудник', fmtMoney(d), fmtMoney(a), fmtMoney(o), fmtMoney(tot)]);
     });
-    y -= 30;
+    drawTrRow(['Итого к выдаче по траншу:', fmtMoney(sD), fmtMoney(sA), fmtMoney(sO), fmtMoney(sAll)], true, true);
+    y -= 24;
 
     if (tranche.status === 'APPROVED_BY_DIRECTOR' || tranche.status === 'PAID') {
       drawApprovalStamp(

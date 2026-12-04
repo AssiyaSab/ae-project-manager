@@ -9,7 +9,7 @@ import { calculateTripBudget, canApproveTripDepartment } from './tripRules';
 import { getTripRatesFromDb } from './tripRulesServer';
 import { START_PWA_BLOCK, OPEN_APP_INLINE_KEYBOARD, getRoleGuideText } from './role-guides';
 import { generateAndSaveStampedInvoice } from './stampedInvoice';
-import { generateAndSaveTranchePdf, generateAndSaveTripRequestPdf } from './bakedTripPdfs';
+import { generateAndSaveTranchePdf } from './bakedTripPdfs';
 
 export interface BotResponse {
   replyText: string;
@@ -3082,7 +3082,6 @@ export async function handleIncomingBotMessage(
       });
       await notifyOtherDirectorsDecision(user, `Недельный транш №${tranche.id} (командировка #${tranche.tripId})`, 'утверждена');
       await generateAndSaveTranchePdf(tranche.id).catch(() => null);
-      await generateAndSaveTripRequestPdf(tranche.tripId).catch(() => null);
       if (chatId && messageId) {
         await editTelegramMessageText(
           chatId,
@@ -3135,7 +3134,6 @@ export async function handleIncomingBotMessage(
           },
         });
         await generateAndSaveTranchePdf(tranche.id).catch(() => null);
-        await generateAndSaveTripRequestPdf(tranche.tripId).catch(() => null);
       }
       if (chatId && messageId) {
         await editTelegramMessageText(

@@ -18,6 +18,8 @@ import {
   TripRates,
   calculateTripBudget,
   canApproveTripDepartment,
+  getWeeklyInitialPeriod,
+  getNextMondayTranchePeriod,
 } from '@/lib/tripRules';
 import { useToast } from './ToastProvider';
 
@@ -94,7 +96,7 @@ export default function TripsTab({ currentUser, projects, users }: any) {
         transportCost: 0,
         accommodationCost: 0,
       });
-      const paidDays = allowanceMode === 'WEEKLY' ? Math.min(7, calc.daysCount) : calc.daysCount;
+      const paidDays = allowanceMode === 'WEEKLY' ? getWeeklyInitialPeriod(tripStart, tripEnd).initialDays : calc.daysCount;
       defaultDaily = calc.dailyAllowanceRate * paidDays;
     }
     const isTicket = tripTransportMode === 'TRAIN' || tripTransportMode === 'PLANE';
@@ -137,7 +139,7 @@ export default function TripsTab({ currentUser, projects, users }: any) {
 
   const openInWorkModalForParticipant = (t: any, participant: any | null, idx: number = 0) => {
     const pCount = Math.max(1, Array.isArray(t.participants) && t.participants.length > 0 ? t.participants.length : 1);
-    const paidDays = t.allowanceMode === 'WEEKLY' ? Math.min(7, Number(t.daysCount) || 1) : (Number(t.daysCount) || 1);
+    const paidDays = t.allowanceMode === 'WEEKLY' ? getWeeklyInitialPeriod(t.startDate, t.endDate).initialDays : (Number(t.daysCount) || 1);
     const rate = Number(t.dailyAllowanceRate) || 10000;
     const defaultDaily = participant?.dailyAllowanceTotal > 0 ? participant.dailyAllowanceTotal : rate * paidDays;
     const defaultTrans =
@@ -536,13 +538,17 @@ export default function TripsTab({ currentUser, projects, users }: any) {
   const openTrancheModal = (t: any) => {
     const pCount = Math.max(1, Array.isArray(t.participants) && t.participants.length > 0 ? t.participants.length : 1);
     const rate = Number(t.dailyAllowanceRate) || rates.standardRate || 10000;
+    const nonRejectedCount = Array.isArray(t.weeklyTranches)
+      ? t.weeklyTranches.filter((tr: any) => tr.status !== 'REJECTED').length
+      : 0;
+    const nextPeriod = getNextMondayTranchePeriod(t.startDate, t.endDate, nonRejectedCount);
     setTrancheModalTrip(t);
-    setTrancheDays('7');
-    setTrancheDailyAllowance(String(Math.round(rate * 7 * pCount * 100) / 100));
+    setTrancheDays(String(nextPeriod.days));
+    setTrancheDailyAllowance(String(Math.round(rate * nextPeriod.days * pCount * 100) / 100));
     setTrancheAccomCost('');
     setTrancheOtherCost('');
     setTrancheComment('');
-    setTrancheWeekLabel('Неделя (7 дн.)');
+    setTrancheWeekLabel(nextPeriod.label);
   };
 
   const handleTrancheSubmit = async (e: React.FormEvent) => {

@@ -3,7 +3,7 @@ import { prisma } from '@/lib/db';
 import { validateAuth, createAuditLog, isChiefAccountantUser } from '@/lib/auth';
 import { sendTelegramMessage } from '@/lib/telegram';
 import { parseMoney, formatDirectorSignature } from '@/lib/formatters';
-import { generateAndSaveTranchePdf, generateAndSaveTripRequestPdf } from '@/lib/bakedTripPdfs';
+import { generateAndSaveTranchePdf } from '@/lib/bakedTripPdfs';
 
 export const dynamic = 'force-dynamic';
 
@@ -116,7 +116,6 @@ export async function POST(request: Request) {
 
     await createAuditLog(user.id || null, 'CREATE_TRIP_TRANCHE', `Запрошен недельный транш #${tranche.id} к командировке #${trip.id} (${totalAmount} ₸)`);
     const bakedUrl = await generateAndSaveTranchePdf(tranche.id).catch(() => null);
-    await generateAndSaveTripRequestPdf(trip.id).catch(() => null);
     return NextResponse.json({ ...tranche, ...(bakedUrl ? { pdfUrl: bakedUrl } : {}) });
   } catch (error) {
     console.error('POST /api/trips/tranche error:', error);
@@ -192,7 +191,6 @@ export async function PATCH(request: Request) {
 
       await createAuditLog(user.id || null, 'APPROVE_TRIP_TRANCHE', `Утверждён недельный транш #${tranche.id} (${dirSig})`);
       const bakedUrl = await generateAndSaveTranchePdf(tranche.id).catch(() => null);
-      await generateAndSaveTripRequestPdf(tranche.tripId).catch(() => null);
       return NextResponse.json({ ...updated, ...(bakedUrl ? { pdfUrl: bakedUrl } : {}) });
     }
 
@@ -236,7 +234,6 @@ export async function PATCH(request: Request) {
 
       await createAuditLog(user.id || null, 'PAY_TRIP_TRANCHE', `Выплачен недельный транш #${tranche.id} (${tranche.totalAmount} ₸) по командировке #${tranche.tripId}`);
       const bakedUrl = await generateAndSaveTranchePdf(tranche.id).catch(() => null);
-      await generateAndSaveTripRequestPdf(tranche.tripId).catch(() => null);
       return NextResponse.json({ ...updated, ...(bakedUrl ? { pdfUrl: bakedUrl } : {}) });
     }
 

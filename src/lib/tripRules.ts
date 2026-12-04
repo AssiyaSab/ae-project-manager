@@ -140,3 +140,41 @@ export function canApproveTripDepartment(
   }
   return false;
 }
+
+export function getWeeklyInitialPeriod(startDate: Date | string, endDate: Date | string) {
+  const s = new Date(startDate);
+  const e = new Date(endDate);
+  if (isNaN(s.getTime()) || isNaN(e.getTime())) {
+    return { initialDays: 1, totalDays: 1, start: s, initialEnd: s };
+  }
+  const start = new Date(s.getFullYear(), s.getMonth(), s.getDate());
+  const end = new Date(e.getFullYear(), e.getMonth(), e.getDate());
+  const totalDays = Math.max(1, Math.round((end.getTime() - start.getTime()) / 86400000) + 1);
+  const dow = start.getDay(); // 0=Sun, 1=Mon..6=Sat
+  const daysToSunday = dow === 0 ? 1 : 8 - dow;
+  const initialDays = Math.min(totalDays, daysToSunday);
+  const initialEnd = new Date(start.getTime() + (initialDays - 1) * 86400000);
+  return { initialDays, totalDays, start, initialEnd };
+}
+
+export function getNextMondayTranchePeriod(
+  tripStartDate: Date | string,
+  tripEndDate: Date | string,
+  existingNonRejectedCount: number
+) {
+  const { initialEnd } = getWeeklyInitialPeriod(tripStartDate, tripEndDate);
+  const e = new Date(tripEndDate);
+  const end = new Date(e.getFullYear(), e.getMonth(), e.getDate());
+  const firstMonday = new Date(initialEnd.getTime() + 86400000);
+  const trancheStart = new Date(firstMonday.getTime() + Math.max(0, existingNonRejectedCount) * 7 * 86400000);
+  const trancheEndRaw = new Date(trancheStart.getTime() + 6 * 86400000);
+  const trancheEnd = !isNaN(end.getTime()) && trancheEndRaw > end ? end : trancheEndRaw;
+  const days =
+    !isNaN(end.getTime()) && trancheStart <= end
+      ? Math.max(1, Math.round((trancheEnd.getTime() - trancheStart.getTime()) / 86400000) + 1)
+      : 7;
+  const fmt = (d: Date) =>
+    `${String(d.getDate()).padStart(2, '0')}.${String(d.getMonth() + 1).padStart(2, '0')}`;
+  const label = `с ${fmt(trancheStart)} по ${fmt(trancheEnd)}.${trancheEnd.getFullYear()}`;
+  return { start: trancheStart, end: trancheEnd, days, label };
+}

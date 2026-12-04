@@ -5,7 +5,7 @@ import { formatDate, parseMoney, formatMoney, formatDirectorSignature } from '@/
 export const dynamic = 'force-dynamic';
 
 import { validateAuth, validateApprover, createAuditLog, isChiefAccountantUser } from '@/lib/auth';
-import { calculateTripBudget, canApproveTripDepartment } from '@/lib/tripRules';
+import { calculateTripBudget, canApproveTripDepartment, getWeeklyInitialPeriod } from '@/lib/tripRules';
 import { getTripRatesFromDb } from '@/lib/tripRulesServer';
 import { generateAndSaveTripRequestPdf } from '@/lib/bakedTripPdfs';
 
@@ -246,7 +246,7 @@ export async function POST(request: Request) {
         transportCost: 0,
         accommodationCost: 0,
       });
-      const paidDays = effAllowanceMode === 'WEEKLY' ? Math.min(7, empCalc.daysCount) : empCalc.daysCount;
+      const paidDays = effAllowanceMode === 'WEEKLY' ? getWeeklyInitialPeriod(startDate, endDate).initialDays : empCalc.daysCount;
       const defaultDaily = empCalc.dailyAllowanceRate * paidDays;
       const bd = breakdownMap.get(empId);
       const pDaily = bd && bd.dailyAllowanceTotal !== undefined ? Math.max(0, Number(bd.dailyAllowanceTotal) || 0) : defaultDaily;
@@ -657,7 +657,7 @@ export async function PATCH(request: Request) {
           transportCost: 0,
           accommodationCost: 0,
         });
-        const paidDays = effMode === 'WEEKLY' ? Math.min(7, empCalc.daysCount) : empCalc.daysCount;
+        const paidDays = effMode === 'WEEKLY' ? getWeeklyInitialPeriod(startDate ?? existing.startDate, endDate ?? existing.endDate).initialDays : empCalc.daysCount;
         groupDailyTotal += empCalc.dailyAllowanceRate * paidDays;
       }
       const calc = calculateTripBudget({

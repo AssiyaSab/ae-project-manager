@@ -1,5 +1,6 @@
 import React, { forwardRef } from 'react';
 import { formatMoney } from '@/lib/formatters';
+import { getWeeklyInitialPeriod } from '@/lib/tripRules';
 
 interface PrintTripRequestProps {
   trip: any;
@@ -200,7 +201,10 @@ const PrintTripRequest = forwardRef<HTMLDivElement, PrintTripRequestProps>(({ tr
                     <th style={{ border: '1px solid #000', padding: '6px', textAlign: 'left' }}>Сотрудник (ФИО / должность)</th>
                     <th style={{ border: '1px solid #000', padding: '6px', textAlign: 'right' }}>
                       {trip.allowanceMode === 'WEEKLY'
-                        ? `Суточные (${Math.min(7, daysCount)}/${daysCount} дн.)`
+                        ? (() => {
+                            const { initialDays, initialEnd } = getWeeklyInitialPeriod(trip.startDate, trip.endDate);
+                            return `Суточные: с ${startStr} по ${initialEnd.toLocaleDateString('ru-RU')} (${initialDays} дн.)`;
+                          })()
                         : `Суточные (${daysCount} дн.)`}
                     </th>
                     <th style={{ border: '1px solid #000', padding: '6px', textAlign: 'right' }}>Билеты / проезд</th>
@@ -268,44 +272,6 @@ const PrintTripRequest = forwardRef<HTMLDivElement, PrintTripRequestProps>(({ tr
               </tr>
             </tbody>
           </table>
-          )}
-
-          {Array.isArray(trip.weeklyTranches) && trip.weeklyTranches.length > 0 && (
-            <>
-              <div style={{ marginBottom: '8px', fontWeight: 'bold', fontSize: '13px' }}>
-                Дополнительные недельные транши (суточные / проживание):
-              </div>
-              <table style={{ width: '100%', borderCollapse: 'collapse', marginBottom: '20px', border: '1px solid #000' }}>
-                <thead>
-                  <tr style={{ backgroundColor: '#f1f5f9', fontSize: '11.5px' }}>
-                    <th style={{ border: '1px solid #000', padding: '6px', textAlign: 'left' }}>Период</th>
-                    <th style={{ border: '1px solid #000', padding: '6px', textAlign: 'right' }}>Суточные</th>
-                    <th style={{ border: '1px solid #000', padding: '6px', textAlign: 'right' }}>Проживание</th>
-                    <th style={{ border: '1px solid #000', padding: '6px', textAlign: 'right' }}>Итого (₸)</th>
-                    <th style={{ border: '1px solid #000', padding: '6px', textAlign: 'left' }}>Статус / Утверждение</th>
-                  </tr>
-                </thead>
-                <tbody style={{ fontSize: '12px' }}>
-                  {trip.weeklyTranches.map((tr: any) => (
-                    <tr key={tr.id}>
-                      <td style={{ border: '1px solid #000', padding: '6px' }}>{tr.weekLabel} ({tr.daysCount} дн.)</td>
-                      <td className="tabular-nums" style={{ border: '1px solid #000', padding: '6px', textAlign: 'right' }}>{formatMoney(tr.dailyAllowance || 0)}</td>
-                      <td className="tabular-nums" style={{ border: '1px solid #000', padding: '6px', textAlign: 'right' }}>{formatMoney((tr.accommodationCost || 0) + (tr.otherExpenses || 0))}</td>
-                      <td className="tabular-nums" style={{ border: '1px solid #000', padding: '6px', textAlign: 'right', fontWeight: 'bold' }}>{formatMoney(tr.totalAmount || 0)}</td>
-                      <td style={{ border: '1px solid #000', padding: '6px' }}>
-                        {tr.approvedByName ? (
-                          <span style={{ color: '#15803d', fontWeight: 'bold' }}>
-                            ✅ ОДОБРЕНО: {tr.approvedByName}{tr.directorApprovedAt ? ` (${fmtDateTime(tr.directorApprovedAt)})` : ''}
-                          </span>
-                        ) : (
-                          <span>{tr.status === 'REJECTED' ? 'Отклонён' : 'Ожидает директора'}</span>
-                        )}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </>
           )}
         </>
       )}
