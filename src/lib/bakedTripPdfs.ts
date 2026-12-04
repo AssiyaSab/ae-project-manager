@@ -72,7 +72,7 @@ function drawApprovalStamp(
   approver: string,
   dateStr: string
 ) {
-  const boxW = 240;
+  const boxW = 255;
   const boxH = 54;
   const green = rgb(0.016, 0.47, 0.34);
   page.drawRectangle({
@@ -84,8 +84,8 @@ function drawApprovalStamp(
     borderColor: green,
     borderWidth: 1.8,
   });
-  page.drawText(title.slice(0, 42), { x: x + 8, y: y + boxH - 14, size: 8.5, font: fontBold, color: green });
-  page.drawText(approver.slice(0, 38), { x: x + 8, y: y + boxH - 28, size: 9, font: fontBold, color: green });
+  page.drawText(title.slice(0, 44), { x: x + 8, y: y + boxH - 14, size: 8.5, font: fontBold, color: green });
+  page.drawText(approver.slice(0, 42), { x: x + 8, y: y + boxH - 28, size: 8.5, font: fontBold, color: green });
   page.drawText(`Дата: ${dateStr}`, { x: x + 8, y: y + boxH - 42, size: 8, font: fontReg, color: green });
 }
 
@@ -235,19 +235,22 @@ export async function generateAndSaveTripRequestPdf(tripId: number): Promise<str
     drawRow(['Итого по заявке:', fmtMoney(sumD), fmtMoney(sumT), fmtMoney(sumA), fmtMoney(sumAll)], true, true);
     y -= 20;
 
-    // Main Trip Approval Stamp
+    // Main Trip Approval Stamps (Dept Head + Director)
     const isApproved = ['APPROVED_BY_DIRECTOR', 'DOCS_READY', 'APPROVED_FOR_PAYMENT', 'APPROVED', 'PAID', 'DOCS_SUBMITTED', 'COMPLETED'].includes(trip.status);
-    if (isApproved) {
+    const isDeptRouted = trip.department === 'KIPIA' || trip.department === 'ELECTRIC';
+    const hasDeptApproval = isDeptRouted && (Boolean(trip.deptHeadName) || Boolean(trip.deptHeadApprovedAt) || isApproved);
+    if (hasDeptApproval || isApproved) {
       ensureSpace(70);
-      const isDeptRouted = trip.department === 'KIPIA' || trip.department === 'ELECTRIC';
-      const stampTitle = isDeptRouted
-        ? `СОГЛАСОВАНО (${deptLabel})`
-        : 'ОДОБРЕНО ДИРЕКТОРОМ';
-      const stampApprover = isDeptRouted
-        ? (trip.deptHeadName || (trip.department === 'KIPIA' ? 'Канабеков Ерлик' : 'Ан Александр'))
-        : (trip.approvedByName || trip.directorName || 'Директор Быкаев Канат');
-      const stampDate = fmtDateTime(isDeptRouted ? (trip.deptHeadApprovedAt || trip.approvedAt || trip.createdAt) : (trip.directorApprovedAt || trip.approvedAt || trip.createdAt));
-      drawApprovalStamp(page, fontBold, fontReg, right - 245, y - 54, stampTitle, stampApprover, stampDate);
+      if (hasDeptApproval) {
+        const deptApprover = trip.deptHeadName || (trip.department === 'KIPIA' ? 'Канабеков Ерлик' : 'Ан Александр');
+        const deptDate = fmtDateTime(trip.deptHeadApprovedAt || trip.approvedAt || trip.createdAt);
+        drawApprovalStamp(page, fontBold, fontReg, left, y - 54, `СОГЛАСОВАНО (${deptLabel})`, deptApprover, deptDate);
+      }
+      if (isApproved) {
+        const dirApprover = trip.approvedByName || trip.directorName || 'Директор Быкаев Канат';
+        const dirDate = fmtDateTime(trip.directorApprovedAt || trip.approvedAt || trip.createdAt);
+        drawApprovalStamp(page, fontBold, fontReg, right - 255, y - 54, 'ОДОБРЕНО ДИРЕКТОРОМ', dirApprover, dirDate);
+      }
     }
 
     const pdfBytes = await pdfDoc.save();

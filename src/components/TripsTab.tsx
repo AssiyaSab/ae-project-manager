@@ -1536,15 +1536,12 @@ export default function TripsTab({ currentUser, projects, users }: any) {
                   <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center' }}>
                     <button
                       onClick={() => {
-                        if (t.requestPdfUrl) {
-                          setPreviewFile({
-                            url: t.requestPdfUrl,
-                            downloadUrl: t.requestPdfUrl,
-                            title: `📄 Заявка на командирование #${t.id}`,
-                          });
-                        } else {
-                          generateTripRequestPDF(t);
-                        }
+                        const pdfUrl = t.requestPdfUrl || `/api/trips/request-pdf/${t.id}`;
+                        setPreviewFile({
+                          url: pdfUrl,
+                          downloadUrl: pdfUrl,
+                          title: `📄 Заявка на командирование #${t.id}`,
+                        });
                       }}
                       className="inline-btn"
                       style={{ background: 'rgba(148, 163, 184, 0.2)', color: '#e2e8f0', fontSize: '0.75rem', padding: '5px 10px' }}
