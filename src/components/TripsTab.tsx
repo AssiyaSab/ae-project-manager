@@ -66,6 +66,16 @@ export default function TripsTab({ currentUser, projects, users }: any) {
   );
   const [tripNeedsHousing, setTripNeedsHousing] = useState(false);
   const [tripProject, setTripProject] = useState('');
+  const [showCreateTripModal, setShowCreateTripModal] = useState(false);
+
+  useEffect(() => {
+    if (!showCreateTripModal) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setShowCreateTripModal(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [showCreateTripModal]);
 
   // Модальное окно «🏠 Заявка на проживание (по факту)»
   const [accomModalTrip, setAccomModalTrip] = useState<any>(null);
@@ -439,6 +449,7 @@ export default function TripsTab({ currentUser, projects, users }: any) {
           ? (currentUser.department as 'KIPIA' | 'ELECTRIC')
           : 'GENERAL'
       );
+      setShowCreateTripModal(false);
       fetchData();
     } catch (e) {
       console.error(e);
@@ -844,11 +855,33 @@ export default function TripsTab({ currentUser, projects, users }: any) {
   };
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: '40px' }}>
+    <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
       <div className="card">
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px', marginBottom: '15px' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px', marginBottom: '10px' }}>
           <h2 className="card-title" style={{ margin: 0 }}>✈️ Командировки</h2>
           <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
+            {canCreateTripInWeb && (
+              <button
+                type="button"
+                onClick={() => setShowCreateTripModal(true)}
+                style={{
+                  padding: '8px 16px',
+                  borderRadius: '8px',
+                  border: 'none',
+                  cursor: 'pointer',
+                  fontWeight: 700,
+                  fontSize: '0.85rem',
+                  background: 'linear-gradient(135deg, #3b82f6 0%, #2563eb 100%)',
+                  color: '#fff',
+                  boxShadow: '0 2px 10px rgba(59, 130, 246, 0.35)',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '6px',
+                }}
+              >
+                ➕ Создать заявку на командировку
+              </button>
+            )}
             <button
               type="button"
               onClick={() => fetchData()}
@@ -871,15 +904,54 @@ export default function TripsTab({ currentUser, projects, users }: any) {
           </div>
         </div>
 
-        {canCreateTripInWeb ? (
+        {!canCreateTripInWeb ? (
+          <div style={{ marginBottom: '12px', padding: '10px 14px', borderRadius: '8px', background: 'rgba(56, 189, 248, 0.08)', border: '1px solid rgba(56, 189, 248, 0.25)', color: '#bae6fd', fontSize: '0.83rem' }}>
+            ℹ️ Подача заявки на командировку для сборщиков выполняется через <strong>Telegram-бот</strong>. Здесь вы можете отслеживать статус своих поездок и скачивать оформленные документы.
+          </div>
+        ) : showCreateTripModal ? (
+        <div
+          onClick={(e) => { if (e.target === e.currentTarget) setShowCreateTripModal(false); }}
+          style={{
+            position: 'fixed',
+            inset: 0,
+            background: 'rgba(0, 0, 0, 0.78)',
+            display: 'flex',
+            justifyContent: 'center',
+            alignItems: 'center',
+            zIndex: 1000,
+            padding: '16px',
+          }}
+        >
+          <div
+            className="form-card"
+            style={{
+              width: 'min(900px, 100%)',
+              maxHeight: '92vh',
+              overflowY: 'auto',
+              background: '#151b26',
+              border: '1px solid rgba(255,255,255,0.12)',
+              borderRadius: '12px',
+              padding: '18px 20px',
+            }}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '12px', marginBottom: '12px', flexWrap: 'wrap' }}>
+              <h3 style={{ margin: 0, fontSize: '1.05rem' }}>✈️ Новая заявка на командировку</h3>
+              <button
+                type="button"
+                onClick={() => setShowCreateTripModal(false)}
+                className="inline-btn"
+                style={{ background: 'rgba(255,255,255,0.08)', color: 'var(--text-primary)', padding: '5px 12px', fontSize: '0.82rem' }}
+              >
+                ✕ Закрыть
+              </button>
+            </div>
         <form
           onSubmit={handleTripSubmit}
           style={{
             display: 'flex',
             flexDirection: 'column',
             gap: '12px',
-            marginBottom: '20px',
-            padding: '16px',
+            padding: '14px',
             background: 'rgba(255,255,255,0.02)',
             borderRadius: '10px',
             border: '1px solid var(--border-color)',
@@ -1247,11 +1319,9 @@ export default function TripsTab({ currentUser, projects, users }: any) {
             </button>
           </div>
         </form>
-        ) : (
-          <div style={{ marginBottom: '20px', padding: '12px 16px', borderRadius: '10px', background: 'rgba(56, 189, 248, 0.08)', border: '1px solid rgba(56, 189, 248, 0.25)', color: '#bae6fd', fontSize: '0.85rem' }}>
-            ℹ️ Подача заявки на командировку для сборщиков выполняется через <strong>Telegram-бот</strong>. Здесь вы можете отслеживать статус своих поездок и скачивать оформленные документы.
           </div>
-        )}
+        </div>
+        ) : null}
 
         {/* GMAIL PAGINATION & PROJECT/EMPLOYEE FILTERS (TOP) */}
         <GmailPaginationBar

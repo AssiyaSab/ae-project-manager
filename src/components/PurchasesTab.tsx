@@ -68,8 +68,18 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
   const [isParsingSpec, setIsParsingSpec] = useState(false);
   const [parseProgress, setParseProgress] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [showCreateModal, setShowCreateModal] = useState(false);
   const [uploadedFiles, setUploadedFiles] = useState<File[]>([]);
   const fileInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (!showCreateModal) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setShowCreateModal(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [showCreateModal]);
 
   // Filters State
   const [statusFilter, setStatusFilter] = useState<string>(
@@ -331,6 +341,7 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
       );
       setPurchaseItems([]);
       showToast('✅ Заявка успешно создана', 'success');
+      setShowCreateModal(false);
       setUploadedFiles([]);
       setStatusFilter('ALL');
       if (fileInputRef.current) fileInputRef.current.value = '';
@@ -1364,62 +1375,124 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
   }
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: '30px' }}>
+    <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
       
-      {/* HEADER & NEW REQUEST FORM */}
+      {/* HEADER & COMPACT CREATE BUTTON */}
       <div className="card">
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '20px', flexWrap: 'wrap', gap: '15px' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px', flexWrap: 'wrap', gap: '10px' }}>
           <div>
             <h2 className="card-title" style={{ margin: 0 }}>🛒 Снабжение и Закупки ТМЦ</h2>
-            <div style={{ fontSize: '0.85rem', color: 'var(--text-muted)', marginTop: '4px' }}>
+            <div style={{ fontSize: '0.82rem', color: 'var(--text-muted)', marginTop: '2px' }}>
               ТОО «АзияЭнергоАвтоматика»: Заявки на закупку оборудования, комплектующих и подотчетные расходы
             </div>
           </div>
-          
-          {/* TYPE TOGGLE BUTTONS */}
-          <div style={{ display: 'flex', background: 'rgba(255,255,255,0.05)', borderRadius: '8px', padding: '4px', gap: '4px' }}>
+
+          {['ADMIN', 'MANAGER', 'SUPPLY', 'ENGINEER', 'ACCOUNTANT', 'CHIEF_ACCOUNTANT'].includes(role) && (
             <button
               type="button"
-              onClick={() => setPurchaseType('INVOICE')}
+              onClick={() => setShowCreateModal(true)}
               style={{
-                padding: '8px 16px',
-                borderRadius: '6px',
+                padding: '9px 18px',
+                borderRadius: '8px',
                 border: 'none',
                 cursor: 'pointer',
-                fontWeight: 600,
-                fontSize: '0.85rem',
-                background: purchaseType === 'INVOICE' ? '#3b82f6' : 'transparent',
-                color: purchaseType === 'INVOICE' ? '#fff' : 'var(--text-muted)'
+                fontWeight: 700,
+                fontSize: '0.88rem',
+                background: 'linear-gradient(135deg, #3b82f6 0%, #2563eb 100%)',
+                color: '#fff',
+                boxShadow: '0 2px 10px rgba(59, 130, 246, 0.35)',
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '6px',
               }}
             >
-              🏢 Безналичный счет на ТОО (Снабжение)
+              ➕ Создать заявку
             </button>
-            <button
-              type="button"
-              onClick={() => setPurchaseType('EXPENSE')}
-              style={{
-                padding: '8px 16px',
-                borderRadius: '6px',
-                border: 'none',
-                cursor: 'pointer',
-                fontWeight: 600,
-                fontSize: '0.85rem',
-                background: purchaseType === 'EXPENSE' ? '#f59e0b' : 'transparent',
-                color: purchaseType === 'EXPENSE' ? '#fff' : 'var(--text-muted)'
-              }}
-            >
-              🧾 Срочный подотчет (Чек/наличные)
-            </button>
-          </div>
+          )}
         </div>
 
-        {/* CREATE FORM (hidden for ASSEMBLER — Telegram only) */}
+        {/* CREATE FORM MODAL (hidden by default; ASSEMBLER uses Telegram) */}
         {role === 'ASSEMBLER' ? (
-          <div style={{ padding: '14px 16px', borderRadius: '10px', background: 'rgba(56, 189, 248, 0.08)', border: '1px solid rgba(56, 189, 248, 0.25)', fontSize: '0.86rem', color: 'var(--text-secondary)' }}>
+          <div style={{ padding: '10px 14px', borderRadius: '8px', background: 'rgba(56, 189, 248, 0.08)', border: '1px solid rgba(56, 189, 248, 0.25)', fontSize: '0.83rem', color: 'var(--text-secondary)', marginBottom: '8px' }}>
             ℹ️ Подача новых заявок для сборщиков выполняется через <strong>Telegram-бот</strong>. Здесь вы можете отслеживать статусы своих заявок, принимать ТМЦ по доверенности Д-1 и закрывать услуги по АВР.
           </div>
-        ) : (
-        <form onSubmit={handlePurchaseSubmit} style={{ display: 'flex', gap: '12px', flexWrap: 'wrap', padding: '20px', background: 'rgba(255,255,255,0.02)', borderRadius: '10px', border: '1px solid rgba(255,255,255,0.05)' }}>
+        ) : showCreateModal ? (
+          <div
+            onClick={(e) => { if (e.target === e.currentTarget) setShowCreateModal(false); }}
+            style={{
+              position: 'fixed',
+              inset: 0,
+              background: 'rgba(0, 0, 0, 0.78)',
+              display: 'flex',
+              justifyContent: 'center',
+              alignItems: 'center',
+              zIndex: 1000,
+              padding: '16px',
+            }}
+          >
+            <div
+              className="form-card"
+              style={{
+                width: 'min(920px, 100%)',
+                maxHeight: '92vh',
+                overflowY: 'auto',
+                background: '#151b26',
+                border: '1px solid rgba(255,255,255,0.12)',
+                borderRadius: '12px',
+                padding: '18px 20px',
+              }}
+            >
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '12px', marginBottom: '12px', flexWrap: 'wrap' }}>
+                <h3 style={{ margin: 0, fontSize: '1.05rem' }}>➕ Новая заявка на закупку ТМЦ / Услуги</h3>
+                <button
+                  type="button"
+                  onClick={() => setShowCreateModal(false)}
+                  className="inline-btn"
+                  style={{ background: 'rgba(255,255,255,0.08)', color: 'var(--text-primary)', padding: '5px 12px', fontSize: '0.82rem' }}
+                >
+                  ✕ Закрыть
+                </button>
+              </div>
+
+              {/* TYPE TOGGLE BUTTONS */}
+              <div style={{ display: 'flex', background: 'rgba(255,255,255,0.05)', borderRadius: '8px', padding: '4px', gap: '4px', marginBottom: '12px', flexWrap: 'wrap' }}>
+                <button
+                  type="button"
+                  onClick={() => setPurchaseType('INVOICE')}
+                  style={{
+                    flex: '1 1 220px',
+                    padding: '8px 14px',
+                    borderRadius: '6px',
+                    border: 'none',
+                    cursor: 'pointer',
+                    fontWeight: 600,
+                    fontSize: '0.84rem',
+                    background: purchaseType === 'INVOICE' ? '#3b82f6' : 'transparent',
+                    color: purchaseType === 'INVOICE' ? '#fff' : 'var(--text-muted)'
+                  }}
+                >
+                  🏢 Безналичный счет на ТОО (Снабжение)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPurchaseType('EXPENSE')}
+                  style={{
+                    flex: '1 1 220px',
+                    padding: '8px 14px',
+                    borderRadius: '6px',
+                    border: 'none',
+                    cursor: 'pointer',
+                    fontWeight: 600,
+                    fontSize: '0.84rem',
+                    background: purchaseType === 'EXPENSE' ? '#f59e0b' : 'transparent',
+                    color: purchaseType === 'EXPENSE' ? '#fff' : 'var(--text-muted)'
+                  }}
+                >
+                  🧾 Срочный подотчет (Чек/наличные)
+                </button>
+              </div>
+
+        <form onSubmit={handlePurchaseSubmit} style={{ display: 'flex', gap: '12px', flexWrap: 'wrap', padding: '16px', background: 'rgba(255,255,255,0.02)', borderRadius: '10px', border: '1px solid rgba(255,255,255,0.05)' }}>
           {/* Переключатель режима: Обычная заявка vs Куплено за свой счет */}
           <div style={{ flex: '1 1 100%', display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center', paddingBottom: '8px', borderBottom: '1px solid rgba(255,255,255,0.06)' }}>
             <span style={{ fontSize: '0.8rem', color: 'var(--text-muted)', fontWeight: 600 }}>Режим заявки:</span>
@@ -2154,11 +2227,13 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
             </div>
           )}
         </form>
-        )}
+            </div>
+          </div>
+        ) : null}
 
         {/* СТРОКА 1: АНАЛИТИКА И ФИЛЬТР ПО НАПРАВЛЕНИЯМ (ТОЛЬКО ДЛЯ ADMIN / MANAGER / CHIEF_ACCOUNTANT) */}
         {['ADMIN', 'MANAGER', 'CHIEF_ACCOUNTANT'].includes(role) && (
-        <div style={{ display: 'flex', gap: '8px', marginTop: '12px', flexWrap: 'wrap', alignItems: 'center', padding: '8px 12px', background: 'var(--bg-input)', borderRadius: '8px', border: '1px solid var(--border-color)' }}>
+        <div style={{ display: 'flex', gap: '8px', marginTop: '6px', flexWrap: 'wrap', alignItems: 'center', padding: '6px 10px', background: 'var(--bg-input)', borderRadius: '8px', border: '1px solid var(--border-color)' }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
             <span style={{ fontSize: '0.78rem', color: 'var(--text-muted)', fontWeight: 600 }}>📊 Аналитика:</span>
             <select 
