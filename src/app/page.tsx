@@ -864,6 +864,74 @@ export default function Home() {
   const [mergeSourceProject, setMergeSourceProject] = useState<Project | null>(null);
   const [mergeTargetId, setMergeTargetId] = useState<string>('');
   const [isMergingProject, setIsMergingProject] = useState(false);
+  const [isCleaningBlobs, setIsCleaningBlobs] = useState(false);
+  const [blobCleanupResult, setBlobCleanupResult] = useState<string | null>(null);
+  const [blobPreviewData, setBlobPreviewData] = useState<{
+    totalChecked: number;
+    referencedCount: number;
+    candidatesCount: number;
+    totalSizeMb: string;
+    candidates: { url: string; pathname: string; uploadedAt: string; sizeKb: number; sizeMb: string }[];
+  } | null>(null);
+
+  const handleCheckBlobsDryRun = async () => {
+    setIsCleaningBlobs(true);
+    setBlobCleanupResult(null);
+    try {
+      const res = await fetch('/api/admin/cleanup-blobs', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-admin-password': adminPassword || '',
+          'x-auth-password': adminPassword || '',
+          'x-auth-login': localStorage.getItem('ae_auth_login') || '',
+        },
+        body: JSON.stringify({ dryRun: true }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        showToast(data.error || 'Не удалось проверить хранилище Blob', 'error');
+        return;
+      }
+      setBlobPreviewData(data);
+    } catch (err) {
+      console.error(err);
+      showToast('Ошибка сети при проверке Blob', 'error');
+    } finally {
+      setIsCleaningBlobs(false);
+    }
+  };
+
+  const handleConfirmCleanupBlobs = async () => {
+    if (!blobPreviewData || blobPreviewData.candidatesCount === 0) return;
+    setIsCleaningBlobs(true);
+    try {
+      const res = await fetch('/api/admin/cleanup-blobs', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-admin-password': adminPassword || '',
+          'x-auth-password': adminPassword || '',
+          'x-auth-login': localStorage.getItem('ae_auth_login') || '',
+        },
+        body: JSON.stringify({ dryRun: false }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        showToast(data.error || 'Не удалось очистить хранилище Blob', 'error');
+        return;
+      }
+      setBlobPreviewData(null);
+      setBlobCleanupResult(data.message || 'Очистка завершена');
+      showToast(data.message || 'Очистка Blob завершена', 'success');
+      refreshData();
+    } catch (err) {
+      console.error(err);
+      showToast('Ошибка сети при очистке Blob', 'error');
+    } finally {
+      setIsCleaningBlobs(false);
+    }
+  };
 
   const openMergeProjectModal = (proj: Project) => {
     setMergeSourceProject(proj);
@@ -2701,28 +2769,60 @@ export default function Home() {
               <section className="form-card">
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '15px', flexWrap: 'wrap', gap: '10px' }}>
                   <h2 className="form-title" style={{ margin: 0 }}>🔍 Журнал действий (Audit Logs)</h2>
-                  <button
-                    onClick={handleExportAuditLogsTxt}
-                    className="btn-submit"
-                    style={{
-                      background: '#10b981',
-                      color: '#fff',
-                      padding: '8px 16px',
-                      fontSize: '0.85rem',
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: '8px',
-                      cursor: 'pointer',
-                      borderRadius: '6px',
-                      border: 'none',
-                      fontWeight: 600,
-                      margin: 0
-                    }}
-                    title="Выгрузить журнал действий в текстовый файл (.txt для Блокнота)"
-                  >
-                    📝 Скачать в Блокнот (.txt)
-                  </button>
+                  <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center' }}>
+                    {currentUser?.role === 'ADMIN' && (
+                      <button
+                        type="button"
+                        disabled={isCleaningBlobs}
+                        onClick={handleCheckBlobsDryRun}
+                        className="btn-submit"
+                        style={{
+                          background: isCleaningBlobs ? '#475569' : '#f59e0b',
+                          color: '#000',
+                          padding: '8px 14px',
+                          fontSize: '0.85rem',
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: '6px',
+                          cursor: isCleaningBlobs ? 'wait' : 'pointer',
+                          borderRadius: '6px',
+                          border: 'none',
+                          fontWeight: 700,
+                          margin: 0
+                        }}
+                        title="Предпросмотр неиспользуемых файлов в Vercel Blob (старше 48 часов)"
+                      >
+                        {isCleaningBlobs ? '⏳ Проверка Blob...' : '🔍 Проверить мусор в хранилище (Blob)'}
+                      </button>
+                    )}
+                    <button
+                      onClick={handleExportAuditLogsTxt}
+                      className="btn-submit"
+                      style={{
+                        background: '#10b981',
+                        color: '#fff',
+                        padding: '8px 16px',
+                        fontSize: '0.85rem',
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: '8px',
+                        cursor: 'pointer',
+                        borderRadius: '6px',
+                        border: 'none',
+                        fontWeight: 600,
+                        margin: 0
+                      }}
+                      title="Выгрузить журнал действий в текстовый файл (.txt для Блокнота)"
+                    >
+                      📝 Скачать в Блокнот (.txt)
+                    </button>
+                  </div>
                 </div>
+                {blobCleanupResult && (
+                  <div style={{ marginBottom: '12px', padding: '10px 14px', borderRadius: '8px', background: 'rgba(16, 185, 129, 0.12)', border: '1px solid rgba(16, 185, 129, 0.35)', color: '#6ee7b7', fontSize: '0.85rem', fontWeight: 600 }}>
+                    ✅ {blobCleanupResult}
+                  </div>
+                )}
                 <div style={{ overflowX: 'auto' }}>
                   <table className="data-table">
                     <thead>
@@ -3301,6 +3401,78 @@ export default function Home() {
       )}
       {estimateProject && (
         <ProjectEstimateModal project={estimateProject} onClose={() => setEstimateProject(null)} />
+      )}
+      {blobPreviewData && (
+        <div
+          onClick={(e) => { if (e.target === e.currentTarget && !isCleaningBlobs) setBlobPreviewData(null); }}
+          style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.78)', display: 'flex', justifyContent: 'center', alignItems: 'center', zIndex: 1100, padding: '16px' }}
+        >
+          <div className="form-card" style={{ width: 'min(680px, 100%)', maxHeight: '88vh', display: 'flex', flexDirection: 'column', gap: '12px', background: '#151b26', border: '1px solid rgba(255,255,255,0.12)', borderRadius: '12px', padding: '20px' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <h3 style={{ margin: 0, fontSize: '1.05rem' }}>🔍 Проверка хранилища Vercel Blob (Dry Run)</h3>
+              <button
+                type="button"
+                disabled={isCleaningBlobs}
+                onClick={() => setBlobPreviewData(null)}
+                className="inline-btn"
+                style={{ background: 'rgba(255,255,255,0.08)', color: 'var(--text-primary)', padding: '4px 10px' }}
+              >
+                ✕
+              </button>
+            </div>
+            <div style={{ padding: '10px 12px', borderRadius: '8px', background: 'rgba(56, 189, 248, 0.1)', border: '1px solid rgba(56, 189, 248, 0.3)', fontSize: '0.84rem', color: '#e2e8f0' }}>
+              Проверено файлов в Blob: <strong>{blobPreviewData.totalChecked}</strong> · Актуальных ссылок в БД: <strong>{blobPreviewData.referencedCount}</strong><br />
+              Найдено «осиротевших» файлов (старше 48 часов): <strong>{blobPreviewData.candidatesCount}</strong> ({blobPreviewData.totalSizeMb} МБ)
+            </div>
+            {blobPreviewData.candidatesCount === 0 ? (
+              <div style={{ padding: '18px', textAlign: 'center', color: '#6ee7b7', fontSize: '0.9rem', fontWeight: 600 }}>
+                ✅ Неиспользуемых файлов старше 48 часов не найдено!
+              </div>
+            ) : (
+              <div style={{ overflowY: 'auto', maxHeight: '45vh', border: '1px solid var(--border-color)', borderRadius: '8px' }}>
+                <table className="data-table" style={{ fontSize: '0.78rem' }}>
+                  <thead>
+                    <tr>
+                      <th>Файл</th>
+                      <th>Загружен</th>
+                      <th>Размер</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {blobPreviewData.candidates.map((c) => (
+                      <tr key={c.url}>
+                        <td style={{ wordBreak: 'break-all' }}>{c.pathname}</td>
+                        <td style={{ whiteSpace: 'nowrap' }}>{new Date(c.uploadedAt).toLocaleString('ru-RU')}</td>
+                        <td style={{ whiteSpace: 'nowrap' }}>{c.sizeKb} КБ</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px', marginTop: '4px' }}>
+              <button
+                type="button"
+                disabled={isCleaningBlobs}
+                onClick={() => setBlobPreviewData(null)}
+                className="inline-btn"
+              >
+                Закрыть
+              </button>
+              {blobPreviewData.candidatesCount > 0 && (
+                <button
+                  type="button"
+                  disabled={isCleaningBlobs}
+                  onClick={handleConfirmCleanupBlobs}
+                  className="btn-submit"
+                  style={{ background: '#ef4444', color: '#fff', fontWeight: 700 }}
+                >
+                  {isCleaningBlobs ? '⏳ Удаление...' : '🧹 Удалить найденный мусор'}
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
       )}
       {mergeSourceProject && (
         <div

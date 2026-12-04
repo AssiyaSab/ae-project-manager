@@ -8,6 +8,7 @@ import { sendWebPushByRoles } from '@/lib/webPush';
 import { reconcileProjectEstimate } from '@/lib/estimateReconcile';
 import { parseMoney, formatMoney } from '@/lib/formatters';
 import { isForbiddenOfficeFile, FORBIDDEN_OFFICE_INVOICE_ERROR } from '@/lib/officeToPdf';
+import { deleteBlobIfUnused, deleteBlobsIfUnused } from '@/lib/blobCleanup';
 
 export const dynamic = 'force-dynamic';
 
@@ -364,6 +365,10 @@ export async function PATCH(request: Request) {
       }
 
       await createAuditLog(user.id || null, 'REPLACE_PURCHASE_INVOICE', `Заменен счет #${invoice.id} по заявке #${invoice.purchaseId} (${actorName})`);
+      await Promise.allSettled([
+        deleteBlobIfUnused(invoice.fileUrl, nextFileUrl),
+        deleteBlobIfUnused(invoice.stampedFileUrl, null),
+      ]);
       return NextResponse.json(updated);
     }
 
@@ -405,6 +410,7 @@ export async function DELETE(request: Request) {
       data: { sourceType: 'PENDING', invoiceId: null, isPaid: false },
     });
     await prisma.purchaseInvoice.delete({ where: { id: invoice.id } });
+    await deleteBlobsIfUnused([invoice.fileUrl, invoice.stampedFileUrl]);
 
     const remainingCount = await prisma.purchaseInvoice.count({ where: { purchaseId: invoice.purchaseId } });
     if (remainingCount === 0 && !invoice.purchase.invoiceFileUrl) {

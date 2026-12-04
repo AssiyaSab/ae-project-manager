@@ -6,6 +6,7 @@ import { put } from '@vercel/blob';
 import { prisma } from '@/lib/db';
 import { getTelegramFileUrl } from '@/lib/telegram';
 import { officeToPdf } from '@/lib/officeToPdf';
+import { deleteBlobIfUnused } from '@/lib/blobCleanup';
 
 const APPROVED_STATUSES = [
   'APPROVED_FOR_PAYMENT',
@@ -82,6 +83,7 @@ export async function generateAndSaveStampedInvoice(
 ): Promise<{ url: string | null; buffer?: Buffer } | null> {
   try {
     let rawFileUrl: string | null = null;
+    let previousStampedUrl: string | null = null;
     let status = '';
     let projectName: string | null = null;
     let approvalDateStr = '';
@@ -98,6 +100,7 @@ export async function generateAndSaveStampedInvoice(
       });
       if (!subInv || !subInv.fileUrl) return null;
       rawFileUrl = subInv.fileUrl;
+      previousStampedUrl = subInv.stampedFileUrl || null;
       status = subInv.status;
       projectName = subInv.purchase?.project?.name || null;
       approvalDateStr = new Date(subInv.paidAt || subInv.updatedAt || subInv.createdAt).toLocaleDateString('ru-RU');
@@ -113,6 +116,7 @@ export async function generateAndSaveStampedInvoice(
       });
       if (!purchase || !purchase.invoiceFileUrl) return null;
       rawFileUrl = purchase.invoiceFileUrl;
+      previousStampedUrl = purchase.stampedFileUrl || null;
       status = purchase.status;
       projectName = purchase.project?.name || null;
       approvalDateStr = new Date(
@@ -132,6 +136,7 @@ export async function generateAndSaveStampedInvoice(
       } else {
         await prisma.purchaseRequest.update({ where: { id }, data: { stampedFileUrl: null } }).catch(() => {});
       }
+      await deleteBlobIfUnused(previousStampedUrl, null);
       return null;
     }
 
@@ -339,6 +344,7 @@ export async function generateAndSaveStampedInvoice(
       } else {
         await prisma.purchaseRequest.update({ where: { id }, data: { stampedFileUrl: blob.url } }).catch(() => {});
       }
+      await deleteBlobIfUnused(previousStampedUrl, blob.url);
       return { url: blob.url, buffer: outBuffer };
     }
 

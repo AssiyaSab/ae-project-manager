@@ -12,6 +12,7 @@ import { parseMoney, formatMoney, formatDirectorSignature } from '@/lib/formatte
 import { generateAndSaveStampedInvoice } from '@/lib/stampedInvoice';
 import { sendWebPushByRoles, sendWebPushToUsers } from '@/lib/webPush';
 import { isForbiddenOfficeFile, FORBIDDEN_OFFICE_INVOICE_ERROR } from '@/lib/officeToPdf';
+import { deleteBlobIfUnused, deleteBlobsIfUnused } from '@/lib/blobCleanup';
 
 export async function GET(request: Request) {
   const user = await validateAuth(request);
@@ -935,6 +936,10 @@ export async function PATCH(request: Request) {
       }
 
       await createAuditLog(user.id || null, 'REPLACE_PURCHASE_INVOICE', `Заменен основной счет по заявке #${updated.id} (${actorName})`);
+      await Promise.allSettled([
+        deleteBlobIfUnused(currentPurchase.invoiceFileUrl, nextFileUrl),
+        deleteBlobIfUnused(currentPurchase.stampedFileUrl, null),
+      ]);
       return NextResponse.json(updated);
     }
 
@@ -969,6 +974,7 @@ export async function PATCH(request: Request) {
         },
       });
       await createAuditLog(user.id || null, 'DELETE_PURCHASE_INVOICE', `Удален основной счет по заявке #${updated.id}`);
+      await deleteBlobsIfUnused([currentPurchase.invoiceFileUrl, currentPurchase.stampedFileUrl]);
       return NextResponse.json(updated);
     }
 
@@ -1788,6 +1794,15 @@ export async function PATCH(request: Request) {
         : `Обновлена заявка #${id} (Статус: ${status || currentPurchase.status})`
     );
 
+    await Promise.allSettled([
+      fileUrl !== undefined ? deleteBlobIfUnused(currentPurchase.fileUrl, updated.fileUrl) : Promise.resolve(false),
+      invoiceFileUrl !== undefined ? deleteBlobIfUnused(currentPurchase.invoiceFileUrl, updated.invoiceFileUrl) : Promise.resolve(false),
+      poaFileUrl !== undefined ? deleteBlobIfUnused(currentPurchase.poaFileUrl, updated.poaFileUrl) : Promise.resolve(false),
+      actFileUrl !== undefined ? deleteBlobIfUnused(currentPurchase.actFileUrl, updated.actFileUrl) : Promise.resolve(false),
+      paymentReceiptUrl !== undefined ? deleteBlobIfUnused(currentPurchase.paymentReceiptUrl, updated.paymentReceiptUrl) : Promise.resolve(false),
+      deliveryNoteUrl !== undefined ? deleteBlobIfUnused(currentPurchase.deliveryNoteUrl, updated.deliveryNoteUrl) : Promise.resolve(false),
+    ]);
+
     return NextResponse.json(updated);
   } catch (error) {
     console.error('PATCH /api/purchases error:', error);
@@ -1809,7 +1824,10 @@ export async function DELETE(request: Request) {
 
     const existing = await prisma.purchaseRequest.findUnique({
       where: { id: Number(id) },
-      include: { invoices: { select: { id: true, status: true, paidAt: true } } },
+      include: {
+        invoices: { select: { id: true, status: true, paidAt: true, fileUrl: true, stampedFileUrl: true } },
+        waybills: { select: { fileUrl: true } },
+      },
     });
     if (!existing) {
       return NextResponse.json({ error: 'Purchase not found' }, { status: 404 });
@@ -1850,9 +1868,24 @@ export async function DELETE(request: Request) {
       },
     }).catch(() => {});
 
+    const urlsToCleanup: Array<string | null | undefined> = [
+      existing.fileUrl,
+      existing.invoiceFileUrl,
+      existing.stampedFileUrl,
+      existing.paymentReceiptUrl,
+      existing.poaFileUrl,
+      existing.receiptFileUrl,
+      existing.actFileUrl,
+      existing.deliveryNoteUrl,
+      ...(existing.invoices || []).flatMap((inv) => [inv.fileUrl, inv.stampedFileUrl]),
+      ...(existing.waybills || []).map((w) => w.fileUrl),
+    ];
+
     await prisma.purchaseRequest.delete({
       where: { id: Number(id) },
     });
+
+    await deleteBlobsIfUnused(urlsToCleanup);
 
     await createAuditLog(user.id || null, 'DELETE_PURCHASE', `Удалена заявка #${id} (${(user as any).name || user.role})`);
 

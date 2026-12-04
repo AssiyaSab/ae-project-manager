@@ -3,6 +3,7 @@ import { prisma } from '@/lib/db';
 import { validateAuth, createAuditLog } from '@/lib/auth';
 import { generateAndSaveStampedInvoice } from '@/lib/stampedInvoice';
 import { isForbiddenOfficeFile, FORBIDDEN_OFFICE_INVOICE_ERROR } from '@/lib/officeToPdf';
+import { deleteBlobIfUnused } from '@/lib/blobCleanup';
 
 export const dynamic = 'force-dynamic';
 
@@ -26,11 +27,16 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: FORBIDDEN_OFFICE_INVOICE_ERROR }, { status: 400 });
     }
 
+    let oldFileUrl: string | null = null;
+    let oldStampedUrl: string | null = null;
+
     if (kind === 'subinvoice') {
       const existing = await prisma.purchaseInvoice.findUnique({ where: { id } });
       if (!existing) {
         return NextResponse.json({ error: 'Счет не найден' }, { status: 404 });
       }
+      oldFileUrl = existing.fileUrl;
+      oldStampedUrl = existing.stampedFileUrl;
       await prisma.purchaseInvoice.update({
         where: { id },
         data: { fileUrl, stampedFileUrl: null },
@@ -40,6 +46,8 @@ export async function POST(request: Request) {
       if (!existing) {
         return NextResponse.json({ error: 'Заявка не найдена' }, { status: 404 });
       }
+      oldFileUrl = existing.invoiceFileUrl;
+      oldStampedUrl = existing.stampedFileUrl;
       await prisma.purchaseRequest.update({
         where: { id },
         data: { invoiceFileUrl: fileUrl, stampedFileUrl: null },
@@ -48,6 +56,11 @@ export async function POST(request: Request) {
 
     const stampRes = await generateAndSaveStampedInvoice(id, kind).catch(() => null);
     const stampedFileUrl = stampRes?.url || null;
+
+    await Promise.allSettled([
+      deleteBlobIfUnused(oldFileUrl, fileUrl),
+      deleteBlobIfUnused(oldStampedUrl, stampedFileUrl),
+    ]);
 
     await createAuditLog(
       user.id || null,

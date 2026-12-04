@@ -4,6 +4,7 @@ import { prisma } from '@/lib/db';
 export const dynamic = 'force-dynamic';
 
 import { validateAuth, validateAdmin, validateManager } from '@/lib/auth';
+import { deleteBlobsIfUnused } from '@/lib/blobCleanup';
 
 export async function GET(request: Request) {
   if (!(await validateAuth(request))) {
@@ -116,9 +117,50 @@ export async function DELETE(request: Request) {
     if (!projectId) {
       return NextResponse.json({ error: 'projectId is required' }, { status: 400 });
     }
+    const pid = Number(projectId);
+    const [projPurchases, projWaybills, projSubInvoices] = await Promise.all([
+      prisma.purchaseRequest.findMany({
+        where: { projectId: pid },
+        select: {
+          fileUrl: true,
+          invoiceFileUrl: true,
+          stampedFileUrl: true,
+          paymentReceiptUrl: true,
+          poaFileUrl: true,
+          receiptFileUrl: true,
+          actFileUrl: true,
+          deliveryNoteUrl: true,
+        },
+      }),
+      prisma.purchaseWaybill.findMany({
+        where: { purchase: { projectId: pid } },
+        select: { fileUrl: true },
+      }),
+      prisma.purchaseInvoice.findMany({
+        where: { purchase: { projectId: pid } },
+        select: { fileUrl: true, stampedFileUrl: true },
+      }),
+    ]);
+
+    const urlsToCleanup: Array<string | null | undefined> = [
+      ...projPurchases.flatMap((p) => [
+        p.fileUrl,
+        p.invoiceFileUrl,
+        p.stampedFileUrl,
+        p.paymentReceiptUrl,
+        p.poaFileUrl,
+        p.receiptFileUrl,
+        p.actFileUrl,
+        p.deliveryNoteUrl,
+      ]),
+      ...projWaybills.map((w) => w.fileUrl),
+      ...projSubInvoices.flatMap((i) => [i.fileUrl, i.stampedFileUrl]),
+    ];
+
     await prisma.project.delete({
-      where: { id: Number(projectId) },
+      where: { id: pid },
     });
+    await deleteBlobsIfUnused(urlsToCleanup);
     return NextResponse.json({ success: true });
   } catch (error) {
     console.error('DELETE /api/projects error:', error);

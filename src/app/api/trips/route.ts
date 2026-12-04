@@ -8,6 +8,7 @@ import { validateAuth, validateApprover, createAuditLog, isChiefAccountantUser }
 import { calculateTripBudget, canApproveTripDepartment, getWeeklyInitialPeriod } from '@/lib/tripRules';
 import { getTripRatesFromDb } from '@/lib/tripRulesServer';
 import { generateAndSaveTripRequestPdf } from '@/lib/bakedTripPdfs';
+import { deleteBlobsIfUnused } from '@/lib/blobCleanup';
 
 export async function GET(request: Request) {
   const user = await validateAuth(request);
@@ -1083,6 +1084,10 @@ export async function DELETE(request: Request) {
 
     const existing = await prisma.businessTrip.findUnique({
       where: { id: Number(id) },
+      include: {
+        accommodationRequests: { select: { receiptFileUrl: true, closingReceiptUrl: true } },
+        weeklyTranches: { select: { pdfUrl: true } },
+      },
     });
     if (!existing) {
       return NextResponse.json({ error: 'Trip not found' }, { status: 404 });
@@ -1122,9 +1127,19 @@ export async function DELETE(request: Request) {
       },
     }).catch(() => {});
 
+    const urlsToCleanup: Array<string | null | undefined> = [
+      existing.advanceReportFileUrl,
+      existing.requestPdfUrl,
+      ...(existing.ticketFileUrls || []),
+      ...(existing.accommodationRequests || []).flatMap((a) => [a.receiptFileUrl, a.closingReceiptUrl]),
+      ...(existing.weeklyTranches || []).map((tr) => tr.pdfUrl),
+    ];
+
     await prisma.businessTrip.delete({
       where: { id: Number(id) },
     });
+
+    await deleteBlobsIfUnused(urlsToCleanup);
 
     await createAuditLog(user.id || null, 'DELETE_TRIP', `Удалена командировка #${id} (${(user as any).name || user.role})`);
 

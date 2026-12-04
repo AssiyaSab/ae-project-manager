@@ -5,6 +5,7 @@ import fontkit from '@pdf-lib/fontkit';
 import { put } from '@vercel/blob';
 import { prisma } from '@/lib/db';
 import { getWeeklyInitialPeriod } from '@/lib/tripRules';
+import { deleteBlobIfUnused } from '@/lib/blobCleanup';
 
 const ROLE_LABELS: Record<string, string> = {
   ADMIN: 'Директор',
@@ -256,6 +257,7 @@ export async function generateAndSaveTripRequestPdf(tripId: number): Promise<str
     const pdfBytes = await pdfDoc.save();
     const outBuf = Buffer.from(pdfBytes);
     if (process.env.BLOB_READ_WRITE_TOKEN) {
+      const prevUrl = trip.requestPdfUrl;
       const blob = await put(`trips-baked/trip_request_${trip.id}_${Date.now()}.pdf`, outBuf, {
         access: 'public',
         addRandomSuffix: true,
@@ -265,6 +267,7 @@ export async function generateAndSaveTripRequestPdf(tripId: number): Promise<str
         where: { id: trip.id },
         data: { requestPdfUrl: blob.url },
       }).catch(() => {});
+      await deleteBlobIfUnused(prevUrl, blob.url);
       return blob.url;
     }
     return null;
@@ -392,6 +395,7 @@ export async function generateAndSaveTranchePdf(trancheId: number): Promise<stri
     const pdfBytes = await pdfDoc.save();
     const outBuf = Buffer.from(pdfBytes);
     if (process.env.BLOB_READ_WRITE_TOKEN) {
+      const prevUrl = tranche.pdfUrl;
       const blob = await put(`trips-baked/tranche_${tranche.id}_${Date.now()}.pdf`, outBuf, {
         access: 'public',
         addRandomSuffix: true,
@@ -401,6 +405,7 @@ export async function generateAndSaveTranchePdf(trancheId: number): Promise<stri
         where: { id: tranche.id },
         data: { pdfUrl: blob.url },
       }).catch(() => {});
+      await deleteBlobIfUnused(prevUrl, blob.url);
       return blob.url;
     }
     return null;
