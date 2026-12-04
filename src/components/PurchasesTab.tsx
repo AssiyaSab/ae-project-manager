@@ -71,6 +71,45 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [uploadedFiles, setUploadedFiles] = useState<File[]>([]);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const [replaceOfficeTarget, setReplaceOfficeTarget] = useState<{ kind: 'main' | 'subinvoice'; id: number } | null>(null);
+  const replaceOfficeInputRef = useRef<HTMLInputElement>(null);
+
+  const isOfficeInvoiceUrl = (url?: string | null) =>
+    Boolean(url && /\.(xlsx?|docx?)(\?|#|$)/i.test(url.trim()));
+
+  const handleReplaceOfficePdfFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const f = e.target.files?.[0];
+    const target = replaceOfficeTarget;
+    e.target.value = '';
+    if (!f || !target) return;
+    if (!/\.pdf$/i.test(f.name) && f.type !== 'application/pdf') {
+      showToast('Выберите PDF-файл (.pdf)', 'error');
+      return;
+    }
+    const key = `replace_pdf_${target.kind}_${target.id}`;
+    setLoadingKey(key);
+    try {
+      const pdfUrl = await uploadFileCompressed(f, 'invoices', getAuthHeaders());
+      const res = await fetch('/api/purchases/replace-office-pdf', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...getAuthHeaders() },
+        body: JSON.stringify({ kind: target.kind, id: target.id, fileUrl: pdfUrl }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        showToast(data.error || 'Не удалось заменить файл на PDF', 'error');
+        return;
+      }
+      showToast('✅ Файл заменён на PDF, слепок со штампами сформирован', 'success');
+      fetchData();
+    } catch (err) {
+      console.error(err);
+      showToast('Ошибка загрузки PDF', 'error');
+    } finally {
+      setLoadingKey(null);
+      setReplaceOfficeTarget(null);
+    }
+  };
 
   useEffect(() => {
     if (!showCreateModal) return;
@@ -581,6 +620,11 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
   const handleSupplyFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     if (e.target.files && e.target.files[0]) {
       const rawFile = e.target.files[0];
+      if (/\.(xlsx?|docx?)$/i.test(rawFile.name)) {
+        e.target.value = '';
+        showToast('Загрузка счетов в формате Excel и Word запрещена. Сохраните счёт в PDF (Файл → Сохранить как PDF) или прикрепите фото/скан', 'error');
+        return;
+      }
       const file = await compressImageIfNeeded(rawFile);
       setSupplyInvoiceFile(file);
       const uploadedUrl = await uploadFileCompressed(file, 'invoices', getAuthHeaders());
@@ -2134,7 +2178,7 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
                       />
                       <input
                         type="file"
-                        accept=".pdf,image/*"
+                        accept=".pdf,image/jpeg,image/png,image/webp"
                         style={{ maxWidth: '160px', fontSize: '0.75rem' }}
                         onChange={async (e) => {
                           const f = e.target.files?.[0];
@@ -2144,6 +2188,9 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
                           showToast('📎 Счет сжат и загружен в облако', 'info');
                         }}
                       />
+                    </div>
+                    <div style={{ fontSize: '0.7rem', color: '#fbbf24', marginTop: '3px' }}>
+                      ⚠️ Только PDF или фото! (В Excel/1С нажмите: Файл → Сохранить как PDF)
                     </div>
                   </div>
                   <div style={{ flex: '1 1 260px' }}>
@@ -3072,6 +3119,21 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
                                   </button>
                                 </>
                               )}
+                              {role === 'ADMIN' && isOfficeInvoiceUrl(p.invoiceFileUrl) && (
+                                <button
+                                  type="button"
+                                  disabled={loadingKey === `replace_pdf_main_${p.id}`}
+                                  onClick={() => {
+                                    setReplaceOfficeTarget({ kind: 'main', id: p.id });
+                                    setTimeout(() => replaceOfficeInputRef.current?.click(), 0);
+                                  }}
+                                  className="inline-btn"
+                                  style={{ background: 'rgba(16, 185, 129, 0.18)', color: '#34d399', border: '1px solid rgba(16, 185, 129, 0.4)', fontSize: '0.71rem', padding: '3px 7px', fontWeight: 600 }}
+                                  title="Заменить Excel/Word файл на PDF без сброса статуса и печатей"
+                                >
+                                  {loadingKey === `replace_pdf_main_${p.id}` ? '⏳ Загрузка PDF...' : '📄 Заменить файл на PDF'}
+                                </button>
+                              )}
                             </div>
                             {p.invoiceComment && (
                               <div style={{ fontSize: '0.74rem', color: '#fde68a', background: 'rgba(245, 158, 11, 0.1)', border: '1px solid rgba(245, 158, 11, 0.25)', borderRadius: '5px', padding: '3px 7px' }}>
@@ -3606,6 +3668,21 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
                                       </button>
                                     </>
                                   )}
+                                  {role === 'ADMIN' && isOfficeInvoiceUrl(inv.fileUrl) && (
+                                    <button
+                                      type="button"
+                                      disabled={loadingKey === `replace_pdf_subinvoice_${inv.id}`}
+                                      onClick={() => {
+                                        setReplaceOfficeTarget({ kind: 'subinvoice', id: inv.id });
+                                        setTimeout(() => replaceOfficeInputRef.current?.click(), 0);
+                                      }}
+                                      className="inline-btn"
+                                      style={{ background: 'rgba(16, 185, 129, 0.18)', color: '#34d399', border: '1px solid rgba(16, 185, 129, 0.4)', fontSize: '0.71rem', padding: '2px 7px', fontWeight: 600 }}
+                                      title="Заменить Excel/Word файл на PDF без сброса статуса и печатей"
+                                    >
+                                      {loadingKey === `replace_pdf_subinvoice_${inv.id}` ? '⏳...' : '📄 Заменить файл на PDF'}
+                                    </button>
+                                  )}
                                   {inv.status === 'PENDING_APPROVAL' && role === 'ADMIN' && (
                                     <>
                                       <button
@@ -3780,7 +3857,7 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
                     type="file"
                     ref={supplyFileInputRef}
                     style={{ display: 'none' }}
-                    accept=".pdf,image/*,.jpg,.jpeg,.png,.webp,.xlsx,.xls,.docx,.doc"
+                    accept=".pdf,image/jpeg,image/png,image/webp"
                     onChange={handleSupplyFileChange}
                   />
                   <button
@@ -3791,6 +3868,9 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
                   >
                     📎 Загрузить файл счета (PDF / Фото)
                   </button>
+                  <div style={{ flex: '1 1 100%', fontSize: '0.72rem', color: '#fbbf24' }}>
+                    ⚠️ Только PDF или фото! (В Excel/1С нажмите: Файл → Сохранить как PDF)
+                  </div>
                   <button
                     type="button"
                     onClick={handleParseSupplyInvoice}
@@ -4290,16 +4370,24 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
                   <input className="form-input" placeholder="https://..." value={multiInvFileUrl} onChange={e => setMultiInvFileUrl(e.target.value)} />
                   <input
                     type="file"
-                    accept=".pdf,image/*"
+                    accept=".pdf,image/jpeg,image/png,image/webp"
                     style={{ maxWidth: '150px', fontSize: '0.75rem' }}
                     onChange={async (e) => {
                       const f = e.target.files?.[0];
                       if (!f) return;
+                      if (/\.(xlsx?|docx?)$/i.test(f.name)) {
+                        e.target.value = '';
+                        showToast('Загрузка счетов в формате Excel и Word запрещена. Сохраните счёт в PDF (Файл → Сохранить как PDF)', 'error');
+                        return;
+                      }
                       const url = await uploadFileCompressed(f, 'invoices', getAuthHeaders());
                       setMultiInvFileUrl(url);
                       showToast('📎 Файл счета сжат и загружен', 'info');
                     }}
                   />
+                </div>
+                <div style={{ fontSize: '0.7rem', color: '#fbbf24', marginTop: '3px' }}>
+                  ⚠️ Только PDF или фото! (В Excel/1С нажмите: Файл → Сохранить как PDF)
                 </div>
               </div>
               {!multiInvoiceModalPurchase.isService && (
@@ -4655,11 +4743,16 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
                 </label>
                 <input
                   type="file"
-                  accept=".pdf,image/*,.doc,.docx,.xls,.xlsx"
+                  accept=".pdf,image/jpeg,image/png,image/webp"
                   disabled={isReplacingInvFile}
                   onChange={async (e) => {
                     const f = e.target.files?.[0];
                     if (!f) return;
+                    if (/\.(xlsx?|docx?)$/i.test(f.name)) {
+                      e.target.value = '';
+                      showToast('Загрузка счетов в формате Excel и Word запрещена. Сохраните счёт в PDF (Файл → Сохранить как PDF)', 'error');
+                      return;
+                    }
                     setIsReplacingInvFile(true);
                     try {
                       const url = await uploadFileCompressed(f, 'invoices', getAuthHeaders());
@@ -4672,6 +4765,9 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
                     }
                   }}
                 />
+                <div style={{ fontSize: '0.7rem', color: '#fbbf24', marginTop: '3px' }}>
+                  ⚠️ Только PDF или фото! (В Excel/1С нажмите: Файл → Сохранить как PDF)
+                </div>
                 {isReplacingInvFile && <div style={{ fontSize: '0.74rem', color: '#38bdf8', marginTop: '4px' }}>⏳ Загрузка файла...</div>}
                 {replaceInvModal.fileUrl && !isReplacingInvFile && (
                   <div style={{ fontSize: '0.74rem', color: '#34d399', marginTop: '4px' }}>✅ Файл прикреплён</div>
@@ -4731,6 +4827,15 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
           </div>
         </div>
       )}
+
+      {/* HIDDEN INPUT FOR ADMIN REPLACE OFFICE -> PDF */}
+      <input
+        type="file"
+        ref={replaceOfficeInputRef}
+        accept=".pdf,application/pdf"
+        style={{ display: 'none' }}
+        onChange={handleReplaceOfficePdfFileChange}
+      />
 
       {/* FILE PREVIEW MODAL */}
       <FilePreviewModal file={previewFile} onClose={() => setPreviewFile(null)} />

@@ -7,6 +7,7 @@ import { generateAndSaveStampedInvoice } from '@/lib/stampedInvoice';
 import { sendWebPushByRoles } from '@/lib/webPush';
 import { reconcileProjectEstimate } from '@/lib/estimateReconcile';
 import { parseMoney, formatMoney } from '@/lib/formatters';
+import { isForbiddenOfficeFile, FORBIDDEN_OFFICE_INVOICE_ERROR } from '@/lib/officeToPdf';
 
 export const dynamic = 'force-dynamic';
 
@@ -37,6 +38,9 @@ export async function POST(request: Request) {
 
     if (!purchaseId || !amount || Number(amount) <= 0) {
       return NextResponse.json({ error: 'Укажите заявку и положительную сумму счета' }, { status: 400 });
+    }
+    if (isForbiddenOfficeFile(fileUrl)) {
+      return NextResponse.json({ error: FORBIDDEN_OFFICE_INVOICE_ERROR }, { status: 400 });
     }
 
     const purchase = await prisma.purchaseRequest.findUnique({
@@ -294,6 +298,9 @@ export async function PATCH(request: Request) {
       const auditNote = `🔄 Счёт заменён (${actorName} — ${dd}.${mm}.${yyyy} ${hh}:${min})`;
 
       const nextAmount = body.amount !== undefined && body.amount !== '' ? parseMoney(body.amount) : invoice.amount;
+      if (isForbiddenOfficeFile(body.fileUrl)) {
+        return NextResponse.json({ error: FORBIDDEN_OFFICE_INVOICE_ERROR }, { status: 400 });
+      }
       const nextFileUrl = body.fileUrl ? String(body.fileUrl).trim() : invoice.fileUrl;
       const nextSupplier = body.supplierName !== undefined ? (String(body.supplierName).trim() || null) : invoice.supplierName;
       const nextNumber = body.invoiceNumber !== undefined ? (String(body.invoiceNumber).trim() || null) : invoice.invoiceNumber;

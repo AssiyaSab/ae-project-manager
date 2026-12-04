@@ -11,6 +11,7 @@ import { canApproveTripDepartment } from '@/lib/tripRules';
 import { parseMoney, formatMoney, formatDirectorSignature } from '@/lib/formatters';
 import { generateAndSaveStampedInvoice } from '@/lib/stampedInvoice';
 import { sendWebPushByRoles, sendWebPushToUsers } from '@/lib/webPush';
+import { isForbiddenOfficeFile, FORBIDDEN_OFFICE_INVOICE_ERROR } from '@/lib/officeToPdf';
 
 export async function GET(request: Request) {
   const user = await validateAuth(request);
@@ -197,6 +198,9 @@ export async function POST(request: Request) {
 
     if (!title || !projectId) {
       return NextResponse.json({ error: 'Missing required fields: title, projectId' }, { status: 400 });
+    }
+    if (isForbiddenOfficeFile(invoiceFileUrl)) {
+      return NextResponse.json({ error: FORBIDDEN_OFFICE_INVOICE_ERROR }, { status: 400 });
     }
 
     const requestType = type === 'EXPENSE' ? 'EXPENSE' : 'INVOICE';
@@ -862,6 +866,9 @@ export async function PATCH(request: Request) {
       const auditNote = `🔄 Счёт заменён (${actorName} — ${dd}.${mm}.${yyyy} ${hh}:${min})`;
 
       const nextAmount = amount !== undefined && amount !== '' ? parseMoney(amount) : currentPurchase.amount;
+      if (isForbiddenOfficeFile(body.invoiceFileUrl)) {
+        return NextResponse.json({ error: FORBIDDEN_OFFICE_INVOICE_ERROR }, { status: 400 });
+      }
       const nextFileUrl = body.invoiceFileUrl ? String(body.invoiceFileUrl).trim() : currentPurchase.invoiceFileUrl;
       const nextSupplier = supplierName !== undefined ? (String(supplierName).trim() || null) : currentPurchase.supplierName;
       const nextNumber = invoiceNumber !== undefined ? (String(invoiceNumber).trim() || null) : currentPurchase.invoiceNumber;
@@ -1144,7 +1151,12 @@ export async function PATCH(request: Request) {
     if (invoiceComment !== undefined && ['MANAGER', 'SUPPLY', 'ADMIN', 'ACCOUNTANT', 'CHIEF_ACCOUNTANT'].includes(user.role)) {
       data.invoiceComment = invoiceComment ? String(invoiceComment).trim() : null;
     }
-    if (invoiceFileUrl !== undefined) data.invoiceFileUrl = invoiceFileUrl;
+    if (invoiceFileUrl !== undefined) {
+      if (isForbiddenOfficeFile(invoiceFileUrl)) {
+        return NextResponse.json({ error: FORBIDDEN_OFFICE_INVOICE_ERROR }, { status: 400 });
+      }
+      data.invoiceFileUrl = invoiceFileUrl;
+    }
     if (paymentReceiptUrl !== undefined) data.paymentReceiptUrl = paymentReceiptUrl;
 
     if (poaNumber !== undefined) data.poaNumber = poaNumber;
