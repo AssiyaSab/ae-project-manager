@@ -122,7 +122,7 @@ export default function FilePreviewModal({ file, onClose }: FilePreviewModalProp
         const login = typeof window !== 'undefined' ? localStorage.getItem('ae_auth_login') || '' : '';
 
         const controller = new AbortController();
-        const timeoutId = setTimeout(() => controller.abort(), 12000);
+        const timeoutId = setTimeout(() => controller.abort(), 25000);
         const res = await fetch(
           normalized,
           isInternalApi

@@ -3,10 +3,9 @@ import path from 'path';
 import { PDFDocument, rgb } from 'pdf-lib';
 import fontkit from '@pdf-lib/fontkit';
 import { put } from '@vercel/blob';
-import * as XLSX from 'xlsx';
-import mammoth from 'mammoth';
 import { prisma } from '@/lib/db';
 import { getTelegramFileUrl } from '@/lib/telegram';
+import { officeToPdf } from '@/lib/officeToPdf';
 
 const APPROVED_STATUSES = [
   'APPROVED_FOR_PAYMENT',
@@ -162,157 +161,10 @@ export async function generateAndSaveStampedInvoice(
     if (isPdf) {
       pdfDoc = await PDFDocument.load(loaded.buffer, { ignoreEncryption: true });
       pdfDoc.registerFontkit(fontkit);
-    } else if (isExcel) {
-      pdfDoc = await PDFDocument.create();
+    } else if (isExcel || isDocx) {
+      const convertedBytes = await officeToPdf(loaded.buffer, `${lowerMime} ${rawFileUrl}`);
+      pdfDoc = await PDFDocument.load(convertedBytes, { ignoreEncryption: true });
       pdfDoc.registerFontkit(fontkit);
-      const fReg = await pdfDoc.embedFont(regularFontBytes);
-      const fBold = await pdfDoc.embedFont(boldFontBytes);
-      const wb = XLSX.read(loaded.buffer, { type: 'buffer' });
-      const sheetName = wb.SheetNames[0];
-      const sheet = sheetName ? wb.Sheets[sheetName] : null;
-      const rawRows: any[][] = sheet
-        ? (XLSX.utils.sheet_to_json(sheet, { header: 1, defval: '' }) as any[][])
-        : [];
-      const nonEmptyRows = rawRows.filter((r) => Array.isArray(r) && r.some((c) => String(c ?? '').trim() !== ''));
-      // Determine used column indices across all rows
-      const usedColsSet = new Set<number>();
-      for (const r of nonEmptyRows) {
-        r.forEach((c, idx) => {
-          if (String(c ?? '').trim() !== '') usedColsSet.add(idx);
-        });
-      }
-      const usedCols = Array.from(usedColsSet).sort((a, b) => a - b);
-      const colCount = Math.max(1, usedCols.length);
-      const isLandscape = colCount > 5;
-      const pageW = isLandscape ? 841.89 : 595.28;
-      const pageH = isLandscape ? 595.28 : 841.89;
-      const margin = 24;
-      const usableW = pageW - margin * 2;
-
-      // Compute proportional column widths (fitToPage width)
-      const colWeights = usedCols.map((cIdx) => {
-        let maxLen = 4;
-        for (const r of nonEmptyRows.slice(0, 60)) {
-          const len = String(r[cIdx] ?? '').trim().length;
-          if (len > maxLen) maxLen = Math.min(36, len);
-        }
-        return maxLen;
-      });
-      const totalWeight = colWeights.reduce((s, w) => s + w, 0) || 1;
-      const colWidths = colWeights.map((w) => (w / totalWeight) * usableW);
-
-      let page = pdfDoc.addPage([pageW, pageH]);
-      let curY = pageH - margin;
-      const black = rgb(0, 0, 0);
-      const gridColor = rgb(0.75, 0.78, 0.82);
-      const fontSize = colCount > 8 ? 6.5 : 7.5;
-      const lineH = fontSize + 2.5;
-
-      for (let rIdx = 0; rIdx < nonEmptyRows.length; rIdx++) {
-        const row = nonEmptyRows[rIdx];
-        const rowText = row.map((c) => String(c ?? '')).join(' ').toLowerCase();
-        const isBoldRow =
-          rIdx < 3 ||
-          rowText.includes('итого') ||
-          rowText.includes('всего') ||
-          rowText.includes('счет на оплату') ||
-          rowText.includes('наименование');
-
-        // Wrap text in each cell
-        const cellLines: string[][] = usedCols.map((cIdx, pos) => {
-          const txt = String(row[cIdx] ?? '').replace(/\r?\n/g, ' ').trim();
-          if (!txt) return [''];
-          const maxChars = Math.max(4, Math.floor((colWidths[pos] - 6) / (fontSize * 0.52)));
-          const lines: string[] = [];
-          let rem = txt;
-          while (rem.length > 0 && lines.length < 4) {
-            if (rem.length <= maxChars) {
-              lines.push(rem);
-              break;
-            }
-            let cut = rem.lastIndexOf(' ', maxChars);
-            if (cut <= 0) cut = maxChars;
-            lines.push(rem.slice(0, cut).trim());
-            rem = rem.slice(cut).trim();
-          }
-          return lines.length > 0 ? lines : [''];
-        });
-
-        const maxLines = Math.max(1, ...cellLines.map((l) => l.length));
-        const rowH = maxLines * lineH + 5;
-
-        if (curY - rowH < 95) {
-          page = pdfDoc.addPage([pageW, pageH]);
-          curY = pageH - margin;
-        }
-
-        let curX = margin;
-        usedCols.forEach((_, pos) => {
-          const w = colWidths[pos];
-          page.drawRectangle({
-            x: curX,
-            y: curY - rowH,
-            width: w,
-            height: rowH,
-            borderColor: gridColor,
-            borderWidth: 0.4,
-          });
-          const lines = cellLines[pos];
-          lines.forEach((ln, lIdx) => {
-            if (!ln) return;
-            page.drawText(ln, {
-              x: curX + 3,
-              y: curY - 3 - fontSize - lIdx * lineH,
-              size: fontSize,
-              font: isBoldRow ? fBold : fReg,
-              color: black,
-            });
-          });
-          curX += w;
-        });
-
-        curY -= rowH;
-      }
-    } else if (isDocx) {
-      pdfDoc = await PDFDocument.create();
-      pdfDoc.registerFontkit(fontkit);
-      const fReg = await pdfDoc.embedFont(regularFontBytes);
-      const res = await mammoth.extractRawText({ buffer: loaded.buffer }).catch(() => ({ value: '' }));
-      const rawLines = (res.value || '').split(/\r?\n/);
-      const pageW = 595.28;
-      const pageH = 841.89;
-      const margin = 35;
-      let page = pdfDoc.addPage([pageW, pageH]);
-      let curY = pageH - margin;
-      const black = rgb(0, 0, 0);
-      const fontSize = 9;
-      const maxChars = 92;
-
-      for (const rawLine of rawLines) {
-        const clean = rawLine.trim();
-        if (!clean) {
-          curY -= 8;
-          continue;
-        }
-        let rem = clean;
-        while (rem.length > 0) {
-          if (curY < 105) {
-            page = pdfDoc.addPage([pageW, pageH]);
-            curY = pageH - margin;
-          }
-          let chunk = rem;
-          if (rem.length > maxChars) {
-            let cut = rem.lastIndexOf(' ', maxChars);
-            if (cut <= 0) cut = maxChars;
-            chunk = rem.slice(0, cut).trim();
-            rem = rem.slice(cut).trim();
-          } else {
-            rem = '';
-          }
-          page.drawText(chunk, { x: margin, y: curY, size: fontSize, font: fReg, color: black });
-          curY -= 12.5;
-        }
-      }
     } else {
       pdfDoc = await PDFDocument.create();
       pdfDoc.registerFontkit(fontkit);
