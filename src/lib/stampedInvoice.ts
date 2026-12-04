@@ -354,3 +354,126 @@ export async function generateAndSaveStampedInvoice(
     return null;
   }
 }
+
+export async function generateAndSaveBakedReceiptPdf(
+  purchaseId: number,
+  actorName?: string
+): Promise<{ url: string | null; buffer?: Buffer } | null> {
+  try {
+    const purchase = await prisma.purchaseRequest.findUnique({
+      where: { id: purchaseId },
+      include: { project: true, requester: true },
+    });
+    if (!purchase || !purchase.receiptFileUrl) return null;
+
+    let rawUrl = purchase.receiptFileUrl.trim();
+    if (rawUrl.startsWith('[')) {
+      try {
+        const arr = JSON.parse(rawUrl);
+        if (Array.isArray(arr) && arr[0]) rawUrl = String(arr[0]).trim();
+      } catch {
+        // keep as is
+      }
+    }
+
+    const loaded = await loadRawFileBytes(rawUrl);
+    if (!loaded) return null;
+
+    const lowerMime = loaded.mime.toLowerCase();
+    const isPdf = lowerMime.includes('pdf') || /\.pdf(\?|$)/i.test(rawUrl);
+    const isPng = lowerMime.includes('png') || /\.png(\?|$)/i.test(rawUrl);
+    const isJpg = lowerMime.includes('jpeg') || lowerMime.includes('jpg') || /\.jpe?g(\?|$)/i.test(rawUrl);
+    if (!isPdf && !isPng && !isJpg) return null;
+
+    const { regularFontBytes, boldFontBytes } = getFonts();
+    let pdfDoc: PDFDocument;
+    if (isPdf) {
+      pdfDoc = await PDFDocument.load(loaded.buffer, { ignoreEncryption: true });
+      pdfDoc.registerFontkit(fontkit);
+    } else {
+      pdfDoc = await PDFDocument.create();
+      pdfDoc.registerFontkit(fontkit);
+      const embeddedImg = isPng
+        ? await pdfDoc.embedPng(loaded.buffer)
+        : await pdfDoc.embedJpg(loaded.buffer);
+      const { width, height } = embeddedImg.scale(1);
+      const targetWidth = 595.28;
+      const scale = targetWidth / width;
+      const targetHeight = Math.max(400, height * scale);
+      const page = pdfDoc.addPage([targetWidth, targetHeight]);
+      page.drawImage(embeddedImg, { x: 0, y: 0, width: targetWidth, height: targetHeight });
+    }
+
+    const fontRegular = await pdfDoc.embedFont(regularFontBytes);
+    const fontBold = await pdfDoc.embedFont(boldFontBytes);
+    const pages = pdfDoc.getPages();
+    const targetPage = pages[pages.length - 1];
+    const { width } = targetPage.getSize();
+
+    const boxW = Math.min(285, width * 0.5);
+    const boxH = 68;
+    const boxX = Math.max(20, width - boxW - 20);
+    const boxY = 25;
+    const amber = rgb(0.71, 0.33, 0.04);
+
+    targetPage.drawRectangle({
+      x: boxX,
+      y: boxY,
+      width: boxW,
+      height: boxH,
+      color: rgb(1, 0.97, 0.92),
+      borderColor: amber,
+      borderWidth: 2,
+    });
+    targetPage.drawText(
+      purchase.isReimbursement ? 'НАЛИЧНЫЕ (ЗА СВОЙ СЧЁТ / ВОЗМЕЩЕНИЕ)' : 'НАЛИЧНЫЕ / ПОДОТЧЁТ СНАБЖЕНИЯ',
+      { x: boxX + 10, y: boxY + boxH - 16, size: 8.5, font: fontBold, color: amber }
+    );
+    const who = actorName || purchase.requester?.name || 'Сотрудник';
+    targetPage.drawText(`Заявка #${purchase.id} · ${who}`.slice(0, 42), {
+      x: boxX + 10,
+      y: boxY + boxH - 30,
+      size: 8.5,
+      font: fontBold,
+      color: amber,
+    });
+    if (purchase.project?.name) {
+      targetPage.drawText(`Объект: ${purchase.project.name}`.slice(0, 42), {
+        x: boxX + 10,
+        y: boxY + boxH - 43,
+        size: 8,
+        font: fontRegular,
+        color: amber,
+      });
+    }
+    targetPage.drawText(`Сумма: ${Math.round(purchase.amount || 0).toLocaleString('ru-RU')} тг · ${new Date().toLocaleDateString('ru-RU')}`, {
+      x: boxX + 10,
+      y: boxY + boxH - 56,
+      size: 8,
+      font: fontRegular,
+      color: amber,
+    });
+
+    const outBytes = await pdfDoc.save();
+    const outBuffer = Buffer.from(outBytes);
+    const previousStampedUrl = purchase.stampedFileUrl || null;
+
+    if (process.env.BLOB_READ_WRITE_TOKEN) {
+      const blob = await put(`invoices-stamped/receipt_${purchase.id}_${Date.now()}.pdf`, outBuffer, {
+        access: 'public',
+        addRandomSuffix: true,
+        contentType: 'application/pdf',
+      });
+      await prisma.purchaseRequest.update({
+        where: { id: purchase.id },
+        data: { stampedFileUrl: blob.url },
+      }).catch(() => {});
+      await deleteBlobIfUnused(previousStampedUrl, blob.url);
+      return { url: blob.url, buffer: outBuffer };
+    }
+    return { url: null, buffer: outBuffer };
+  } catch (err) {
+    console.error(`generateAndSaveBakedReceiptPdf(${purchaseId}) error:`, err);
+    return null;
+  }
+}

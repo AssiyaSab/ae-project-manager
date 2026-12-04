@@ -9,7 +9,7 @@ import { createOrUpdateSupplyTask, completeSupplyTask, cancelSupplyTask, createO
 import { reconcileProjectEstimate } from '@/lib/estimateReconcile';
 import { canApproveTripDepartment } from '@/lib/tripRules';
 import { parseMoney, formatMoney, formatDirectorSignature } from '@/lib/formatters';
-import { generateAndSaveStampedInvoice } from '@/lib/stampedInvoice';
+import { generateAndSaveStampedInvoice, generateAndSaveBakedReceiptPdf } from '@/lib/stampedInvoice';
 import { sendWebPushByRoles, sendWebPushToUsers } from '@/lib/webPush';
 import { isForbiddenOfficeFile, FORBIDDEN_OFFICE_INVOICE_ERROR } from '@/lib/officeToPdf';
 import { deleteBlobIfUnused, deleteBlobsIfUnused } from '@/lib/blobCleanup';
@@ -975,6 +975,124 @@ export async function PATCH(request: Request) {
       });
       await createAuditLog(user.id || null, 'DELETE_PURCHASE_INVOICE', `Удален основной счет по заявке #${updated.id}`);
       await deleteBlobsIfUnused([currentPurchase.invoiceFileUrl, currentPurchase.stampedFileUrl]);
+      return NextResponse.json(updated);
+    }
+
+    if (action === 'CONVERT_TO_CASH') {
+      const isAuthor = Boolean(currentPurchase.requesterId && currentPurchase.requesterId === user.id);
+      if (!isAuthor && !['SUPPLY', 'ADMIN'].includes(user.role)) {
+        return NextResponse.json({ error: 'Перевести заявку на наличные может автор, снабженец или директор' }, { status: 403 });
+      }
+      if (!['NEW', 'IN_SUPPLY', 'IN_PROCUREMENT'].includes(currentPurchase.status) || currentPurchase.paidAt !== null) {
+        return NextResponse.json({ error: 'Перевод на наличные доступен только для неоплаченных заявок в статусе Новая или В снабжении' }, { status: 400 });
+      }
+      if (currentPurchase.type === 'EXPENSE' || currentPurchase.isReimbursement) {
+        return NextResponse.json({ error: 'Заявка уже находится в режиме наличных / подотчёта' }, { status: 400 });
+      }
+
+      const cashMode = body.cashMode === 'REIMBURSEMENT' ? 'REIMBURSEMENT' : 'SUPPLY_CASH';
+      const nextReceiptUrl = typeof body.receiptFileUrl === 'string' && body.receiptFileUrl.trim()
+        ? body.receiptFileUrl.trim()
+        : null;
+      const nextAmount = body.amount !== undefined && body.amount !== '' ? parseMoney(body.amount) : currentPurchase.amount;
+
+      if (cashMode === 'REIMBURSEMENT' && (!nextReceiptUrl || nextAmount <= 0)) {
+        return NextResponse.json({ error: 'Для возмещения за свой счёт прикрепите чек и укажите сумму' }, { status: 400 });
+      }
+
+      const nowAlmaty = new Date(Date.now() + 5 * 60 * 60 * 1000);
+      const dd = String(nowAlmaty.getUTCDate()).padStart(2, '0');
+      const mm = String(nowAlmaty.getUTCMonth() + 1).padStart(2, '0');
+      const hh = String(nowAlmaty.getUTCHours()).padStart(2, '0');
+      const min = String(nowAlmaty.getUTCMinutes()).padStart(2, '0');
+      const actorName = (user as any).name || user.role;
+      const historyLine = `🔄 Режим изменён с безнала на «Наличные / Подотчёт» (${actorName} — ${dd}.${mm} ${hh}:${min})`;
+      const nextComment = [currentPurchase.invoiceComment, historyLine].filter(Boolean).join('\n');
+
+      const nextStatus =
+        cashMode === 'REIMBURSEMENT'
+          ? 'PENDING_PAYMENT_APPROVAL'
+          : nextReceiptUrl
+            ? 'IN_TRANSIT'
+            : 'IN_SUPPLY';
+
+      let nextRequesterId = currentPurchase.requesterId;
+      if (cashMode === 'REIMBURSEMENT' && body.reimburseUserId) {
+        const candId = Number(body.reimburseUserId);
+        if (candId > 0 && candId !== 999) nextRequesterId = candId;
+      }
+
+      const updated = await prisma.purchaseRequest.update({
+        where: { id: currentPurchase.id },
+        data: {
+          type: 'EXPENSE',
+          isReimbursement: cashMode === 'REIMBURSEMENT',
+          isService: false,
+          amount: nextAmount,
+          receiptFileUrl: nextReceiptUrl || currentPurchase.receiptFileUrl,
+          invoiceFileUrl: null,
+          invoiceNumber: null,
+          stampedFileUrl: null,
+          poaEmployeeId: null,
+          poaEmployeeName: null,
+          poaNumber: null,
+          poaDate: null,
+          poaFileUrl: null,
+          poaIssuedTo: null,
+          poaIsEdo: false,
+          poaDeliveryMethod: 'STANDARD',
+          supplierEdoAddress: null,
+          edoEmail: null,
+          requesterId: nextRequesterId,
+          status: nextStatus,
+          ...(nextStatus === 'IN_TRANSIT' ? { inTransitAt: new Date() } : {}),
+          invoiceComment: nextComment,
+        },
+        include: {
+          project: true,
+          requester: true,
+          supplyUser: true,
+          receivedByUser: true,
+          items: { include: { invoice: true }, orderBy: { id: 'asc' } },
+          invoices: { include: { items: true }, orderBy: { createdAt: 'asc' } },
+          waybills: { orderBy: { receivedAt: 'desc' } },
+        },
+      });
+
+      await deleteBlobsIfUnused([currentPurchase.invoiceFileUrl, currentPurchase.stampedFileUrl]);
+
+      if (updated.receiptFileUrl) {
+        const baked = await generateAndSaveBakedReceiptPdf(updated.id, actorName).catch(() => null);
+        if (baked?.url) {
+          (updated as any).stampedFileUrl = baked.url;
+        }
+      }
+
+      if (nextStatus === 'IN_TRANSIT') {
+        await createOrUpdateWarehouseTask(updated.id).catch(() => {});
+        await completeSupplyTask(updated.id).catch(() => {});
+      } else if (nextStatus === 'PENDING_PAYMENT_APPROVAL') {
+        try {
+          const admins = await prisma.user.findMany({ where: { role: 'ADMIN', telegramId: { not: null } } });
+          const msg =
+            `💳 *Заявка #${updated.id} переведена на возмещение (за свой счёт)*\n\n` +
+            `*Проект:* ${updated.project?.name || 'Без проекта'}\n` +
+            `*Позиция:* ${updated.title}\n` +
+            `*Сумма:* ${formatMoney(updated.amount)}\n` +
+            `*Получатель:* ${updated.requester?.name || actorName}`;
+          for (const a of admins) {
+            if (a.telegramId) await sendTelegramMessage(a.telegramId, msg, { parse_mode: 'Markdown' }).catch(() => {});
+          }
+        } catch (tgErr) {
+          console.error('TG notify CONVERT_TO_CASH error:', tgErr);
+        }
+      }
+
+      await createAuditLog(
+        user.id || null,
+        'CONVERT_TO_CASH',
+        `Заявка #${updated.id} переведена с безнала на наличные (${cashMode === 'REIMBURSEMENT' ? 'за свой счёт' : 'подотчёт снабжения'}, статус: ${nextStatus})`
+      );
       return NextResponse.json(updated);
     }
 

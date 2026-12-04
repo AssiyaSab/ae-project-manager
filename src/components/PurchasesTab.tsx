@@ -74,6 +74,60 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
   const [replaceOfficeTarget, setReplaceOfficeTarget] = useState<{ kind: 'main' | 'subinvoice'; id: number } | null>(null);
   const replaceOfficeInputRef = useRef<HTMLInputElement>(null);
 
+  // Convert Cashless -> Cash / Reimbursement Modal State
+  const [convertCashModalPurchase, setConvertCashModalPurchase] = useState<any>(null);
+  const [cashMode, setCashMode] = useState<'SUPPLY_CASH' | 'REIMBURSEMENT'>('REIMBURSEMENT');
+  const [cashAmount, setCashAmount] = useState('');
+  const [cashReceiptUrl, setCashReceiptUrl] = useState('');
+  const [cashReimburseUserId, setCashReimburseUserId] = useState('');
+  const [isUploadingCashReceipt, setIsUploadingCashReceipt] = useState(false);
+  const [isSubmittingConvertCash, setIsSubmittingConvertCash] = useState(false);
+
+  const openConvertToCashModal = (p: any) => {
+    setConvertCashModalPurchase(p);
+    setCashMode(role === 'SUPPLY' ? 'SUPPLY_CASH' : 'REIMBURSEMENT');
+    setCashAmount(p.amount && Number(p.amount) > 0 ? String(p.amount) : '');
+    setCashReceiptUrl(p.receiptFileUrl || '');
+    setCashReimburseUserId(String(p.requesterId || currentUser?.id || ''));
+  };
+
+  const handleConvertToCashSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!convertCashModalPurchase) return;
+    if (cashMode === 'REIMBURSEMENT' && (!cashReceiptUrl.trim() || !cashAmount || Number(cashAmount) <= 0)) {
+      showToast('Для возмещения за свой счёт прикрепите чек и укажите сумму', 'error');
+      return;
+    }
+    setIsSubmittingConvertCash(true);
+    try {
+      const res = await fetch('/api/purchases', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json', ...getAuthHeaders() },
+        body: JSON.stringify({
+          id: convertCashModalPurchase.id,
+          action: 'CONVERT_TO_CASH',
+          cashMode,
+          amount: cashAmount ? Number(cashAmount) : undefined,
+          receiptFileUrl: cashReceiptUrl.trim() || undefined,
+          reimburseUserId: cashMode === 'REIMBURSEMENT' && cashReimburseUserId ? Number(cashReimburseUserId) : undefined,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        showToast(data.error || 'Не удалось перевести заявку на наличные', 'error');
+        return;
+      }
+      showToast('✅ Заявка переведена в режим «Наличные / Подотчёт»', 'success');
+      setConvertCashModalPurchase(null);
+      fetchData();
+    } catch (err) {
+      console.error(err);
+      showToast('Ошибка сети при смене режима', 'error');
+    } finally {
+      setIsSubmittingConvertCash(false);
+    }
+  };
+
   const isOfficeInvoiceUrl = (url?: string | null) =>
     Boolean(url && /\.(xlsx?|docx?)(\?|#|$)/i.test(url.trim()));
 
@@ -3212,6 +3266,21 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
                   {/* ACTION BUTTONS ACCORDING TO ROLE & STATUS */}
                   <td style={{ padding: '12px 10px', verticalAlign: 'top' }}>
                     <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
+                      {p.type !== 'EXPENSE' &&
+                        !p.isReimbursement &&
+                        ['NEW', 'IN_SUPPLY', 'IN_PROCUREMENT'].includes(p.status) &&
+                        !p.paidAt &&
+                        ((currentUser?.id && p.requesterId === currentUser.id) || ['SUPPLY', 'ADMIN'].includes(role)) && (
+                          <button
+                            type="button"
+                            onClick={() => openConvertToCashModal(p)}
+                            className="inline-btn"
+                            style={{ background: 'rgba(245, 158, 11, 0.16)', color: '#fbbf24', border: '1px solid rgba(245, 158, 11, 0.4)', fontSize: '0.73rem', fontWeight: 600 }}
+                            title="Переключить заявку с безнала на наличные / подотчёт по чеку"
+                          >
+                            🔄 Перевести на наличные (по чеку)
+                          </button>
+                      )}
                       
                       {/* 0. DEPARTMENT HEAD APPROVAL (KIPIA / ELECTRIC) */}
                       {p.status === 'PENDING_DEPARTMENT_HEAD' && canApproveTripDepartment(currentUser, p.department) && (
@@ -4821,6 +4890,150 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
                   style={{ background: '#0ea5e9', color: '#fff' }}
                 >
                   {isSavingReplaceInv ? '⏳ Сохранение...' : '🔄 Сохранить замену'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* CONVERT CASHLESS -> CASH MODAL */}
+      {convertCashModalPurchase && (
+        <div
+          onClick={(e) => { if (e.target === e.currentTarget && !isSubmittingConvertCash) setConvertCashModalPurchase(null); }}
+          style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.8)', display: 'flex', justifyContent: 'center', alignItems: 'center', zIndex: 1050, padding: '16px' }}
+        >
+          <div className="form-card" style={{ width: 'min(520px, 100%)', maxHeight: '92vh', overflowY: 'auto', background: '#151b26', border: '1px solid rgba(255,255,255,0.12)', borderRadius: '12px', padding: '20px' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px' }}>
+              <h3 style={{ margin: 0, fontSize: '1.02rem' }}>🔄 Перевести на наличные (Заявка #{convertCashModalPurchase.id})</h3>
+              <button
+                type="button"
+                disabled={isSubmittingConvertCash}
+                onClick={() => setConvertCashModalPurchase(null)}
+                className="inline-btn"
+                style={{ background: 'rgba(255,255,255,0.08)', color: 'var(--text-primary)', padding: '4px 10px' }}
+              >
+                ✕
+              </button>
+            </div>
+            <p style={{ fontSize: '0.82rem', color: 'var(--text-muted)', marginTop: 0, marginBottom: '12px' }}>
+              {convertCashModalPurchase.title}
+            </p>
+            <form onSubmit={handleConvertToCashSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+              <div>
+                <label style={{ display: 'block', fontSize: '0.78rem', color: 'var(--text-muted)', marginBottom: '6px', fontWeight: 600 }}>
+                  Тип наличного расчёта:
+                </label>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                  <button
+                    type="button"
+                    onClick={() => setCashMode('SUPPLY_CASH')}
+                    className="inline-btn"
+                    style={{
+                      textAlign: 'left',
+                      padding: '8px 12px',
+                      background: cashMode === 'SUPPLY_CASH' ? 'rgba(245, 158, 11, 0.22)' : 'rgba(255,255,255,0.05)',
+                      color: cashMode === 'SUPPLY_CASH' ? '#fde68a' : 'var(--text-secondary)',
+                      border: cashMode === 'SUPPLY_CASH' ? '1px solid #f59e0b' : '1px solid rgba(255,255,255,0.1)',
+                      fontWeight: 600,
+                    }}
+                  >
+                    🧾 Из подотчётных наличных снабжения (оплата бухгалтерии не требуется)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setCashMode('REIMBURSEMENT')}
+                    className="inline-btn"
+                    style={{
+                      textAlign: 'left',
+                      padding: '8px 12px',
+                      background: cashMode === 'REIMBURSEMENT' ? 'rgba(16, 185, 129, 0.22)' : 'rgba(255,255,255,0.05)',
+                      color: cashMode === 'REIMBURSEMENT' ? '#6ee7b7' : 'var(--text-secondary)',
+                      border: cashMode === 'REIMBURSEMENT' ? '1px solid #10b981' : '1px solid rgba(255,255,255,0.1)',
+                      fontWeight: 600,
+                    }}
+                  >
+                    💵 За свой счёт (требуется возмещение бухгалтерией)
+                  </button>
+                </div>
+              </div>
+
+              {cashMode === 'REIMBURSEMENT' && (
+                <div>
+                  <label style={{ display: 'block', fontSize: '0.78rem', color: 'var(--text-muted)', marginBottom: '4px' }}>
+                    Кому возместить (сотрудник):
+                  </label>
+                  <select
+                    className="form-select"
+                    value={cashReimburseUserId}
+                    onChange={(e) => setCashReimburseUserId(e.target.value)}
+                  >
+                    {users.map((u: any) => (
+                      <option key={u.id} value={u.id}>{u.name} ({u.role})</option>
+                    ))}
+                  </select>
+                </div>
+              )}
+
+              <div>
+                <label style={{ display: 'block', fontSize: '0.78rem', color: 'var(--text-muted)', marginBottom: '4px' }}>
+                  Фактическая сумма по чеку (₸){cashMode === 'REIMBURSEMENT' ? ' *' : ''}
+                </label>
+                <input
+                  type="number"
+                  className="form-input"
+                  placeholder="Например: 15400"
+                  value={cashAmount}
+                  onChange={(e) => setCashAmount(e.target.value)}
+                  required={cashMode === 'REIMBURSEMENT'}
+                />
+              </div>
+
+              <div>
+                <label style={{ display: 'block', fontSize: '0.78rem', color: 'var(--text-muted)', marginBottom: '4px' }}>
+                  Чек (фото JPG/PNG или PDF){cashMode === 'REIMBURSEMENT' ? ' *' : ' (можно прикрепить сейчас или позже)'}
+                </label>
+                <input
+                  type="file"
+                  accept=".pdf,image/jpeg,image/png,image/webp"
+                  disabled={isUploadingCashReceipt}
+                  onChange={async (e) => {
+                    const f = e.target.files?.[0];
+                    if (!f) return;
+                    setIsUploadingCashReceipt(true);
+                    try {
+                      const url = await uploadFileCompressed(f, 'receipts', getAuthHeaders());
+                      setCashReceiptUrl(url);
+                      showToast('📎 Чек загружен в Vercel Blob', 'success');
+                    } catch {
+                      showToast('Ошибка загрузки чека', 'error');
+                    } finally {
+                      setIsUploadingCashReceipt(false);
+                    }
+                  }}
+                />
+                {isUploadingCashReceipt && <div style={{ fontSize: '0.74rem', color: '#38bdf8', marginTop: '4px' }}>⏳ Загрузка чека...</div>}
+                {cashReceiptUrl && !isUploadingCashReceipt && (
+                  <div style={{ fontSize: '0.74rem', color: '#34d399', marginTop: '4px' }}>✅ Чек прикреплён</div>
+                )}
+              </div>
+
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px', marginTop: '6px' }}>
+                <button
+                  type="button"
+                  disabled={isSubmittingConvertCash}
+                  onClick={() => setConvertCashModalPurchase(null)}
+                  className="inline-btn"
+                >
+                  Отмена
+                </button>
+                <button
+                  type="submit"
+                  disabled={isSubmittingConvertCash || isUploadingCashReceipt}
+                  className="btn-submit"
+                  style={{ background: '#f59e0b', color: '#000', fontWeight: 700 }}
+                >
+                  {isSubmittingConvertCash ? '⏳ Сохранение...' : '✅ Перевести на наличные'}
                 </button>
               </div>
             </form>
