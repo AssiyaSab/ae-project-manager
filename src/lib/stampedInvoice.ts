@@ -187,11 +187,39 @@ export async function generateAndSaveStampedInvoice(
     const { width } = targetPage.getSize();
 
     const isPaid = PAID_STATUSES.includes(status);
-    const dirBoxW = Math.min(235, width * 0.44);
-    const dirBoxH = (projectName ? 72 : 58) + (isPaid ? 14 : 0);
-    const dirX = Math.max(25, width - dirBoxW - 25);
-    const dirY = 25;
+    const dirBoxW = Math.min(285, width * 0.48);
+    const maxDirTextW = dirBoxW - 20;
     const green = rgb(0.016, 0.47, 0.34);
+
+    // Fit approvedByName without ellipsis truncation: try 8.5pt -> 7.5pt, or wrap into 2 lines
+    let sigLines: string[] = [approvedByName];
+    let sigFontSize = 8.5;
+    if (fontBold.widthOfTextAtSize(approvedByName, 8.5) > maxDirTextW) {
+      if (fontBold.widthOfTextAtSize(approvedByName, 7.5) <= maxDirTextW) {
+        sigFontSize = 7.5;
+      } else {
+        const words = approvedByName.split(/\s+/).filter(Boolean);
+        const lines: string[] = [];
+        let cur = '';
+        for (const w of words) {
+          const cand = cur ? `${cur} ${w}` : w;
+          if (fontBold.widthOfTextAtSize(cand, 8) <= maxDirTextW) {
+            cur = cand;
+          } else {
+            if (cur) lines.push(cur);
+            cur = w;
+          }
+        }
+        if (cur) lines.push(cur);
+        sigLines = lines.length > 0 ? lines.slice(0, 2) : [approvedByName];
+        sigFontSize = 8;
+      }
+    }
+
+    const extraSigH = sigLines.length > 1 ? 11 * (sigLines.length - 1) : 0;
+    const dirBoxH = (projectName ? 72 : 58) + (isPaid ? 14 : 0) + extraSigH;
+    const dirX = Math.max(20, width - dirBoxW - 20);
+    const dirY = 25;
 
     targetPage.drawRectangle({
       x: dirX,
@@ -209,18 +237,24 @@ export async function generateAndSaveStampedInvoice(
       font: fontBold,
       color: green,
     });
-    const sigText = approvedByName.length > 32 ? approvedByName.slice(0, 31) + '…' : approvedByName;
-    targetPage.drawText(sigText, {
-      x: dirX + 10,
-      y: dirY + dirBoxH - 30,
-      size: 9.5,
-      font: fontBold,
-      color: green,
-    });
-    let nextDirY = dirY + dirBoxH - 44;
+    let nextDirY = dirY + dirBoxH - 30;
+    for (const ln of sigLines) {
+      targetPage.drawText(ln, {
+        x: dirX + 10,
+        y: nextDirY,
+        size: sigFontSize,
+        font: fontBold,
+        color: green,
+      });
+      nextDirY -= 11;
+    }
+    nextDirY -= 3;
     if (projectName) {
-      const cleanProj = projectName.length > 30 ? projectName.slice(0, 29) + '…' : projectName;
-      targetPage.drawText(`Объект: ${cleanProj}`, {
+      let cleanProj = `Объект: ${projectName}`;
+      while (cleanProj.length > 12 && fontBold.widthOfTextAtSize(cleanProj, 8) > maxDirTextW) {
+        cleanProj = cleanProj.slice(0, -2) + '…';
+      }
+      targetPage.drawText(cleanProj, {
         x: dirX + 10,
         y: nextDirY,
         size: 8,

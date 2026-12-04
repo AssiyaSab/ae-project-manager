@@ -10,7 +10,7 @@ import { reconcileProjectEstimate } from '@/lib/estimateReconcile';
 import { canApproveTripDepartment } from '@/lib/tripRules';
 import { parseMoney, formatMoney, formatDirectorSignature } from '@/lib/formatters';
 import { generateAndSaveStampedInvoice } from '@/lib/stampedInvoice';
-import { sendWebPushByRoles } from '@/lib/webPush';
+import { sendWebPushByRoles, sendWebPushToUsers } from '@/lib/webPush';
 
 export async function GET(request: Request) {
   const user = await validateAuth(request);
@@ -1045,14 +1045,6 @@ export async function PATCH(request: Request) {
       if ((status === 'PAID_AND_ORDERED' || status === 'PAID' || status === 'PAID_EXPENSE') && !isChiefAccountantUser(user)) {
         return NextResponse.json({ error: 'Только Главный бухгалтер или Директор имеет право подтверждать оплату счетов' }, { status: 403 });
       }
-      if (status === 'POA_ISSUED' || poaNumber !== undefined || poaFileUrl !== undefined || poaIssuedTo !== undefined || poaDate !== undefined || poaIsEdo !== undefined) {
-        if (!['ACCOUNTANT', 'CHIEF_ACCOUNTANT'].includes(user.role)) {
-          return NextResponse.json({ error: 'Доступно только для бухгалтерии' }, { status: 403 });
-        }
-        if (currentPurchase.requesterId && user.id === currentPurchase.requesterId) {
-          return NextResponse.json({ error: 'Автор заявки не может самостоятельно оформлять доверенность' }, { status: 403 });
-        }
-      }
       if (status === 'IN_TRANSIT') {
         if (currentPurchase.isDirectByManager) {
           if (!['MANAGER', 'ADMIN', 'SUPPLY'].includes(user.role)) {
@@ -1067,6 +1059,26 @@ export async function PATCH(request: Request) {
         if (!['WAREHOUSE', 'SUPPLY', 'ADMIN'].includes(user.role) && !isPoaAssignee) {
           return NextResponse.json({ error: 'Только Кладовщик, Снабженец, Директор или сотрудник из доверенности может принять ТМЦ на склад' }, { status: 403 });
         }
+      }
+    }
+
+    const hasPoaPayload =
+      status === 'POA_ISSUED' ||
+      poaNumber !== undefined ||
+      poaFileUrl !== undefined ||
+      poaIssuedTo !== undefined ||
+      poaDate !== undefined ||
+      poaIsEdo !== undefined;
+
+    if (hasPoaPayload) {
+      if (!['ACCOUNTANT', 'CHIEF_ACCOUNTANT', 'ADMIN'].includes(user.role)) {
+        return NextResponse.json({ error: 'Доступно только для бухгалтерии или директора' }, { status: 403 });
+      }
+      if (user.role !== 'ADMIN' && currentPurchase.requesterId && user.id === currentPurchase.requesterId) {
+        return NextResponse.json({ error: 'Автор заявки не может самостоятельно оформлять доверенность' }, { status: 403 });
+      }
+      if (currentPurchase.isService && isService !== false) {
+        return NextResponse.json({ error: 'Доверенность Д-1 не оформляется на услуги' }, { status: 400 });
       }
     }
 
@@ -1141,6 +1153,24 @@ export async function PATCH(request: Request) {
     if (poaIssuedTo !== undefined) data.poaIssuedTo = poaIssuedTo;
     if (poaIsEdo !== undefined) data.poaIsEdo = Boolean(poaIsEdo);
     if (deliveryNoteUrl !== undefined) data.deliveryNoteUrl = deliveryNoteUrl;
+
+    const poaFileAttached =
+      !effectiveIsService &&
+      poaFileUrl !== undefined &&
+      Boolean(poaFileUrl) &&
+      poaFileUrl !== currentPurchase.poaFileUrl;
+
+    if (poaFileAttached) {
+      const nowAlmaty = new Date(Date.now() + 5 * 60 * 60 * 1000);
+      const dd = String(nowAlmaty.getUTCDate()).padStart(2, '0');
+      const mm = String(nowAlmaty.getUTCMonth() + 1).padStart(2, '0');
+      const hh = String(nowAlmaty.getUTCHours()).padStart(2, '0');
+      const min = String(nowAlmaty.getUTCMinutes()).padStart(2, '0');
+      const actorName = (user as any).name || user.role;
+      const poaNote = `📜 Бухгалтерия прикрепила доверенность Д-1 (${actorName} — ${dd}.${mm} ${hh}:${min})`;
+      const baseComment = data.invoiceComment !== undefined ? data.invoiceComment : currentPurchase.invoiceComment;
+      data.invoiceComment = baseComment ? `${baseComment}\n${poaNote}` : poaNote;
+    }
 
     const isAdminRollback = isAdminManualOverride && status !== undefined && status !== currentPurchase.status && targetRank >= 0 && currentRank >= 0 && targetRank < currentRank;
 
@@ -1336,10 +1366,18 @@ export async function PATCH(request: Request) {
       await reconcileProjectEstimate(updated.projectId).catch(() => {});
     }
 
+    const poaDocChanged =
+      !updated.isService &&
+      ((poaFileUrl !== undefined && poaFileUrl !== currentPurchase.poaFileUrl) ||
+        (poaNumber !== undefined && poaNumber !== currentPurchase.poaNumber) ||
+        poaDate !== undefined ||
+        (poaIssuedTo !== undefined && poaIssuedTo !== currentPurchase.poaIssuedTo));
+
     const shouldRefreshStamp =
       Boolean(updated.invoiceFileUrl) &&
       ((status !== undefined && status !== currentPurchase.status) ||
         poaChanged ||
+        poaDocChanged ||
         supplierEdoAddress !== undefined ||
         invoiceFileUrl !== undefined ||
         isAdminRollback);
@@ -1349,6 +1387,13 @@ export async function PATCH(request: Request) {
         (updated as any).stampedFileUrl = stampRes.url;
       } else if (isAdminRollback) {
         (updated as any).stampedFileUrl = null;
+      }
+      if (poaDocChanged && updated.invoices && updated.invoices.length > 0) {
+        for (const subInv of updated.invoices) {
+          if (subInv.fileUrl && ['APPROVED_FOR_PAYMENT', 'PAID'].includes(subInv.status)) {
+            await generateAndSaveStampedInvoice(subInv.id, 'subinvoice').catch(() => null);
+          }
+        }
       }
     }
 
@@ -1669,7 +1714,67 @@ export async function PATCH(request: Request) {
       console.error('Error in status change Telegram alerts:', tgError);
     }
 
-    await createAuditLog(user.id || null, 'UPDATE_PURCHASE', `Обновлена заявка #${id} (Статус: ${status || currentPurchase.status})`);
+    if (poaFileAttached && updated.poaFileUrl) {
+      try {
+        const warehouseUsers = await prisma.user.findMany({
+          where: { role: 'WAREHOUSE', telegramId: { not: null } },
+          select: { id: true, telegramId: true },
+        });
+        const poaAssignee = updated.poaEmployeeId
+          ? await prisma.user.findUnique({
+              where: { id: updated.poaEmployeeId },
+              select: { id: true, telegramId: true },
+            })
+          : null;
+
+        const tgRecipients = new Set<string>();
+        for (const wh of warehouseUsers) {
+          if (wh.telegramId) tgRecipients.add(wh.telegramId);
+        }
+        if (poaAssignee?.telegramId) {
+          tgRecipients.add(poaAssignee.telegramId);
+        }
+
+        const inTransitTag = updated.status === 'IN_TRANSIT' ? ' (в пути)' : '';
+        const poaDateStr = updated.poaDate ? new Date(updated.poaDate).toLocaleDateString('ru-RU') : '';
+        const poaAttachMsg =
+          `📜 *По заявке №${updated.id}${inTransitTag} бухгалтерия прикрепила доверенность Д-1*\n\n` +
+          `*Проект:* ${updated.project?.name || 'Без проекта'}\n` +
+          `*ТМЦ:* ${updated.title}\n` +
+          `*Поставщик:* ${updated.supplierName || 'Поставщик'}\n` +
+          (updated.poaNumber ? `*Номер Д-1:* №${updated.poaNumber}${poaDateStr ? ` от ${poaDateStr}` : ''}\n` : '') +
+          (updated.poaIssuedTo || updated.poaEmployeeName ? `*Выдана на:* ${updated.poaIssuedTo || updated.poaEmployeeName}\n` : '') +
+          `\n📎 [Скачать доверенность Д-1](${updated.poaFileUrl})`;
+
+        for (const tgId of tgRecipients) {
+          await sendTelegramMessage(tgId, poaAttachMsg, { parse_mode: 'Markdown' }).catch(() => {});
+        }
+
+        const pushBody = `По заявке №${updated.id}${inTransitTag} бухгалтерия прикрепила доверенность Д-1`;
+        if (updated.poaEmployeeId) {
+          await sendWebPushToUsers([updated.poaEmployeeId], {
+            title: '📜 Доверенность Д-1 прикреплена',
+            body: pushBody,
+            url: '/?tab=purchases',
+          });
+        }
+        await sendWebPushByRoles(['WAREHOUSE'], {
+          title: '📜 Доверенность Д-1 прикреплена',
+          body: pushBody,
+          url: '/?tab=purchases',
+        });
+      } catch (poaNotifErr) {
+        console.error('Error sending POA D-1 attach notifications:', poaNotifErr);
+      }
+    }
+
+    await createAuditLog(
+      user.id || null,
+      poaFileAttached ? 'ATTACH_POA_D1' : 'UPDATE_PURCHASE',
+      poaFileAttached
+        ? `Прикреплена доверенность Д-1 к заявке #${id} (Статус: ${updated.status}, файл: ${updated.poaFileUrl})`
+        : `Обновлена заявка #${id} (Статус: ${status || currentPurchase.status})`
+    );
 
     return NextResponse.json(updated);
   } catch (error) {

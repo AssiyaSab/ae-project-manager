@@ -1,39 +1,289 @@
 import fs from 'fs';
-import path from 'path';
-import { PDFDocument, rgb } from 'pdf-lib';
-import fontkit from '@pdf-lib/fontkit';
 import * as XLSX from 'xlsx';
 import mammoth from 'mammoth';
+import puppeteer from 'puppeteer-core';
+import chromium from '@sparticuz/chromium';
 
-let cachedRegFont: Buffer | null = null;
-let cachedBoldFont: Buffer | null = null;
-
-function getOfficeFonts() {
-  if (!cachedRegFont) {
-    cachedRegFont = fs.readFileSync(path.join(process.cwd(), 'public', 'fonts', 'arial.ttf'));
-  }
-  if (!cachedBoldFont) {
-    cachedBoldFont = fs.readFileSync(path.join(process.cwd(), 'public', 'fonts', 'arialbd.ttf'));
-  }
-  return { regularFontBytes: cachedRegFont, boldFontBytes: cachedBoldFont };
+function escapeHtml(str: string): string {
+  return str
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;')
+    .replace(/\r?\n/g, '<br/>');
 }
 
-function wrapCellText(text: string, maxChars: number, maxLines = 6): string[] {
-  const clean = text.replace(/\r?\n/g, ' ').replace(/\s+/g, ' ').trim();
-  if (!clean) return [''];
-  const lines: string[] = [];
-  let rem = clean;
-  while (rem.length > 0 && lines.length < maxLines) {
-    if (rem.length <= maxChars) {
-      lines.push(rem);
-      break;
-    }
-    let cut = rem.lastIndexOf(' ', maxChars);
-    if (cut <= 0) cut = maxChars;
-    lines.push(rem.slice(0, cut).trim());
-    rem = rem.slice(cut).trim();
+function getLocalChromePath(): string | null {
+  const candidates =
+    process.platform === 'win32'
+      ? [
+          'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
+          'C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe',
+          'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe',
+          'C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe',
+        ]
+      : process.platform === 'darwin'
+        ? [
+            '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+            '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge',
+          ]
+        : ['/usr/bin/google-chrome', '/usr/bin/chromium', '/usr/bin/chromium-browser'];
+
+  for (const p of candidates) {
+    if (fs.existsSync(p)) return p;
   }
-  return lines.length > 0 ? lines : [''];
+  return null;
+}
+
+async function launchBrowser() {
+  const localPath = getLocalChromePath();
+  if (process.platform === 'win32' || process.platform === 'darwin') {
+    if (!localPath) {
+      throw new Error('Local Chrome/Edge executable not found for office-to-PDF conversion');
+    }
+    return puppeteer.launch({
+      executablePath: localPath,
+      headless: true,
+      args: ['--no-sandbox', '--disable-setuid-sandbox'],
+    });
+  }
+
+  const executablePath = (await chromium.executablePath()) || localPath;
+  if (!executablePath) {
+    throw new Error('Chromium executable not found for office-to-PDF conversion');
+  }
+  return puppeteer.launch({
+    args: chromium.args,
+    defaultViewport: { width: 1240, height: 1754 },
+    executablePath,
+    headless: true,
+  });
+}
+
+function excelToHtml(buffer: Buffer): string {
+  const wb = XLSX.read(buffer, { type: 'buffer', cellStyles: true });
+  const sheetName = wb.SheetNames[0];
+  const sheet = sheetName ? wb.Sheets[sheetName] : null;
+  if (!sheet) {
+    throw new Error('Excel workbook has no sheets');
+  }
+
+  const refRange = sheet['!ref']
+    ? XLSX.utils.decode_range(sheet['!ref'])
+    : { s: { r: 0, c: 0 }, e: { r: 0, c: 0 } };
+  const merges: XLSX.Range[] = Array.isArray(sheet['!merges']) ? sheet['!merges'] : [];
+
+  let maxRow = 0;
+  let maxCol = 0;
+  for (let r = refRange.s.r; r <= refRange.e.r; r++) {
+    for (let c = refRange.s.c; c <= refRange.e.c; c++) {
+      const addr = XLSX.utils.encode_cell({ r, c });
+      const cell = sheet[addr];
+      const val = cell ? String(XLSX.utils.format_cell(cell) ?? cell.v ?? '').trim() : '';
+      if (val !== '') {
+        if (r > maxRow) maxRow = r;
+        if (c > maxCol) maxCol = c;
+      }
+    }
+  }
+  for (const m of merges) {
+    if (m.s.r <= maxRow) {
+      if (m.e.c > maxCol) maxCol = Math.min(m.e.c, refRange.e.c);
+    }
+  }
+
+  const rowCount = Math.max(1, maxRow + 1);
+  const colCount = Math.max(1, maxCol + 1);
+
+  // Proportional column widths from !cols
+  const colsMeta: XLSX.ColInfo[] = Array.isArray(sheet['!cols']) ? sheet['!cols'] : [];
+  const colWidthsPx: number[] = Array.from({ length: colCount }, (_, c) => {
+    const meta = colsMeta[c];
+    if (meta?.wpx && meta.wpx > 0) return meta.wpx;
+    if (meta?.wch && meta.wch > 0) return Math.max(10, Math.round(meta.wch * 7.5));
+    if (meta?.width && meta.width > 0) return Math.max(10, Math.round(meta.width * 7.5));
+    return 64;
+  });
+  const totalWidthPx = colWidthsPx.reduce((s, w) => s + w, 0) || 718;
+
+  // Map merged cells
+  const mergeSpanMap = new Map<string, { colSpan: number; rowSpan: number }>();
+  const coveredCells = new Set<string>();
+  for (const m of merges) {
+    if (m.s.r > maxRow || m.s.c > maxCol) continue;
+    const endR = Math.min(m.e.r, maxRow);
+    const endC = Math.min(m.e.c, maxCol);
+    const colSpan = endC - m.s.c + 1;
+    const rowSpan = endR - m.s.r + 1;
+    if (colSpan > 1 || rowSpan > 1) {
+      mergeSpanMap.set(`${m.s.r}:${m.s.c}`, { colSpan, rowSpan });
+      for (let r = m.s.r; r <= endR; r++) {
+        for (let c = m.s.c; c <= endC; c++) {
+          if (r !== m.s.r || c !== m.s.c) {
+            coveredCells.add(`${r}:${c}`);
+          }
+        }
+      }
+    }
+  }
+
+  const colGroupHtml = colWidthsPx
+    .map((w) => `<col style="width: ${((w / totalWidthPx) * 100).toFixed(4)}%;" />`)
+    .join('');
+
+  const rowsHtml: string[] = [];
+  for (let r = 0; r < rowCount; r++) {
+    // Count visible non-empty cells in row to decide fallback grid borders
+    let nonEmptyInRow = 0;
+    for (let c = 0; c < colCount; c++) {
+      if (coveredCells.has(`${r}:${c}`)) continue;
+      const cell = sheet[XLSX.utils.encode_cell({ r, c })];
+      if (cell && String(XLSX.utils.format_cell(cell) ?? cell.v ?? '').trim() !== '') {
+        nonEmptyInRow++;
+      }
+    }
+
+    const rowCellsHtml: string[] = [];
+    for (let c = 0; c < colCount; c++) {
+      const key = `${r}:${c}`;
+      if (coveredCells.has(key)) continue;
+
+      const cell = sheet[XLSX.utils.encode_cell({ r, c })];
+      const text = cell ? String(XLSX.utils.format_cell(cell) ?? cell.v ?? '').trim() : '';
+      const span = mergeSpanMap.get(key);
+      const colSpanAttr = span && span.colSpan > 1 ? ` colspan="${span.colSpan}"` : '';
+      const rowSpanAttr = span && span.rowSpan > 1 ? ` rowspan="${span.rowSpan}"` : '';
+
+      const styleObj = (cell as any)?.s;
+      const borderObj = styleObj?.border;
+      const hasExplicitBorder =
+        borderObj &&
+        (borderObj.top || borderObj.bottom || borderObj.left || borderObj.right);
+
+      const styles: string[] = [];
+      if (hasExplicitBorder) {
+        if (borderObj.top) styles.push('border-top: 1px solid #000');
+        if (borderObj.bottom) styles.push('border-bottom: 1px solid #000');
+        if (borderObj.left) styles.push('border-left: 1px solid #000');
+        if (borderObj.right) styles.push('border-right: 1px solid #000');
+      } else if (nonEmptyInRow >= 2 || (text !== '' && span && span.colSpan < colCount * 0.7)) {
+        styles.push('border: 1px solid #000');
+      }
+
+      if (styleObj?.font?.bold) {
+        styles.push('font-weight: 700');
+      }
+      const hAlign = styleObj?.alignment?.horizontal;
+      if (hAlign === 'center' || hAlign === 'right' || hAlign === 'left') {
+        styles.push(`text-align: ${hAlign}`);
+      } else if (cell?.t === 'n') {
+        styles.push('text-align: right');
+      }
+
+      const styleAttr = styles.length > 0 ? ` style="${styles.join('; ')}"` : '';
+      const content = text ? escapeHtml(text) : '&nbsp;';
+      rowCellsHtml.push(`<td${colSpanAttr}${rowSpanAttr}${styleAttr}>${content}</td>`);
+    }
+
+    const rowHeight = nonEmptyInRow === 0 ? ' style="height: 8px;"' : '';
+    rowsHtml.push(`<tr${rowHeight}>${rowCellsHtml.join('')}</tr>`);
+  }
+
+  // Fit-to-width font scaling for wide 1C sheets
+  const fitFontPx = Math.max(7.5, Math.min(10.5, (720 / totalWidthPx) * 10.5));
+
+  return `<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8" />
+<style>
+  @page {
+    size: A4 portrait;
+    margin: 10mm 10mm 15mm 10mm;
+  }
+  * {
+    box-sizing: border-box;
+  }
+  body {
+    margin: 0;
+    padding: 0;
+    font-family: Arial, Helvetica, sans-serif;
+    font-size: ${fitFontPx.toFixed(2)}px;
+    line-height: 1.25;
+    color: #000;
+    background: #fff;
+  }
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    table-layout: fixed;
+  }
+  td {
+    padding: 2px 3px;
+    vertical-align: middle;
+    white-space: normal;
+    word-break: break-word;
+    overflow-wrap: anywhere;
+  }
+  tr {
+    page-break-inside: avoid;
+  }
+</style>
+</head>
+<body>
+  <table>
+    <colgroup>${colGroupHtml}</colgroup>
+    <tbody>${rowsHtml.join('')}</tbody>
+  </table>
+</body>
+</html>`;
+}
+
+async function docxToHtml(buffer: Buffer): Promise<string> {
+  const result = await mammoth.convertToHtml({ buffer });
+  return `<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8" />
+<style>
+  @page {
+    size: A4 portrait;
+    margin: 10mm 10mm 15mm 10mm;
+  }
+  * {
+    box-sizing: border-box;
+  }
+  body {
+    margin: 0;
+    padding: 0;
+    font-family: Arial, Helvetica, sans-serif;
+    font-size: 10.5px;
+    line-height: 1.35;
+    color: #000;
+    background: #fff;
+  }
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    margin: 6px 0;
+  }
+  td, th {
+    border: 1px solid #000;
+    padding: 4px 6px;
+    vertical-align: top;
+    white-space: normal;
+    word-break: break-word;
+  }
+  p {
+    margin: 4px 0;
+  }
+</style>
+</head>
+<body>
+  ${result.value || ''}
+</body>
+</html>`;
 }
 
 export async function officeToPdf(
@@ -50,186 +300,28 @@ export async function officeToPdf(
     lower.includes('msword') ||
     lower.includes('.doc');
 
-  const { regularFontBytes, boldFontBytes } = getOfficeFonts();
-  const pdfDoc = await PDFDocument.create();
-  pdfDoc.registerFontkit(fontkit);
-  const fReg = await pdfDoc.embedFont(regularFontBytes);
-  const fBold = await pdfDoc.embedFont(boldFontBytes);
-  const black = rgb(0, 0, 0);
-
-  if (isExcel) {
-    const wb = XLSX.read(buffer, { type: 'buffer' });
-    const sheetName = wb.SheetNames[0];
-    const sheet = sheetName ? wb.Sheets[sheetName] : null;
-    if (!sheet) {
-      throw new Error('Excel workbook has no sheets');
-    }
-
-    const rawRows: any[][] = XLSX.utils.sheet_to_json(sheet, { header: 1, defval: '' }) as any[][];
-    const merges: XLSX.Range[] = Array.isArray(sheet['!merges']) ? sheet['!merges'] : [];
-
-    // Find non-empty rows and active column range
-    let maxCol = 0;
-    let lastNonEmptyRow = -1;
-    rawRows.forEach((r, rIdx) => {
-      if (!Array.isArray(r)) return;
-      r.forEach((c, cIdx) => {
-        if (String(c ?? '').trim() !== '') {
-          if (cIdx > maxCol) maxCol = cIdx;
-          if (rIdx > lastNonEmptyRow) lastNonEmptyRow = rIdx;
-        }
-      });
-    });
-
-    const rowCount = Math.max(1, lastNonEmptyRow + 1);
-    const colCount = Math.max(1, maxCol + 1);
-
-    // Map merged cells: top-left cell gets colSpan, covered cells are skipped
-    const mergeSpanMap = new Map<string, { colSpan: number; rowSpan: number }>();
-    const coveredCells = new Set<string>();
-    for (const m of merges) {
-      if (m.s.r > lastNonEmptyRow) continue;
-      const cSpan = Math.min(m.e.c, maxCol) - m.s.c + 1;
-      const rSpan = Math.min(m.e.r, lastNonEmptyRow) - m.s.r + 1;
-      if (cSpan > 1 || rSpan > 1) {
-        mergeSpanMap.set(`${m.s.r}:${m.s.c}`, { colSpan: Math.max(1, cSpan), rowSpan: Math.max(1, rSpan) });
-        for (let r = m.s.r; r <= Math.min(m.e.r, lastNonEmptyRow); r++) {
-          for (let c = m.s.c; c <= Math.min(m.e.c, maxCol); c++) {
-            if (r !== m.s.r || c !== m.s.c) coveredCells.add(`${r}:${c}`);
-          }
-        }
-      }
-    }
-
-    const isLandscape = colCount > 6;
-    const pageW = isLandscape ? 841.89 : 595.28;
-    const pageH = isLandscape ? 595.28 : 841.89;
-    const margin = 24;
-    const usableW = pageW - margin * 2;
-
-    // Fit column widths proportionally based on unmerged cell content
-    const colWeights = Array.from({ length: colCount }, (_, cIdx) => {
-      let maxLen = 3;
-      for (let rIdx = 0; rIdx < Math.min(rowCount, 80); rIdx++) {
-        if (mergeSpanMap.has(`${rIdx}:${cIdx}`) || coveredCells.has(`${rIdx}:${cIdx}`)) continue;
-        const len = String(rawRows[rIdx]?.[cIdx] ?? '').trim().length;
-        if (len > maxLen) maxLen = Math.min(28, len);
-      }
-      return maxLen;
-    });
-    const totalWeight = colWeights.reduce((s, w) => s + w, 0) || 1;
-    const colWidths = colWeights.map((w) => (w / totalWeight) * usableW);
-
-    let page = pdfDoc.addPage([pageW, pageH]);
-    let curY = pageH - margin;
-    const gridColor = rgb(0.75, 0.78, 0.82);
-    const fontSize = colCount > 10 ? 6.2 : colCount > 7 ? 7 : 7.8;
-    const lineH = fontSize + 2.4;
-
-    for (let rIdx = 0; rIdx < rowCount; rIdx++) {
-      const row = rawRows[rIdx] || [];
-      const rowJoined = row.map((c) => String(c ?? '')).join(' ').trim();
-      if (!rowJoined) {
-        curY -= 6;
-        continue;
-      }
-      const rowLower = rowJoined.toLowerCase();
-      const isBoldRow =
-        rIdx < 3 ||
-        rowLower.includes('итого') ||
-        rowLower.includes('всего') ||
-        rowLower.includes('счет на оплату') ||
-        rowLower.includes('поставщик') ||
-        rowLower.includes('покупатель') ||
-        rowLower.includes('наименование');
-
-      // Prepare renderable cells in this row
-      const cells: { xOffset: number; width: number; lines: string[]; hasContent: boolean }[] = [];
-      let xOff = 0;
-      for (let cIdx = 0; cIdx < colCount; cIdx++) {
-        const w = colWidths[cIdx];
-        if (coveredCells.has(`${rIdx}:${cIdx}`)) {
-          xOff += w;
-          continue;
-        }
-        const merge = mergeSpanMap.get(`${rIdx}:${cIdx}`);
-        let spanW = w;
-        if (merge && merge.colSpan > 1) {
-          spanW = 0;
-          for (let k = 0; k < merge.colSpan && cIdx + k < colCount; k++) {
-            spanW += colWidths[cIdx + k];
-          }
-        }
-        const txt = String(row[cIdx] ?? '').trim();
-        const maxChars = Math.max(4, Math.floor((spanW - 6) / (fontSize * 0.5)));
-        const lines = wrapCellText(txt, maxChars, 5);
-        cells.push({ xOffset: xOff, width: spanW, lines, hasContent: txt.length > 0 });
-        xOff += w;
-      }
-
-      const maxLines = Math.max(1, ...cells.map((c) => c.lines.length));
-      const rowH = maxLines * lineH + 5;
-
-      if (curY - rowH < 95) {
-        page = pdfDoc.addPage([pageW, pageH]);
-        curY = pageH - margin;
-      }
-
-      const hasMultipleColsWithData = cells.filter((c) => c.hasContent).length > 1;
-      for (const cell of cells) {
-        if (hasMultipleColsWithData || cell.hasContent) {
-          page.drawRectangle({
-            x: margin + cell.xOffset,
-            y: curY - rowH,
-            width: cell.width,
-            height: rowH,
-            borderColor: gridColor,
-            borderWidth: 0.4,
-          });
-        }
-        cell.lines.forEach((ln, lIdx) => {
-          if (!ln) return;
-          page.drawText(ln, {
-            x: margin + cell.xOffset + 3,
-            y: curY - 3 - fontSize - lIdx * lineH,
-            size: fontSize,
-            font: isBoldRow ? fBold : fReg,
-            color: black,
-          });
-        });
-      }
-
-      curY -= rowH;
-    }
-  } else if (isDocx) {
-    const res = await mammoth.extractRawText({ buffer });
-    const rawLines = (res.value || '').split(/\r?\n/);
-    const pageW = 595.28;
-    const pageH = 841.89;
-    const margin = 35;
-    let page = pdfDoc.addPage([pageW, pageH]);
-    let curY = pageH - margin;
-    const fontSize = 9;
-    const maxChars = 92;
-
-    for (const rawLine of rawLines) {
-      const clean = rawLine.trim();
-      if (!clean) {
-        curY -= 8;
-        continue;
-      }
-      for (const chunk of wrapCellText(clean, maxChars, 30)) {
-        if (curY < 105) {
-          page = pdfDoc.addPage([pageW, pageH]);
-          curY = pageH - margin;
-        }
-        page.drawText(chunk, { x: margin, y: curY, size: fontSize, font: fReg, color: black });
-        curY -= 12.5;
-      }
-    }
-  } else {
+  if (!isExcel && !isDocx) {
     throw new Error(`Unsupported office format: ${extOrMime}`);
   }
 
-  return pdfDoc.save();
+  const html = isExcel ? excelToHtml(buffer) : await docxToHtml(buffer);
+  const browser = await launchBrowser();
+  try {
+    const page = await browser.newPage();
+    await page.setContent(html, { waitUntil: 'load' });
+    const pdfBuffer = await page.pdf({
+      format: 'A4',
+      printBackground: true,
+      preferCSSPageSize: true,
+      margin: {
+        top: '10mm',
+        right: '10mm',
+        bottom: '15mm',
+        left: '10mm',
+      },
+    });
+    return new Uint8Array(pdfBuffer);
+  } finally {
+    await browser.close();
+  }
 }

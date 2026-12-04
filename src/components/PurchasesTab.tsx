@@ -720,10 +720,17 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
   const handlePoaSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!poaModalPurchase) return;
+    if (!poaIsEdo && !poaFileUrl.trim() && !poaNumber.trim()) {
+      showToast('Прикрепите скан доверенности Д-1 или укажите номер', 'error');
+      return;
+    }
     const key = `poa_${poaModalPurchase.id}`;
     if (loadingKey === key) return;
     setLoadingKey(key);
     try {
+      const nextStatus = ['PAID', 'PAID_AND_ORDERED'].includes(poaModalPurchase.status)
+        ? 'POA_ISSUED'
+        : poaModalPurchase.status;
       const res = await fetch('/api/purchases', {
         method: 'PATCH',
         headers: {
@@ -734,10 +741,10 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
         },
         body: JSON.stringify({
           id: poaModalPurchase.id,
-          status: poaModalPurchase.status === 'APPROVED_FOR_PAYMENT' ? 'APPROVED_FOR_PAYMENT' : 'POA_ISSUED',
-          poaNumber: poaNumber.trim(),
+          status: nextStatus,
+          poaNumber: poaNumber.trim() || null,
           poaDate: poaDate || null,
-          poaIssuedTo: poaIssuedTo.trim(),
+          poaIssuedTo: poaIssuedTo.trim() || null,
           poaFileUrl: poaIsEdo ? null : (poaFileUrl.trim() || null),
           poaIsEdo,
         })
@@ -3003,26 +3010,26 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
                       {!p.isService && p.poaFileUrl && (
                         <button
                           type="button"
-                          onClick={() => setPreviewFile({ url: formatTelegramOrFileUrl(p.poaFileUrl), title: `📑 Доверенность Д-1 (Заявка #${p.id})` })}
+                          onClick={() => setPreviewFile({ url: formatTelegramOrFileUrl(p.poaFileUrl), title: `📜 Доверенность Д-1 (Заявка #${p.id})` })}
                           className="inline-btn"
                           style={{ background: 'rgba(167, 139, 250, 0.16)', color: '#a78bfa', fontSize: '0.73rem', padding: '3px 8px' }}
                         >
-                          📑 Доверенность Д-1
+                          📄 Скачать Д-1
                         </button>
                       )}
                       {!p.isService &&
                         !p.poaFileUrl &&
-                        ['ACCOUNTANT', 'CHIEF_ACCOUNTANT'].includes(role) &&
-                        currentUser?.id !== p.requesterId &&
+                        ['ACCOUNTANT', 'CHIEF_ACCOUNTANT', 'ADMIN'].includes(role) &&
+                        (role === 'ADMIN' || currentUser?.id !== p.requesterId) &&
                         ['APPROVED_FOR_PAYMENT', 'PAID_AND_ORDERED', 'PAID', 'IN_PRODUCTION', 'ON_ORDER', 'POA_ISSUED', 'IN_TRANSIT', 'PARTIALLY_DELIVERED', 'DELIVERED', 'COMPLETED'].includes(p.status) && (
                         <button
                           type="button"
                           onClick={() => openPoaModal(p)}
                           className="inline-btn"
                           style={{ background: 'rgba(139, 92, 246, 0.2)', color: '#c4b5fd', border: '1px solid rgba(139, 92, 246, 0.4)', fontSize: '0.73rem', padding: '3px 8px' }}
-                          title="Оформить доверенность формы Д-1"
+                          title="Прикрепить доверенность формы Д-1"
                         >
-                          📑 {p.poaNumber ? `Доверенность Д-1 №${p.poaNumber}` : 'Оформить Д-1'}
+                          📜 {p.poaNumber ? `Доверенность Д-1 №${p.poaNumber}` : 'Прикрепить Д-1'}
                         </button>
                       )}
 
@@ -3192,32 +3199,45 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
                         })() : null
                       )}
 
-                      {/* 4.5 ACCOUNTANT: ISSUE POA (ДОВЕРЕННОСТЬ Д-1) ONLY AFTER PAYMENT, NOT SERVICE, NOT REQUESTER */}
+                      {/* 4.5 ACCOUNTANT / ADMIN: ISSUE OR ATTACH POA (ДОВЕРЕННОСТЬ Д-1) ONLY AFTER PAYMENT, NOT SERVICE */}
                       {(() => {
-                        const canIssuePoa =
+                        const canManagePoa =
                           !p.isService &&
-                          !p.poaNumber &&
-                          ['ACCOUNTANT', 'CHIEF_ACCOUNTANT'].includes(role) &&
-                          currentUser?.id !== p.requesterId;
-                        const canEditPoa =
-                          !p.isService &&
-                          Boolean(p.poaNumber) &&
-                          ['ACCOUNTANT', 'CHIEF_ACCOUNTANT'].includes(role) &&
-                          currentUser?.id !== p.requesterId;
+                          ['ACCOUNTANT', 'CHIEF_ACCOUNTANT', 'ADMIN'].includes(role) &&
+                          (role === 'ADMIN' || currentUser?.id !== p.requesterId);
+                        const hasPoa = Boolean(p.poaFileUrl || p.poaNumber);
+                        const isPoaStage = [
+                          'APPROVED_FOR_PAYMENT',
+                          'PAID_AND_ORDERED',
+                          'PAID',
+                          'IN_PRODUCTION',
+                          'ON_ORDER',
+                          'POA_ISSUED',
+                          'IN_TRANSIT',
+                          'PARTIALLY_DELIVERED',
+                          'DELIVERED',
+                          'COMPLETED',
+                        ].includes(p.status);
                         const isAwaitingPoa =
                           !p.isService &&
-                          !p.poaNumber &&
+                          !hasPoa &&
                           ['APPROVED_FOR_PAYMENT', 'PAID_AND_ORDERED', 'PAID', 'IN_PRODUCTION', 'ON_ORDER', 'IN_TRANSIT', 'PARTIALLY_DELIVERED', 'DELIVERED'].includes(p.status);
 
-                        if (isAwaitingPoa && canIssuePoa) {
+                        if (canManagePoa && isPoaStage) {
                           return (
                             <button
+                              type="button"
                               onClick={() => openPoaModal(p)}
                               className="inline-btn"
-                              style={{ background: '#8b5cf6', color: '#fff', fontWeight: 600 }}
-                              title="Оформить доверенность формы Д-1 для получения ТМЦ"
+                              style={{
+                                background: hasPoa ? 'rgba(139, 92, 246, 0.18)' : '#8b5cf6',
+                                color: hasPoa ? '#c4b5fd' : '#fff',
+                                fontWeight: 600,
+                                border: hasPoa ? '1px solid rgba(139, 92, 246, 0.4)' : undefined,
+                              }}
+                              title="Прикрепить или заменить доверенность формы Д-1"
                             >
-                              📑 Доверенность Д-1
+                              {hasPoa ? '📜 Доверенность Д-1 (заменить)' : '📜 Прикрепить Д-1'}
                             </button>
                           );
                         }
@@ -3226,18 +3246,6 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
                             <span style={{ fontSize: '0.72rem', color: '#c4b5fd', padding: '4px 6px' }}>
                               ⏳ Ожидает оформления доверенности бухгалтерией
                             </span>
-                          );
-                        }
-                        if (canEditPoa) {
-                          return (
-                            <button
-                              onClick={() => openPoaModal(p)}
-                              className="inline-btn"
-                              style={{ background: 'rgba(139, 92, 246, 0.18)', color: '#c4b5fd', fontSize: '0.75rem' }}
-                              title="Редактировать данные доверенности Д-1"
-                            >
-                              📑 Ред. Д-1
-                            </button>
                           );
                         }
                         return null;
@@ -4101,33 +4109,30 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
             )}
             <form onSubmit={handlePoaSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
               <div>
-                <label style={{ display: 'block', fontSize: '0.78rem', color: 'var(--text-muted)', marginBottom: '4px' }}>Номер доверенности Д-1 *</label>
+                <label style={{ display: 'block', fontSize: '0.78rem', color: 'var(--text-muted)', marginBottom: '4px' }}>Номер доверенности Д-1 (необязательно при загрузке файла)</label>
                 <input
                   className="form-input"
                   placeholder="Например: 145"
                   value={poaNumber}
                   onChange={e => setPoaNumber(e.target.value)}
-                  required
                 />
               </div>
               <div>
-                <label style={{ display: 'block', fontSize: '0.78rem', color: 'var(--text-muted)', marginBottom: '4px' }}>Дата выдачи *</label>
+                <label style={{ display: 'block', fontSize: '0.78rem', color: 'var(--text-muted)', marginBottom: '4px' }}>Дата выдачи</label>
                 <input
                   className="form-input"
                   type="date"
                   value={poaDate}
                   onChange={e => setPoaDate(e.target.value)}
-                  required
                 />
               </div>
               <div>
-                <label style={{ display: 'block', fontSize: '0.78rem', color: 'var(--text-muted)', marginBottom: '4px' }}>На кого выдана (ФИО снабженца / экспедитора) *</label>
+                <label style={{ display: 'block', fontSize: '0.78rem', color: 'var(--text-muted)', marginBottom: '4px' }}>На кого выдана (ФИО снабженца / экспедитора)</label>
                 <input
                   className="form-input"
                   placeholder="ФИО получателя ТМЦ"
                   value={poaIssuedTo}
                   onChange={e => setPoaIssuedTo(e.target.value)}
-                  required
                 />
               </div>
               <div style={{ display: 'flex', gap: '8px', marginBottom: '4px' }}>
