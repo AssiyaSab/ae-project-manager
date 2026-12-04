@@ -303,6 +303,28 @@ export async function POST(request: Request) {
     const now = new Date();
     const groupId = targetEmployeeIds.length > 1 ? `GRP-${Date.now()}` : null;
 
+    // Идемпотентность: защита от дубля за последние 30 секунд
+    const duplicateTrip = await prisma.businessTrip.findFirst({
+      where: {
+        createdAt: { gte: new Date(Date.now() - 30000) },
+        employeeId: Number(employeeId),
+        projectId: projectId ? Number(projectId) : null,
+        destination,
+        startDate: new Date(startDate),
+      },
+      include: {
+        employee: { select: { id: true, name: true, role: true, title: true } },
+        project: { select: { id: true, name: true } },
+        participants: {
+          include: { employee: { select: { id: true, name: true, role: true, title: true } } },
+        },
+        weeklyTranches: true,
+      },
+    });
+    if (duplicateTrip) {
+      return NextResponse.json(duplicateTrip, { status: 200 });
+    }
+
     const trip = await prisma.businessTrip.create({
       data: {
         employeeId: Number(employeeId),

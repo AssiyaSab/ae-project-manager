@@ -68,6 +68,7 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
   const [isParsingSpec, setIsParsingSpec] = useState(false);
   const [parseProgress, setParseProgress] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const isSubmittingRef = useRef(false);
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [uploadedFiles, setUploadedFiles] = useState<File[]>([]);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -358,16 +359,18 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
 
   const handlePurchaseSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!purchaseProject) {
-      alert('Пожалуйста, выберите проект');
-      return;
-    }
-    if (isReimbursement && (receiptFiles.length === 0 || !purchaseAmount || Number(purchaseAmount) <= 0)) {
-      showToast('Для возмещения прикрепите хотя бы один проверенный файл чека и укажите сумму', 'error');
-      return;
-    }
+    if (isSubmittingRef.current) return;
+    isSubmittingRef.current = true;
     setIsSubmitting(true);
     try {
+      if (!purchaseProject) {
+        alert('Пожалуйста, выберите проект');
+        return;
+      }
+      if (isReimbursement && (receiptFiles.length === 0 || !purchaseAmount || Number(purchaseAmount) <= 0)) {
+        showToast('Для возмещения прикрепите хотя бы один проверенный файл чека и укажите сумму', 'error');
+        return;
+      }
       const res = await fetch('/api/purchases', {
         method: 'POST',
         headers: { 
@@ -446,6 +449,7 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
       console.error(e);
       alert('Ошибка сети при создании заявки: ' + (e?.message || 'Неизвестная ошибка'));
     } finally {
+      isSubmittingRef.current = false;
       setIsSubmitting(false);
     }
   };
@@ -1636,7 +1640,13 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
                 </button>
               </div>
 
-        <form onSubmit={handlePurchaseSubmit} style={{ display: 'flex', gap: '12px', flexWrap: 'wrap', padding: '16px', background: 'rgba(255,255,255,0.02)', borderRadius: '10px', border: '1px solid rgba(255,255,255,0.05)' }}>
+        <form
+          onSubmit={handlePurchaseSubmit}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' && isSubmittingRef.current) e.preventDefault();
+          }}
+          style={{ display: 'flex', gap: '12px', flexWrap: 'wrap', padding: '16px', background: 'rgba(255,255,255,0.02)', borderRadius: '10px', border: '1px solid rgba(255,255,255,0.05)' }}
+        >
           {/* Переключатель режима: Обычная заявка vs Куплено за свой счет */}
           <div style={{ flex: '1 1 100%', display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center', paddingBottom: '8px', borderBottom: '1px solid rgba(255,255,255,0.06)' }}>
             <span style={{ fontSize: '0.8rem', color: 'var(--text-muted)', fontWeight: 600 }}>Режим заявки:</span>
@@ -2080,7 +2090,7 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
               }}
             >
               {isSubmitting
-                ? '⏳ Сохранение...'
+                ? '⏳ Создаём заявку...'
                 : isReimbursement
                   ? '💳 Отправить заявку на возмещение'
                   : (purchaseType === 'INVOICE' ? '🚀 В работу' : '💰 На подотчет')}

@@ -287,6 +287,28 @@ export async function POST(request: Request) {
       if (!userExists) finalRequesterId = null;
     }
 
+    // Идемпотентность: защита от дубля за последние 30 секунд
+    const duplicatePurchase = await prisma.purchaseRequest.findFirst({
+      where: {
+        createdAt: { gte: new Date(Date.now() - 30000) },
+        requesterId: finalRequesterId,
+        projectId: Number(projectId),
+        title,
+        amount: numAmount,
+      },
+      include: {
+        project: true,
+        requester: true,
+        supplyUser: true,
+        items: true,
+        invoices: { include: { items: true } },
+        waybills: true,
+      },
+    });
+    if (duplicatePurchase) {
+      return NextResponse.json(duplicatePurchase, { status: 200 });
+    }
+
     const purchase = await prisma.purchaseRequest.create({
       data: {
         type: requestType,

@@ -67,6 +67,8 @@ export default function TripsTab({ currentUser, projects, users }: any) {
   const [tripNeedsHousing, setTripNeedsHousing] = useState(false);
   const [tripProject, setTripProject] = useState('');
   const [showCreateTripModal, setShowCreateTripModal] = useState(false);
+  const [isSubmittingTrip, setIsSubmittingTrip] = useState(false);
+  const isSubmittingTripRef = useRef(false);
 
   useEffect(() => {
     if (!showCreateTripModal) return;
@@ -331,6 +333,9 @@ export default function TripsTab({ currentUser, projects, users }: any) {
       }
     } catch (e) {
       console.error(e);
+    } finally {
+      isSubmittingTripRef.current = false;
+      setIsSubmittingTrip(false);
     }
   };
 
@@ -363,6 +368,9 @@ export default function TripsTab({ currentUser, projects, users }: any) {
 
   const handleTripSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isSubmittingTripRef.current) return;
+    isSubmittingTripRef.current = true;
+    setIsSubmittingTrip(true);
     try {
       const targetIds = canGroupSelect
         ? tripEmployeeIds
@@ -453,6 +461,9 @@ export default function TripsTab({ currentUser, projects, users }: any) {
       fetchData();
     } catch (e) {
       console.error(e);
+    } finally {
+      isSubmittingTripRef.current = false;
+      setIsSubmittingTrip(false);
     }
   };
 
@@ -719,6 +730,9 @@ export default function TripsTab({ currentUser, projects, users }: any) {
       fetchData();
     } catch (e) {
       console.error(e);
+    } finally {
+      isSubmittingTripRef.current = false;
+      setIsSubmittingTrip(false);
     }
   };
 
@@ -819,6 +833,9 @@ export default function TripsTab({ currentUser, projects, users }: any) {
       fetchData();
     } catch (e) {
       console.error(e);
+    } finally {
+      isSubmittingTripRef.current = false;
+      setIsSubmittingTrip(false);
     }
   };
 
@@ -947,6 +964,9 @@ export default function TripsTab({ currentUser, projects, users }: any) {
             </div>
         <form
           onSubmit={handleTripSubmit}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' && isSubmittingTripRef.current) e.preventDefault();
+          }}
           style={{
             display: 'flex',
             flexDirection: 'column',
@@ -1314,8 +1334,18 @@ export default function TripsTab({ currentUser, projects, users }: any) {
           </div>
 
           <div style={{ display: 'flex', justifyContent: 'flex-end', alignItems: 'center', paddingTop: '6px', borderTop: '1px dashed var(--border-color)' }}>
-            <button className="btn-submit" type="submit" style={{ margin: 0, padding: '10px 24px' }}>
-              🚀 + Подать заявку на командировку
+            <button
+              className="btn-submit"
+              type="submit"
+              disabled={isSubmittingTrip}
+              style={{
+                margin: 0,
+                padding: '10px 24px',
+                opacity: isSubmittingTrip ? 0.7 : 1,
+                cursor: isSubmittingTrip ? 'not-allowed' : 'pointer',
+              }}
+            >
+              {isSubmittingTrip ? '⏳ Создаём заявку...' : '🚀 + Подать заявку на командировку'}
             </button>
           </div>
         </form>
