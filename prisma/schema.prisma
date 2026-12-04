@@ -287,6 +287,7 @@ model BusinessTrip {
   submittedTickets       Boolean  @default(false)
   submittedAccommodation Boolean  @default(false)
   advanceReportFileUrl   String?  // Скан закрывающих документов / авансового отчета
+  requestPdfUrl          String?  // Единый PDF-слепок заявки на командировку в Vercel Blob
   paymentTaskId          Int?
   groupId                String?  // Идентификатор групповой командировки
   transportType          String   @default("TRAIN") // "TRAIN" | "PLANE" | "TAXI" | "BUS"
@@ -361,6 +362,7 @@ model TripWeeklyTranche {
   approvedByName     String?
   directorApprovedAt DateTime?
   paidAt             DateTime?
+  pdfUrl             String?      // Единый PDF-слепок заявки на недельный транш в Vercel Blob
   createdAt          DateTime     @default(now())
 }
 

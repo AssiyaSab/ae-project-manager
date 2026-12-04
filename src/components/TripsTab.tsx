@@ -181,7 +181,7 @@ export default function TripsTab({ currentUser, projects, users }: any) {
   const [advSubTickets, setAdvSubTickets] = useState(false);
   const [advSubAccom, setAdvSubAccom] = useState(false);
   const [advFileUrl, setAdvFileUrl] = useState('');
-  const [previewFile, setPreviewFile] = useState<{ url: string; title: string } | null>(null);
+  const [previewFile, setPreviewFile] = useState<{ url: string; title: string; downloadUrl?: string } | null>(null);
 
   const printPageStyle = `
     @page { size: A4; margin: 12mm; }
@@ -1459,7 +1459,17 @@ export default function TripsTab({ currentUser, projects, users }: any) {
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px', paddingTop: '8px', borderTop: '1px dashed var(--border-color)' }}>
                   <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center' }}>
                     <button
-                      onClick={() => generateTripRequestPDF(t)}
+                      onClick={() => {
+                        if (t.requestPdfUrl) {
+                          setPreviewFile({
+                            url: t.requestPdfUrl,
+                            downloadUrl: t.requestPdfUrl,
+                            title: `📄 Заявка на командирование #${t.id}`,
+                          });
+                        } else {
+                          generateTripRequestPDF(t);
+                        }
+                      }}
                       className="inline-btn"
                       style={{ background: 'rgba(148, 163, 184, 0.2)', color: '#e2e8f0', fontSize: '0.75rem', padding: '5px 10px' }}
                     >
@@ -1881,6 +1891,39 @@ export default function TripsTab({ currentUser, projects, users }: any) {
                                 💳 Выплатить транш
                               </button>
                             )}
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                if (tr.pdfUrl) {
+                                  setPreviewFile({
+                                    url: tr.pdfUrl,
+                                    downloadUrl: tr.pdfUrl,
+                                    title: `📄 Заявка на недельный транш #${tr.id} (${tr.weekLabel})`,
+                                  });
+                                  return;
+                                }
+                                try {
+                                  const res = await fetch(`/api/trips/tranche?pdfId=${tr.id}`, { headers: getAuthHeaders() });
+                                  const d = await res.json().catch(() => ({}));
+                                  if (d.pdfUrl) {
+                                    setPreviewFile({
+                                      url: d.pdfUrl,
+                                      downloadUrl: d.pdfUrl,
+                                      title: `📄 Заявка на недельный транш #${tr.id} (${tr.weekLabel})`,
+                                    });
+                                    fetchData();
+                                  } else {
+                                    showToast('Не удалось сформировать PDF транша', 'error');
+                                  }
+                                } catch {
+                                  showToast('Ошибка при открытии PDF транша', 'error');
+                                }
+                              }}
+                              className="inline-btn"
+                              style={{ background: 'rgba(59, 130, 246, 0.16)', color: '#93c5fd', border: '1px solid rgba(59, 130, 246, 0.35)', fontSize: '0.71rem', padding: '3px 8px' }}
+                            >
+                              📄 Заявка на транш (PDF)
+                            </button>
                           </div>
                         </div>
                       );

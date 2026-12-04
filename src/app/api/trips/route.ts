@@ -7,6 +7,7 @@ export const dynamic = 'force-dynamic';
 import { validateAuth, validateApprover, createAuditLog, isChiefAccountantUser } from '@/lib/auth';
 import { calculateTripBudget, canApproveTripDepartment } from '@/lib/tripRules';
 import { getTripRatesFromDb } from '@/lib/tripRulesServer';
+import { generateAndSaveTripRequestPdf } from '@/lib/bakedTripPdfs';
 
 export async function GET(request: Request) {
   const user = await validateAuth(request);
@@ -935,6 +936,11 @@ export async function PATCH(request: Request) {
           text: `✏️ Суммы скорректированы бухгалтерией (${authorName} — ${dd}.${mm} ${hh}:${min})`,
         },
       }).catch(() => {});
+    }
+
+    const bakedReqUrl = await generateAndSaveTripRequestPdf(trip.id).catch(() => null);
+    if (bakedReqUrl) {
+      (trip as any).requestPdfUrl = bakedReqUrl;
     }
 
     if (

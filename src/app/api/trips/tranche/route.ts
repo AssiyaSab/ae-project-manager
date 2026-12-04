@@ -3,8 +3,22 @@ import { prisma } from '@/lib/db';
 import { validateAuth, createAuditLog, isChiefAccountantUser } from '@/lib/auth';
 import { sendTelegramMessage } from '@/lib/telegram';
 import { parseMoney, formatDirectorSignature } from '@/lib/formatters';
+import { generateAndSaveTranchePdf, generateAndSaveTripRequestPdf } from '@/lib/bakedTripPdfs';
 
 export const dynamic = 'force-dynamic';
+
+export async function GET(request: Request) {
+  const user = await validateAuth(request);
+  if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  const { searchParams } = new URL(request.url);
+  const pdfId = Number(searchParams.get('pdfId'));
+  if (!pdfId) return NextResponse.json({ error: 'pdfId is required' }, { status: 400 });
+  const tr = await prisma.tripWeeklyTranche.findUnique({ where: { id: pdfId }, select: { pdfUrl: true } });
+  if (!tr) return NextResponse.json({ error: 'Tranche not found' }, { status: 404 });
+  if (tr.pdfUrl) return NextResponse.json({ pdfUrl: tr.pdfUrl });
+  const url = await generateAndSaveTranchePdf(pdfId);
+  return NextResponse.json({ pdfUrl: url });
+}
 
 export async function POST(request: Request) {
   const user = await validateAuth(request);
@@ -101,7 +115,9 @@ export async function POST(request: Request) {
     }
 
     await createAuditLog(user.id || null, 'CREATE_TRIP_TRANCHE', `Запрошен недельный транш #${tranche.id} к командировке #${trip.id} (${totalAmount} ₸)`);
-    return NextResponse.json(tranche);
+    const bakedUrl = await generateAndSaveTranchePdf(tranche.id).catch(() => null);
+    await generateAndSaveTripRequestPdf(trip.id).catch(() => null);
+    return NextResponse.json({ ...tranche, ...(bakedUrl ? { pdfUrl: bakedUrl } : {}) });
   } catch (error) {
     console.error('POST /api/trips/tranche error:', error);
     return NextResponse.json({ error: 'Failed to create weekly tranche' }, { status: 500 });
@@ -175,7 +191,9 @@ export async function PATCH(request: Request) {
       }
 
       await createAuditLog(user.id || null, 'APPROVE_TRIP_TRANCHE', `Утверждён недельный транш #${tranche.id} (${dirSig})`);
-      return NextResponse.json(updated);
+      const bakedUrl = await generateAndSaveTranchePdf(tranche.id).catch(() => null);
+      await generateAndSaveTripRequestPdf(tranche.tripId).catch(() => null);
+      return NextResponse.json({ ...updated, ...(bakedUrl ? { pdfUrl: bakedUrl } : {}) });
     }
 
     if (action === 'PAY') {
@@ -217,7 +235,9 @@ export async function PATCH(request: Request) {
       }
 
       await createAuditLog(user.id || null, 'PAY_TRIP_TRANCHE', `Выплачен недельный транш #${tranche.id} (${tranche.totalAmount} ₸) по командировке #${tranche.tripId}`);
-      return NextResponse.json(updated);
+      const bakedUrl = await generateAndSaveTranchePdf(tranche.id).catch(() => null);
+      await generateAndSaveTripRequestPdf(tranche.tripId).catch(() => null);
+      return NextResponse.json({ ...updated, ...(bakedUrl ? { pdfUrl: bakedUrl } : {}) });
     }
 
     if (action === 'REJECT') {
