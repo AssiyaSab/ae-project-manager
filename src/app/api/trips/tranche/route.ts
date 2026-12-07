@@ -289,7 +289,8 @@ export async function DELETE(request: Request) {
     const isAuthor =
       Boolean(existing.requesterId && existing.requesterId === user.id) ||
       Boolean(existing.trip?.employeeId && existing.trip.employeeId === user.id);
-    const canDelete = user.role === 'ADMIN' || (isAuthor && existing.status !== 'PAID');
+    const canDelete =
+      ['ADMIN', 'DIRECTOR'].includes(user.role) || (isAuthor && existing.status !== 'PAID');
 
     if (!canDelete) {
       return NextResponse.json(

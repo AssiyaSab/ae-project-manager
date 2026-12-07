@@ -877,6 +877,13 @@ export default function TripsTab({ currentUser, projects, users }: any) {
         return;
       }
       showToast('🗑️ Недельный транш удалён', 'success');
+      setTrips((prev) =>
+        prev.map((trip) =>
+          Array.isArray(trip.weeklyTranches)
+            ? { ...trip, weeklyTranches: trip.weeklyTranches.filter((item: any) => item.id !== trancheId) }
+            : trip
+        )
+      );
       fetchData();
     } catch (e) {
       console.error(e);
@@ -2058,14 +2065,14 @@ export default function TripsTab({ currentUser, projects, users }: any) {
                             >
                               📄 Заявка на транш (PDF)
                             </button>
-                            {(currentUser?.role === 'ADMIN' ||
+                            {(['ADMIN', 'DIRECTOR'].includes(currentUser?.role || '') ||
                               ((tr.requesterId === currentUser?.id || t.employeeId === currentUser?.id) &&
                                 tr.status !== 'PAID')) && (
                               <button
                                 type="button"
                                 onClick={() => handleDeleteTranche(tr.id)}
                                 className="inline-btn"
-                                style={{ background: 'rgba(239, 68, 68, 0.16)', color: '#ef4444', border: '1px solid rgba(239, 68, 68, 0.35)', fontSize: '0.71rem', padding: '3px 8px' }}
+                                style={{ background: '#dc2626', color: '#ffffff', border: '1px solid #b91c1c', fontSize: '0.71rem', padding: '3px 9px', fontWeight: 700 }}
                                 title="Удалить недельный транш"
                               >
                                 🗑️ Удалить
