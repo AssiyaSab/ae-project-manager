@@ -5,7 +5,7 @@ import { formatDate, parseMoney, formatMoney, formatDirectorSignature } from '@/
 export const dynamic = 'force-dynamic';
 
 import { validateAuth, validateApprover, createAuditLog, isChiefAccountantUser } from '@/lib/auth';
-import { calculateTripBudget, canApproveTripDepartment, getWeeklyInitialPeriod } from '@/lib/tripRules';
+import { calculateTripBudget, canApproveTripDepartment, getWeeklyInitialPeriod, canFinancialApprove } from '@/lib/tripRules';
 import { getTripRatesFromDb } from '@/lib/tripRulesServer';
 import { generateAndSaveTripRequestPdf } from '@/lib/bakedTripPdfs';
 import { deleteBlobsIfUnused } from '@/lib/blobCleanup';
@@ -315,7 +315,7 @@ export async function POST(request: Request) {
       user.role === 'MANAGER' &&
       (dept === 'KIPIA' || dept === 'ELECTRIC') &&
       canApproveTripDepartment(user as any, dept);
-    const needsDeptHead = (dept === 'KIPIA' || dept === 'ELECTRIC') && user.role !== 'ADMIN' && !isDeptHeadDirect;
+    const needsDeptHead = (dept === 'KIPIA' || dept === 'ELECTRIC') && !canFinancialApprove(user) && !isDeptHeadDirect;
     const initialStatus = isDeptHeadDirect
       ? 'APPROVED_BY_DIRECTOR'
       : needsDeptHead
@@ -624,7 +624,7 @@ export async function PATCH(request: Request) {
         data.approvedAt = new Date();
       }
     }
-    if (!isAdminTripRollback && status === 'APPROVED_BY_DIRECTOR' && user.role === 'ADMIN') {
+    if (!isAdminTripRollback && status === 'APPROVED_BY_DIRECTOR' && canFinancialApprove(user)) {
       if (!existing.approvedAt) data.approvedAt = new Date();
       data.directorApprovedAt = new Date();
       const dirSig = formatDirectorSignature((user as any).name, (user as any).title);
@@ -735,8 +735,11 @@ export async function PATCH(request: Request) {
         return NextResponse.json({ error: 'Отклонить заявку на этом этапе может только руководитель направления или Директор' }, { status: 403 });
       }
     }
-    if (status === 'APPROVED_BY_DIRECTOR' && existing.status !== 'PENDING_DEPARTMENT_HEAD' && user.role !== 'ADMIN') {
-      return NextResponse.json({ error: 'Только Директор может одобрить командировку' }, { status: 403 });
+    if (status === 'APPROVED_BY_DIRECTOR' && existing.status !== 'PENDING_DEPARTMENT_HEAD' && !canFinancialApprove(user)) {
+      return NextResponse.json(
+        { error: 'Право финансового утверждения командировок имеют только Директор Быкаев Канат и Технический директор Быкаев Жанат' },
+        { status: 403 }
+      );
     }
     const isManagerForTrip =
       user.role === 'MANAGER' &&

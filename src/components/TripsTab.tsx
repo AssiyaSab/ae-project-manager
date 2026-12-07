@@ -18,6 +18,7 @@ import {
   TripRates,
   calculateTripBudget,
   canApproveTripDepartment,
+  canFinancialApprove,
   getWeeklyInitialPeriod,
   getNextMondayTranchePeriod,
 } from '@/lib/tripRules';
@@ -1775,7 +1776,7 @@ export default function TripsTab({ currentUser, projects, users }: any) {
                       </>
                     )}
 
-                    {(t.status === 'PENDING_APPROVAL' || t.status === 'PENDING' || t.status === 'PENDING_BUDGET') && currentUser?.role === 'ADMIN' && (
+                    {(t.status === 'PENDING_APPROVAL' || t.status === 'PENDING' || t.status === 'PENDING_BUDGET') && canFinancialApprove(currentUser) && (
                       <>
                         {(() => {
                           const k = `trip_${t.id}_APPROVED_BY_DIRECTOR`;
@@ -2015,7 +2016,7 @@ export default function TripsTab({ currentUser, projects, users }: any) {
                                     ? 'Отклонено'
                                     : 'Ждёт директора'}
                             </span>
-                            {tr.status === 'PENDING_DIRECTOR' && currentUser?.role === 'ADMIN' && (
+                            {tr.status === 'PENDING_DIRECTOR' && canFinancialApprove(currentUser) && (
                               <>
                                 <button
                                   type="button"
@@ -2192,7 +2193,7 @@ export default function TripsTab({ currentUser, projects, users }: any) {
                                 />
                               </label>
                             )}
-                            {ar.status === 'PENDING_DIRECTOR' && currentUser?.role === 'ADMIN' && (
+                            {ar.status === 'PENDING_DIRECTOR' && canFinancialApprove(currentUser) && (
                               <>
                                 <button
                                   type="button"

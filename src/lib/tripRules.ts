@@ -178,3 +178,23 @@ export function getNextMondayTranchePeriod(
   const label = `с ${fmt(trancheStart)} по ${fmt(trancheEnd)}.${trancheEnd.getFullYear()}`;
   return { start: trancheStart, end: trancheEnd, days, label };
 }
+
+export function isAsiyaUser(user: any): boolean {
+  if (!user) return false;
+  const login = String(user.login || '').trim().toLowerCase();
+  const name = String(user.name || '').trim().toLowerCase();
+  return login === 'as.bykayeva' || user.id === 17 || name.includes('асия');
+}
+
+export function canFinancialApprove(user: any): boolean {
+  if (!user || isAsiyaUser(user)) return false;
+  if (user.id === 0) return true; // Мастер-аккаунт администратора
+  const login = String(user.login || '').trim().toLowerCase();
+  const name = String(user.name || '').trim().toLowerCase();
+  return (
+    login === 'k.bykayev' ||
+    login === 'zh.bykayev' ||
+    name.includes('быкаев канат') ||
+    name.includes('быкаев жанат')
+  );
+}

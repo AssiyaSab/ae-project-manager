@@ -4,6 +4,7 @@ import { validateAuth, createAuditLog, isChiefAccountantUser } from '@/lib/auth'
 import { sendTelegramMessage } from '@/lib/telegram';
 import { parseMoney, formatMoney, formatDirectorSignature } from '@/lib/formatters';
 import { deleteBlobsIfUnused } from '@/lib/blobCleanup';
+import { canFinancialApprove } from '@/lib/tripRules';
 
 export const dynamic = 'force-dynamic';
 
@@ -118,8 +119,11 @@ export async function PATCH(request: Request) {
     }
 
     if (action === 'APPROVE') {
-      if (user.role !== 'ADMIN') {
-        return NextResponse.json({ error: 'Только Директор может одобрить проживание' }, { status: 403 });
+      if (!canFinancialApprove(user)) {
+        return NextResponse.json(
+          { error: 'Право финансового утверждения проживания имеют только Директор Быкаев Канат и Технический директор Быкаев Жанат' },
+          { status: 403 }
+        );
       }
       const updated = await prisma.tripAccommodationRequest.update({
         where: { id: req.id },

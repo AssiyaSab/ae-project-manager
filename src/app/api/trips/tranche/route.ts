@@ -5,6 +5,7 @@ import { sendTelegramMessage } from '@/lib/telegram';
 import { parseMoney, formatDirectorSignature } from '@/lib/formatters';
 import { generateAndSaveTranchePdf } from '@/lib/bakedTripPdfs';
 import { deleteBlobIfUnused } from '@/lib/blobCleanup';
+import { canFinancialApprove } from '@/lib/tripRules';
 
 export const dynamic = 'force-dynamic';
 
@@ -146,8 +147,11 @@ export async function PATCH(request: Request) {
     }
 
     if (action === 'APPROVE') {
-      if (user.role !== 'ADMIN') {
-        return NextResponse.json({ error: 'Только Директор может утвердить недельный транш' }, { status: 403 });
+      if (!canFinancialApprove(user)) {
+        return NextResponse.json(
+          { error: 'Право финансового утверждения недельных траншей имеют только Директор Быкаев Канат и Технический директор Быкаев Жанат' },
+          { status: 403 }
+        );
       }
       const dirSig = formatDirectorSignature((user as any).name, (user as any).title);
       const updated = await prisma.tripWeeklyTranche.update({
