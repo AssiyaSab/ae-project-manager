@@ -1313,125 +1313,120 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
   // Helper status badge renderer
   const renderStatusBadge = (status: string, purchase?: any) => {
     let text = status;
-    let bg = 'rgba(255, 255, 255, 0.1)';
-    let color = '#fff';
+    let dotColor = '#64748b';
 
     switch (status) {
       case 'PENDING_DEPARTMENT_HEAD': {
         const dLabel = purchase?.department === 'KIPIA' ? 'КИПиА' : purchase?.department === 'ELECTRIC' ? 'Электрика' : 'Напр.';
         text = `1. ОЖИДАЕТ РУК. НАПРАВЛЕНИЯ (${dLabel.toUpperCase()})`;
-        bg = 'rgba(234, 179, 8, 0.2)';
-        color = '#facc15';
+        dotColor = '#eab308';
         break;
       }
       case 'NEW':
       case 'PENDING_APPROVAL':
       case 'PENDING':
         text = '1. НОВАЯ ЗАЯВКА';
-        bg = 'rgba(245, 158, 11, 0.2)';
-        color = '#f59e0b';
+        dotColor = '#f59e0b';
         break;
       case 'IN_SUPPLY':
       case 'IN_PROCUREMENT':
         text = '2. В РАБОТЕ (СНАБЖЕНИЕ)';
-        bg = 'rgba(59, 130, 246, 0.2)';
-        color = '#3b82f6';
+        dotColor = '#3b82f6';
         break;
       case 'PENDING_PAYMENT_APPROVAL':
         text = '3. СЧЕТ ГОТОВ (ЖДЕТ ДИРЕКТОРА)';
-        bg = 'rgba(168, 85, 247, 0.2)';
-        color = '#c084fc';
+        dotColor = '#a855f7';
         break;
       case 'APPROVED_FOR_PAYMENT':
       case 'APPROVED':
         text = '4. НА ОПЛАТЕ';
-        bg = 'rgba(249, 115, 22, 0.2)';
-        color = '#fb923c';
+        dotColor = '#f97316';
         break;
       case 'PAID_AND_ORDERED':
       case 'PAID':
         text = '5. ОПЛАЧЕНО';
-        bg = 'rgba(16, 185, 129, 0.2)';
-        color = '#10b981';
+        dotColor = '#10b981';
         break;
       case 'IN_PRODUCTION':
         text = '🏭 ИЗГОТОВЛЕНИЕ';
-        bg = 'rgba(245, 158, 11, 0.2)';
-        color = '#fbbf24';
+        dotColor = '#f59e0b';
         break;
       case 'ON_ORDER':
         text = '⚙️ В РАБОТЕ (ПОД ЗАКАЗ)';
-        bg = 'rgba(168, 85, 247, 0.2)';
-        color = '#c084fc';
+        dotColor = '#a855f7';
         break;
       case 'AWAITING_ACT':
         text = '5. ОПЛАЧЕНО / ОЖИДАЕТ АВР';
-        bg = 'rgba(245, 158, 11, 0.22)';
-        color = '#fbbf24';
+        dotColor = '#f59e0b';
         break;
       case 'COMPLETED':
         text = purchase?.isReimbursement ? '✅ ВОЗМЕЩЕНО СОТРУДНИКУ' : '✅ ПРИНЯТО ПО АВР';
-        bg = 'rgba(16, 185, 129, 0.22)';
-        color = '#34d399';
+        dotColor = '#10b981';
         break;
       case 'POA_ISSUED':
         text = '5. ДОВЕРЕННОСТЬ Д-1 ВЫДАНА';
-        bg = 'rgba(139, 92, 246, 0.2)';
-        color = '#a78bfa';
+        dotColor = '#8b5cf6';
         break;
       case 'IN_TRANSIT':
         text = '6. В ПУТИ';
-        bg = 'rgba(59, 130, 246, 0.2)';
-        color = '#60a5fa';
+        dotColor = '#3b82f6';
         break;
       case 'PARTIALLY_DELIVERED':
         text = '6. ЧАСТИЧНО НА СКЛАДЕ';
-        bg = 'rgba(245, 158, 11, 0.2)';
-        color = '#fbbf24';
+        dotColor = '#f59e0b';
         break;
       case 'DELIVERED':
         text = '7. ПРИНЯТО НА СКЛАД';
-        bg = 'rgba(20, 184, 166, 0.2)';
-        color = '#2dd4bf';
+        dotColor = '#14b8a6';
         break;
       case 'RECEIVED_PENDING_DOCS':
         text = '📦 ПРИНЯТ (ЖДЁТ НАКЛАДНУЮ)';
-        bg = 'rgba(245, 158, 11, 0.22)';
-        color = '#fbbf24';
+        dotColor = '#f59e0b';
         break;
       case 'PENDING_EXPENSE':
         text = 'ПОДОТЧЕТ (ЖДЕТ ДИРЕКТОРА)';
-        bg = 'rgba(245, 158, 11, 0.2)';
-        color = '#f59e0b';
+        dotColor = '#f59e0b';
         break;
       case 'APPROVED_EXPENSE':
         text = 'ПОДОТЧЕТ (К ВЫПЛАТЕ)';
-        bg = 'rgba(249, 115, 22, 0.2)';
-        color = '#fb923c';
+        dotColor = '#f97316';
         break;
       case 'PAID_EXPENSE':
         text = 'ПОДОТЧЕТ ВЫПЛАЧЕН';
-        bg = 'rgba(16, 185, 129, 0.2)';
-        color = '#10b981';
+        dotColor = '#10b981';
         break;
       case 'REJECTED':
         text = 'ОТКЛОНЕНО';
-        bg = 'rgba(239, 68, 68, 0.2)';
-        color = '#ef4444';
+        dotColor = '#ef4444';
         break;
     }
 
     return (
-      <span style={{ 
-        padding: '5px 10px', 
-        borderRadius: '6px', 
-        fontSize: '0.75rem', 
-        fontWeight: 'bold', 
-        background: bg, 
-        color, 
-        display: 'inline-block',
-        whiteSpace: 'nowrap'
-      }}>
+      <span
+        style={{
+          padding: '4px 10px',
+          borderRadius: '9999px',
+          fontSize: '0.72rem',
+          fontWeight: 600,
+          background: 'var(--bg-input)',
+          color: 'var(--text-primary)',
+          border: '1px solid var(--border-color)',
+          display: 'inline-flex',
+          alignItems: 'center',
+          gap: '6px',
+          whiteSpace: 'nowrap',
+        }}
+      >
+        <span
+          style={{
+            width: '7px',
+            height: '7px',
+            borderRadius: '50%',
+            background: dotColor,
+            flexShrink: 0,
+            display: 'inline-block',
+          }}
+        />
         {text}
       </span>
     );
@@ -1542,15 +1537,15 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
               type="button"
               onClick={() => setShowCreateModal(true)}
               style={{
-                padding: '9px 18px',
-                borderRadius: '8px',
+                padding: '10px 18px',
+                borderRadius: '12px',
                 border: 'none',
                 cursor: 'pointer',
                 fontWeight: 700,
                 fontSize: '0.88rem',
-                background: 'linear-gradient(135deg, #3b82f6 0%, #2563eb 100%)',
-                color: '#fff',
-                boxShadow: '0 2px 10px rgba(59, 130, 246, 0.35)',
+                background: '#111827',
+                color: '#ffffff',
+                boxShadow: '0 2px 8px rgba(15, 23, 42, 0.16)',
                 display: 'inline-flex',
                 alignItems: 'center',
                 gap: '6px',
@@ -1563,82 +1558,72 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
 
         {/* CREATE FORM MODAL (hidden by default; ASSEMBLER uses Telegram) */}
         {role === 'ASSEMBLER' ? (
-          <div style={{ padding: '10px 14px', borderRadius: '8px', background: 'rgba(56, 189, 248, 0.08)', border: '1px solid rgba(56, 189, 248, 0.25)', fontSize: '0.83rem', color: 'var(--text-secondary)', marginBottom: '8px' }}>
+          <div style={{ padding: '10px 14px', borderRadius: '10px', background: 'var(--bg-input)', border: '1px solid var(--border-color)', fontSize: '0.83rem', color: 'var(--text-secondary)', marginBottom: '8px' }}>
             ℹ️ Подача новых заявок для сборщиков выполняется через <strong>Telegram-бот</strong>. Здесь вы можете отслеживать статусы своих заявок, принимать ТМЦ по доверенности Д-1 и закрывать услуги по АВР.
           </div>
         ) : showCreateModal ? (
           <div
             onClick={(e) => { if (e.target === e.currentTarget) setShowCreateModal(false); }}
-            style={{
-              position: 'fixed',
-              inset: 0,
-              background: 'rgba(0, 0, 0, 0.78)',
-              display: 'flex',
-              justifyContent: 'center',
-              alignItems: 'center',
-              zIndex: 1000,
-              padding: '16px',
-            }}
+            className="fixed inset-0 z-[1000] bg-black/60 backdrop-blur-xs flex items-end md:items-center justify-center p-0 md:p-4"
           >
             <div
-              className="form-card"
+              className="form-card bottom-sheet-modal w-full md:max-w-3xl max-h-[92dvh] rounded-t-3xl md:rounded-2xl flex flex-col overflow-hidden !p-0"
               style={{
-                width: 'min(920px, 100%)',
-                maxHeight: '92vh',
-                overflowY: 'auto',
-                background: '#151b26',
-                border: '1px solid rgba(255,255,255,0.12)',
-                borderRadius: '12px',
-                padding: '18px 20px',
+                background: 'var(--bg-card)',
+                border: '1px solid var(--border-color)',
               }}
             >
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '12px', marginBottom: '12px', flexWrap: 'wrap' }}>
-                <h3 style={{ margin: 0, fontSize: '1.05rem' }}>➕ Новая заявка на закупку ТМЦ / Услуги</h3>
+              <div className="flex items-center justify-between gap-3 px-5 py-4 border-b border-slate-200 dark:border-slate-800 shrink-0">
+                <h3 className="m-0 text-base md:text-lg font-bold">➕ Новая заявка на закупку ТМЦ / Услуги</h3>
                 <button
                   type="button"
                   onClick={() => setShowCreateModal(false)}
                   className="inline-btn"
-                  style={{ background: 'rgba(255,255,255,0.08)', color: 'var(--text-primary)', padding: '5px 12px', fontSize: '0.82rem' }}
+                  style={{ background: 'var(--bg-input)', color: 'var(--text-primary)', border: '1px solid var(--border-color)', padding: '6px 12px', fontSize: '0.82rem', borderRadius: '10px' }}
                 >
                   ✕ Закрыть
                 </button>
               </div>
 
-              {/* TYPE TOGGLE BUTTONS */}
-              <div style={{ display: 'flex', background: 'rgba(255,255,255,0.05)', borderRadius: '8px', padding: '4px', gap: '4px', marginBottom: '12px', flexWrap: 'wrap' }}>
+              <div className="flex-1 overflow-y-auto px-5 py-4">
+              {/* UNIFIED SEGMENTED CONTROL */}
+              <div className="grid grid-cols-3 gap-1.5 p-1 rounded-xl bg-slate-100 dark:bg-slate-800 mb-4">
                 <button
                   type="button"
-                  onClick={() => setPurchaseType('INVOICE')}
-                  style={{
-                    flex: '1 1 220px',
-                    padding: '8px 14px',
-                    borderRadius: '6px',
-                    border: 'none',
-                    cursor: 'pointer',
-                    fontWeight: 600,
-                    fontSize: '0.84rem',
-                    background: purchaseType === 'INVOICE' ? '#3b82f6' : 'transparent',
-                    color: purchaseType === 'INVOICE' ? '#fff' : 'var(--text-muted)'
-                  }}
+                  onClick={() => { setPurchaseType('INVOICE'); setIsReimbursement(false); }}
+                  className={`py-2 px-2.5 rounded-lg text-xs font-semibold transition ${
+                    purchaseType === 'INVOICE' && !isReimbursement
+                      ? 'bg-slate-900 text-white shadow-xs'
+                      : 'text-slate-600 dark:text-slate-300'
+                  }`}
                 >
-                  🏢 Безналичный счет на ТОО (Снабжение)
+                  🏢 Безнал (Счет)
                 </button>
                 <button
                   type="button"
-                  onClick={() => setPurchaseType('EXPENSE')}
-                  style={{
-                    flex: '1 1 220px',
-                    padding: '8px 14px',
-                    borderRadius: '6px',
-                    border: 'none',
-                    cursor: 'pointer',
-                    fontWeight: 600,
-                    fontSize: '0.84rem',
-                    background: purchaseType === 'EXPENSE' ? '#f59e0b' : 'transparent',
-                    color: purchaseType === 'EXPENSE' ? '#fff' : 'var(--text-muted)'
-                  }}
+                  onClick={() => { setPurchaseType('EXPENSE'); setIsReimbursement(false); }}
+                  className={`py-2 px-2.5 rounded-lg text-xs font-semibold transition ${
+                    purchaseType === 'EXPENSE' && !isReimbursement
+                      ? 'bg-slate-900 text-white shadow-xs'
+                      : 'text-slate-600 dark:text-slate-300'
+                  }`}
                 >
-                  🧾 Срочный подотчет (Чек/наличные)
+                  🧾 Подотчет
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsReimbursement(true);
+                    setPurchaseType('INVOICE');
+                    setDirectToDirector(false);
+                  }}
+                  className={`py-2 px-2.5 rounded-lg text-xs font-semibold transition ${
+                    isReimbursement
+                      ? 'bg-slate-900 text-white shadow-xs'
+                      : 'text-slate-600 dark:text-slate-300'
+                  }`}
+                >
+                  💳 За свой счет
                 </button>
               </div>
 
@@ -1647,44 +1632,8 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
           onKeyDown={(e) => {
             if (e.key === 'Enter' && isSubmittingRef.current) e.preventDefault();
           }}
-          style={{ display: 'flex', gap: '12px', flexWrap: 'wrap', padding: '16px', background: 'rgba(255,255,255,0.02)', borderRadius: '10px', border: '1px solid rgba(255,255,255,0.05)' }}
+          style={{ display: 'flex', gap: '12px', flexWrap: 'wrap' }}
         >
-          {/* Переключатель режима: Обычная заявка vs Куплено за свой счет */}
-          <div style={{ flex: '1 1 100%', display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center', paddingBottom: '8px', borderBottom: '1px solid rgba(255,255,255,0.06)' }}>
-            <span style={{ fontSize: '0.8rem', color: 'var(--text-muted)', fontWeight: 600 }}>Режим заявки:</span>
-            <button
-              type="button"
-              onClick={() => setIsReimbursement(false)}
-              className="inline-btn"
-              style={{
-                padding: '6px 12px',
-                fontSize: '0.8rem',
-                fontWeight: 600,
-                background: !isReimbursement ? '#3b82f6' : 'rgba(255,255,255,0.06)',
-                color: '#fff',
-              }}
-            >
-              🛒 Обычная заявка на закупку
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setIsReimbursement(true);
-                setPurchaseType('INVOICE');
-                setDirectToDirector(false);
-              }}
-              className="inline-btn"
-              style={{
-                padding: '6px 12px',
-                fontSize: '0.8rem',
-                fontWeight: 600,
-                background: isReimbursement ? '#10b981' : 'rgba(255,255,255,0.06)',
-                color: '#fff',
-              }}
-            >
-              💳 Куплено за свой счет в командировке (Возмещение на счет)
-            </button>
-          </div>
           <div style={{ flex: '2 1 300px' }}>
             <label style={{ display: 'block', fontSize: '0.8rem', color: 'var(--text-muted)', marginBottom: '5px' }}>
               {purchaseType === 'INVOICE' ? 'Потребность / Спецификация оборудования' : 'Назначение платежа / Купленные расходники'} *
@@ -2075,29 +2024,7 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
             </div>
           )}
 
-          <div style={{ flex: '0 1 220px', display: 'flex', alignItems: 'flex-start', marginTop: '22px' }}>
-            <button 
-              className="btn-submit" 
-              type="submit" 
-              disabled={isSubmitting || isUploadingReceipt || (isReimbursement && receiptFiles.length === 0)}
-              style={{ 
-                width: '100%', 
-                height: '42px', 
-                background: (isSubmitting || isUploadingReceipt || (isReimbursement && receiptFiles.length === 0))
-                  ? '#475569'
-                  : (isReimbursement ? '#10b981' : (purchaseType === 'INVOICE' ? '#3b82f6' : '#f59e0b')), 
-                color: '#fff', 
-                fontWeight: 600,
-                cursor: (isSubmitting || isUploadingReceipt || (isReimbursement && receiptFiles.length === 0)) ? 'not-allowed' : 'pointer'
-              }}
-            >
-              {isSubmitting
-                ? '⏳ Создаём заявку...'
-                : isReimbursement
-                  ? '💳 Отправить заявку на возмещение'
-                  : (purchaseType === 'INVOICE' ? '🚀 В работу' : '💰 На подотчет')}
-            </button>
-          </div>
+
 
           {/* Interactive table of PurchaseItem */}
           {purchaseType === 'INVOICE' && (
@@ -2385,7 +2312,38 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
               )}
             </div>
           )}
+          {/* Sticky Bottom Submit Footer */}
+          <div className="sticky bottom-0 z-10 w-full bg-white dark:bg-slate-900 border-t border-slate-200 dark:border-slate-800 pt-3 pb-1 mt-2 flex items-center justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => setShowCreateModal(false)}
+              className="px-4 py-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 text-sm font-semibold border border-slate-200 dark:border-slate-700"
+            >
+              Отмена
+            </button>
+            <button 
+              className="btn-submit !w-auto px-6 rounded-xl" 
+              type="submit" 
+              disabled={isSubmitting || isUploadingReceipt || (isReimbursement && receiptFiles.length === 0)}
+              style={{ 
+                height: '42px', 
+                background: (isSubmitting || isUploadingReceipt || (isReimbursement && receiptFiles.length === 0))
+                  ? '#94a3b8'
+                  : '#111827', 
+                color: '#fff', 
+                fontWeight: 700,
+                cursor: (isSubmitting || isUploadingReceipt || (isReimbursement && receiptFiles.length === 0)) ? 'not-allowed' : 'pointer'
+              }}
+            >
+              {isSubmitting
+                ? '⏳ Создаём заявку...'
+                : isReimbursement
+                  ? '💳 Отправить на возмещение'
+                  : (purchaseType === 'INVOICE' ? '🚀 В работу' : '💰 На подотчет')}
+            </button>
+          </div>
         </form>
+              </div>
             </div>
           </div>
         ) : null}
@@ -2520,7 +2478,7 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
                 <button
                   onClick={() => setStatusFilter('SUPPLY_ALL')}
                   className="inline-btn"
-                  style={{ background: statusFilter === 'SUPPLY_ALL' ? '#0ea5e9' : 'rgba(14, 165, 233, 0.14)', color: '#fff', fontWeight: 700, fontSize: '0.76rem', padding: '5px 10px' }}
+                  style={{ background: statusFilter === 'SUPPLY_ALL' ? '#111827' : 'var(--bg-input)', color: statusFilter === 'SUPPLY_ALL' ? '#fff' : 'var(--text-primary)', border: '1px solid var(--border-color)', borderRadius: '10px', fontWeight: 600, fontSize: '0.76rem', padding: '5px 10px' }}
                 >
                   📦 К исполнению ({cSupplyTodo})
                 </button>
@@ -2529,7 +2487,7 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
               <button
                 onClick={() => setStatusFilter('ALL')}
                 className="inline-btn"
-                style={{ background: statusFilter === 'ALL' ? '#3b82f6' : 'rgba(255,255,255,0.05)', color: '#fff', fontSize: '0.76rem', padding: '5px 10px' }}
+                style={{ background: statusFilter === 'ALL' ? '#111827' : 'var(--bg-input)', color: statusFilter === 'ALL' ? '#fff' : 'var(--text-primary)', border: '1px solid var(--border-color)', borderRadius: '10px', fontSize: '0.76rem', padding: '5px 10px' }}
               >
                 Все ({purchases.length})
               </button>
@@ -2537,7 +2495,7 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
               <button
                 onClick={() => setStatusFilter('PENDING_GIP')}
                 className="inline-btn"
-                style={{ background: statusFilter === 'PENDING_GIP' ? '#f59e0b' : 'rgba(255,255,255,0.05)', color: '#fff', fontSize: '0.76rem', padding: '5px 10px' }}
+                style={{ background: statusFilter === 'PENDING_GIP' ? '#111827' : 'var(--bg-input)', color: statusFilter === 'PENDING_GIP' ? '#fff' : 'var(--text-primary)', border: '1px solid var(--border-color)', borderRadius: '10px', fontSize: '0.76rem', padding: '5px 10px' }}
               >
                 ⏳ Ждут Директора ({cPendingGip})
               </button>
@@ -2545,7 +2503,7 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
               <button
                 onClick={() => setStatusFilter('SUPPLY')}
                 className="inline-btn"
-                style={{ background: statusFilter === 'SUPPLY' ? '#3b82f6' : 'rgba(255,255,255,0.05)', color: '#fff', fontSize: '0.76rem', padding: '5px 10px' }}
+                style={{ background: statusFilter === 'SUPPLY' ? '#111827' : 'var(--bg-input)', color: statusFilter === 'SUPPLY' ? '#fff' : 'var(--text-primary)', border: '1px solid var(--border-color)', borderRadius: '10px', fontSize: '0.76rem', padding: '5px 10px' }}
               >
                 📦 В снабжении ({cInSupply})
               </button>
@@ -2553,7 +2511,7 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
               <button
                 onClick={() => setStatusFilter('GIP_INVOICE')}
                 className="inline-btn"
-                style={{ background: statusFilter === 'GIP_INVOICE' ? '#a855f7' : 'rgba(255,255,255,0.05)', color: '#fff', fontSize: '0.76rem', padding: '5px 10px' }}
+                style={{ background: statusFilter === 'GIP_INVOICE' ? '#111827' : 'var(--bg-input)', color: statusFilter === 'GIP_INVOICE' ? '#fff' : 'var(--text-primary)', border: '1px solid var(--border-color)', borderRadius: '10px', fontSize: '0.76rem', padding: '5px 10px' }}
               >
                 📑 Утверждение счета ({cGipInvoice})
               </button>
@@ -2561,7 +2519,7 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
               <button
                 onClick={() => setStatusFilter('ACCOUNTANT')}
                 className="inline-btn"
-                style={{ background: statusFilter === 'ACCOUNTANT' ? '#f97316' : 'rgba(255,255,255,0.05)', color: '#fff', fontSize: '0.76rem', padding: '5px 10px' }}
+                style={{ background: statusFilter === 'ACCOUNTANT' ? '#111827' : 'var(--bg-input)', color: statusFilter === 'ACCOUNTANT' ? '#fff' : 'var(--text-primary)', border: '1px solid var(--border-color)', borderRadius: '10px', fontSize: '0.76rem', padding: '5px 10px' }}
               >
                 💳 На оплате ({cAccountant})
               </button>
@@ -2569,7 +2527,7 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
               <button
                 onClick={() => setStatusFilter('POA_ISSUED')}
                 className="inline-btn"
-                style={{ background: statusFilter === 'POA_ISSUED' ? '#8b5cf6' : 'rgba(255,255,255,0.05)', color: '#fff', fontSize: '0.76rem', padding: '5px 10px' }}
+                style={{ background: statusFilter === 'POA_ISSUED' ? '#111827' : 'var(--bg-input)', color: statusFilter === 'POA_ISSUED' ? '#fff' : 'var(--text-primary)', border: '1px solid var(--border-color)', borderRadius: '10px', fontSize: '0.76rem', padding: '5px 10px' }}
               >
                 📜 Д-1 ({cPoa})
               </button>
@@ -2577,7 +2535,7 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
               <button
                 onClick={() => setStatusFilter('IN_TRANSIT')}
                 className="inline-btn"
-                style={{ background: statusFilter === 'IN_TRANSIT' ? '#3b82f6' : 'rgba(255,255,255,0.05)', color: '#fff', fontSize: '0.76rem', padding: '5px 10px' }}
+                style={{ background: statusFilter === 'IN_TRANSIT' ? '#111827' : 'var(--bg-input)', color: statusFilter === 'IN_TRANSIT' ? '#fff' : 'var(--text-primary)', border: '1px solid var(--border-color)', borderRadius: '10px', fontSize: '0.76rem', padding: '5px 10px' }}
               >
                 🚚 В пути ({cInTransit})
               </button>
@@ -2586,7 +2544,7 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
                 <button
                   onClick={() => setStatusFilter('RECEIVED_PENDING_DOCS')}
                   className="inline-btn"
-                  style={{ background: statusFilter === 'RECEIVED_PENDING_DOCS' ? '#f59e0b' : 'rgba(245, 158, 11, 0.14)', color: '#fff', fontSize: '0.76rem', padding: '5px 10px', fontWeight: 600 }}
+                  style={{ background: statusFilter === 'RECEIVED_PENDING_DOCS' ? '#111827' : 'var(--bg-input)', color: statusFilter === 'RECEIVED_PENDING_DOCS' ? '#fff' : 'var(--text-primary)', border: '1px solid var(--border-color)', borderRadius: '10px', fontSize: '0.76rem', padding: '5px 10px', fontWeight: 600 }}
                 >
                   📑 Ожидают накладную ({cPendingDocs})
                 </button>
@@ -2595,7 +2553,7 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
               <button
                 onClick={() => setStatusFilter('DELIVERED')}
                 className="inline-btn"
-                style={{ background: statusFilter === 'DELIVERED' ? '#14b8a6' : 'rgba(255,255,255,0.05)', color: '#fff', fontSize: '0.76rem', padding: '5px 10px' }}
+                style={{ background: statusFilter === 'DELIVERED' ? '#111827' : 'var(--bg-input)', color: statusFilter === 'DELIVERED' ? '#fff' : 'var(--text-primary)', border: '1px solid var(--border-color)', borderRadius: '10px', fontSize: '0.76rem', padding: '5px 10px' }}
               >
                 ✅ На складе ({cDelivered})
               </button>
@@ -2604,7 +2562,7 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
                 type="button"
                 onClick={() => { setShowFullArchive((v) => !v); setPage(1); }}
                 className="inline-btn"
-                style={{ background: showFullArchive ? '#475569' : 'rgba(255,255,255,0.05)', color: '#cbd5e1', fontSize: '0.76rem', padding: '5px 10px' }}
+                style={{ background: showFullArchive ? '#111827' : 'var(--bg-input)', color: showFullArchive ? '#fff' : 'var(--text-primary)', border: '1px solid var(--border-color)', borderRadius: '10px', fontSize: '0.76rem', padding: '5px 10px' }}
                 title="По умолчанию загружаются активные заявки и закрытые за последние 30 дней"
               >
                 {showFullArchive ? '📦 Скрыть старый архив' : '📦 Показать весь архив'}
@@ -2659,8 +2617,51 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
           />
         </div>
 
-        {/* PURCHASES TABLE */}
-        <div style={{ overflowX: 'auto', marginTop: '10px' }}>
+        {/* MOBILE BANK-STYLE PURCHASE CARDS */}
+        <div className="md:hidden flex flex-col gap-3 mt-3">
+          {filteredPurchases.map((p) => {
+            const totalSum = (p.invoices && p.invoices.length > 0)
+              ? p.invoices.reduce((s: number, inv: any) => s + (Number(inv.amount) || 0), 0)
+              : (Number(p.amount) || 0);
+            return (
+              <div
+                key={`mob-${p.id}`}
+                className="bg-white dark:bg-slate-800 rounded-2xl border border-slate-200/80 dark:border-slate-700 p-4 shadow-xs flex flex-col gap-2.5"
+              >
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <span className="text-xs text-slate-500 font-medium">
+                    {formatDate(p.createdAt)} · {p.type === 'EXPENSE' ? '🧾 Подотчет' : '🏢 Безнал'}
+                  </span>
+                  {renderStatusBadge(p.status, p)}
+                </div>
+                <div className="text-sm font-bold text-slate-900 dark:text-white leading-snug">
+                  {p.title || 'Без названия'}
+                </div>
+                <div className="text-xs text-slate-500 flex flex-col gap-0.5">
+                  {p.project?.name && <span>📁 {p.project.name}</span>}
+                  {p.supplierName && <span>🏭 {p.supplierName}</span>}
+                  <span>👤 {p.requester?.name || 'Администрация'}</span>
+                </div>
+                <div className="flex items-center justify-between pt-2 border-t border-slate-100 dark:border-slate-700">
+                  <span className="text-base font-extrabold text-slate-900 dark:text-white tabular-nums">
+                    {totalSum > 0 ? `${totalSum.toLocaleString('ru-RU')} ₸` : 'Сумма не указана'}
+                  </span>
+                  <span className="text-[11px] font-semibold text-slate-500 px-2 py-1 rounded-lg bg-slate-100 dark:bg-slate-700">
+                    {p.discipline === 'KIP' ? '🎛️ КИПиА' : p.discipline === 'ELECTRO' ? '⚡ Электрика' : '📦 Общее'}
+                  </span>
+                </div>
+              </div>
+            );
+          })}
+          {filteredPurchases.length === 0 && (
+            <div className="py-8 text-center text-sm text-slate-500 bg-white dark:bg-slate-800 rounded-2xl border border-slate-200 dark:border-slate-700">
+              Заявок в этой категории не найдено.
+            </div>
+          )}
+        </div>
+
+        {/* PURCHASES TABLE (DESKTOP) */}
+        <div className="hidden md:block" style={{ overflowX: 'auto', marginTop: '10px' }}>
           <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.88rem' }}>
             <thead>
               <tr style={{ borderBottom: '1px solid var(--border-color)', color: 'var(--text-muted)' }}>

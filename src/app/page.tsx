@@ -1445,18 +1445,7 @@ export default function Home() {
     <div className="app-container">
       {/* 1. GIP Dashboard Panel */}
       <div className="dashboard-panel">
-        <header className="dashboard-header" style={{ flexWrap: 'wrap', gap: '12px' }}>
-          <div style={{ display: 'flex', alignItems: 'center', height: '40px', flexShrink: 0 }}>
-            <img 
-              src="/logo.png" 
-              alt="АзияЭнергоАвтоматика" 
-              style={{ 
-                maxHeight: '100%', 
-                width: 'auto', 
-                objectFit: 'contain'
-              }} 
-            />
-          </div>
+        <header className="dashboard-header !p-0 md:!px-6 md:!py-3">
           {(() => {
             const role = currentUser?.role;
             const navItems: { id: typeof activeTab; label: string; refresh?: boolean }[] = [];
@@ -1483,176 +1472,325 @@ export default function Home() {
               navItems.push({ id: 'admin', label: '⚙️ Админка', refresh: true });
             }
 
-            const activeItem = navItems.find((it) => it.id === activeTab) || navItems[0];
             const selectTab = (item: { id: typeof activeTab; refresh?: boolean }) => {
               setActiveTab(item.id);
               setMobileMenuOpen(false);
               if (item.refresh) refreshData();
             };
 
+            const firstName = currentUser?.name ? currentUser.name.split(' ')[0] : 'Коллега';
+            const headerBtnStyle: React.CSSProperties = {
+              background: theme === 'dark' ? '#334155' : '#F1F5F9',
+              color: theme === 'dark' ? '#F8FAFC' : '#1E293B',
+              border: theme === 'dark' ? '1px solid #475569' : '1px solid #E2E8F0',
+              padding: '6px 12px',
+              borderRadius: '10px',
+              fontSize: '12px',
+              cursor: 'pointer',
+              fontWeight: 600,
+              flexShrink: 0,
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '6px',
+            };
+
             return (
               <>
-                <nav className="dashboard-nav" style={{ flexWrap: 'wrap', flex: '1 1 auto' }}>
-                  {navItems.map((item) => (
-                    <button
-                      key={item.id}
-                      className={`nav-btn ${activeTab === item.id ? 'active' : ''}`}
-                      onClick={() => selectTab(item)}
-                    >
-                      {item.label}
-                    </button>
-                  ))}
-                </nav>
+                {/* Desktop Header */}
+                <div className="hidden md:flex w-full items-center justify-between gap-4">
+                  <div className="flex items-center gap-3 shrink-0">
+                    <img
+                      src="/logo.png"
+                      alt="АзияЭнергоАвтоматика"
+                      className="h-8 w-auto object-contain"
+                    />
+                  </div>
 
-                <div className="mobile-nav-wrapper">
-                  <button
-                    type="button"
-                    className="mobile-menu-toggle"
-                    onClick={() => setMobileMenuOpen((v) => !v)}
-                  >
-                    <span>☰ {activeItem?.label || 'Меню разделов'}</span>
-                    <span>{mobileMenuOpen ? '▲' : '▼'}</span>
-                  </button>
-                  {mobileMenuOpen && (
-                    <div className="mobile-nav-dropdown">
-                      {navItems.map((item) => (
+                  <nav className="dashboard-nav flex-1 flex items-center gap-1.5 flex-wrap">
+                    {navItems.map((item) => (
+                      <button
+                        key={item.id}
+                        className={`nav-btn ${activeTab === item.id ? 'active' : ''}`}
+                        onClick={() => selectTab(item)}
+                      >
+                        {item.label}
+                      </button>
+                    ))}
+                  </nav>
+
+                  {currentUser && (
+                    <div className="flex items-center gap-2 shrink-0 whitespace-nowrap text-[13px]">
+                      {(currentUser.role === 'CHIEF_ACCOUNTANT' || currentUser.role === 'WAREHOUSE' || activeNotificationCount > 0) && (
                         <button
-                          key={item.id}
                           type="button"
-                          className={`mobile-nav-item ${activeTab === item.id ? 'active' : ''}`}
-                          onClick={() => selectTab(item)}
+                          onClick={() => {
+                            setActiveTab(
+                              currentUser.role === 'CHIEF_ACCOUNTANT'
+                                ? 'accounting'
+                                : currentUser.role === 'WAREHOUSE'
+                                  ? 'purchases'
+                                  : 'my-tasks'
+                            );
+                            refreshData();
+                          }}
+                          style={headerBtnStyle}
                         >
-                          {item.label}
+                          {activeNotificationCount > 0 && (
+                            <span className="w-2 h-2 rounded-full bg-emerald-500 inline-block" />
+                          )}
+                          🔔 {currentUser.role === 'CHIEF_ACCOUNTANT' ? 'Оплата' : currentUser.role === 'WAREHOUSE' ? 'К приемке' : 'Задачи'}: {activeNotificationCount}
                         </button>
-                      ))}
+                      )}
+                      {pushSupported && !pushSubscribed && (
+                        <button
+                          type="button"
+                          disabled={isSubscribingPush}
+                          onClick={handleEnablePushNotifications}
+                          title="Включить push-уведомления на телефон и компьютер"
+                          style={headerBtnStyle}
+                        >
+                          {isSubscribingPush ? '⏳...' : '🔔 Уведомления'}
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => setHelpModalOpen(true)}
+                        title="Открыть инструкцию по системе"
+                        style={headerBtnStyle}
+                      >
+                        ❓ Инструкция
+                      </button>
+                      <button
+                        type="button"
+                        onClick={toggleTheme}
+                        title={theme === 'dark' ? 'Переключить на светлую тему' : 'Переключить на тёмную тему'}
+                        style={headerBtnStyle}
+                      >
+                        {theme === 'dark' ? '☀️ Светлая' : '🌙 Тёмная'}
+                      </button>
+                      <span className="font-medium text-slate-600 dark:text-slate-300 px-1">
+                        👤 {currentUser.name}
+                      </span>
+                      <button
+                        onClick={handleLogout}
+                        style={headerBtnStyle}
+                      >
+                        Выйти 🚪
+                      </button>
                     </div>
                   )}
                 </div>
+
+                {/* Mobile Bank-Style Header */}
+                <div className="flex md:hidden w-full items-center justify-between px-4 py-3">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <img
+                      src="/logo.png"
+                      alt="АЭА"
+                      className="h-7 w-auto object-contain shrink-0"
+                    />
+                    <div className="min-w-0">
+                      <div className="text-xs text-slate-500 leading-tight">Добрый день,</div>
+                      <div className="text-sm font-bold text-slate-900 dark:text-white truncate">{firstName}</div>
+                    </div>
+                  </div>
+                  {currentUser && (
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      {(currentUser.role === 'CHIEF_ACCOUNTANT' || currentUser.role === 'WAREHOUSE' || activeNotificationCount > 0) && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setActiveTab(
+                              currentUser.role === 'CHIEF_ACCOUNTANT'
+                                ? 'accounting'
+                                : currentUser.role === 'WAREHOUSE'
+                                  ? 'purchases'
+                                  : 'my-tasks'
+                            );
+                            refreshData();
+                          }}
+                          className="relative w-9 h-9 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-slate-100 flex items-center justify-center border border-slate-200 dark:border-slate-700"
+                          title="Задачи и уведомления"
+                        >
+                          🔔
+                          {activeNotificationCount > 0 && (
+                            <span className="absolute -top-1 -right-1 min-w-[16px] h-4 px-1 rounded-full bg-slate-900 text-white text-[10px] font-bold flex items-center justify-center">
+                              {activeNotificationCount}
+                            </span>
+                          )}
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={toggleTheme}
+                        className="w-9 h-9 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-slate-100 flex items-center justify-center border border-slate-200 dark:border-slate-700"
+                        title="Тема"
+                      >
+                        {theme === 'dark' ? '☀️' : '🌙'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setHelpModalOpen(true)}
+                        className="w-9 h-9 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-slate-100 flex items-center justify-center border border-slate-200 dark:border-slate-700"
+                        title="Инструкция"
+                      >
+                        ❓
+                      </button>
+                    </div>
+                  )}
+                </div>
+
+                {/* Mobile Fixed Bottom Tab Bar */}
+                <nav className="fixed bottom-0 left-0 right-0 z-40 flex md:hidden items-center justify-around bg-white dark:bg-slate-900 border-t border-slate-200 dark:border-slate-800 px-2 py-1.5 shadow-lg">
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('dashboard')}
+                    className={`flex flex-col items-center gap-0.5 px-3 py-1 rounded-xl text-[11px] font-semibold ${activeTab === 'dashboard' ? 'text-slate-900 dark:text-white' : 'text-slate-400'}`}
+                  >
+                    <span className="text-base leading-none">🏠</span>
+                    <span>Главная</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setActiveTab('dashboard');
+                      setTimeout(() => {
+                        document.getElementById('projects-section')?.scrollIntoView({ behavior: 'smooth' });
+                      }, 80);
+                    }}
+                    className="flex flex-col items-center gap-0.5 px-3 py-1 rounded-xl text-[11px] font-semibold text-slate-500"
+                  >
+                    <span className="text-base leading-none">📁</span>
+                    <span>Проекты</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('purchases')}
+                    className={`flex flex-col items-center gap-0.5 px-3 py-1 rounded-xl text-[11px] font-semibold ${activeTab === 'purchases' ? 'text-slate-900 dark:text-white' : 'text-slate-400'}`}
+                  >
+                    <span className="text-base leading-none">🛒</span>
+                    <span>Закупки</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('trips')}
+                    className={`flex flex-col items-center gap-0.5 px-3 py-1 rounded-xl text-[11px] font-semibold ${activeTab === 'trips' ? 'text-slate-900 dark:text-white' : 'text-slate-400'}`}
+                  >
+                    <span className="text-base leading-none">✈️</span>
+                    <span>Командир.</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setMobileMenuOpen(true)}
+                    className={`flex flex-col items-center gap-0.5 px-3 py-1 rounded-xl text-[11px] font-semibold ${mobileMenuOpen ? 'text-slate-900 dark:text-white' : 'text-slate-400'}`}
+                  >
+                    <span className="text-base leading-none">☰</span>
+                    <span>Меню</span>
+                  </button>
+                </nav>
+
+                {/* Mobile All-Sections Drawer */}
+                {mobileMenuOpen && (
+                  <div
+                    className="fixed inset-0 z-50 md:hidden bg-black/50 flex items-end"
+                    onClick={() => setMobileMenuOpen(false)}
+                  >
+                    <div
+                      className="w-full bg-white dark:bg-slate-900 rounded-t-3xl p-5 max-h-[82dvh] overflow-y-auto shadow-2xl border-t border-slate-200 dark:border-slate-800"
+                      onClick={(e) => e.stopPropagation()}
+                    >
+                      <div className="w-10 h-1 bg-slate-300 dark:bg-slate-700 rounded-full mx-auto mb-4" />
+                      <div className="flex items-center justify-between mb-3">
+                        <h3 className="text-base font-bold text-slate-900 dark:text-white">Все разделы</h3>
+                        <button
+                          type="button"
+                          onClick={() => setMobileMenuOpen(false)}
+                          className="w-8 h-8 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-600 flex items-center justify-center text-sm font-bold"
+                        >
+                          ✕
+                        </button>
+                      </div>
+                      <div className="grid grid-cols-2 gap-2.5 mb-4">
+                        {navItems.map((item) => (
+                          <button
+                            key={item.id}
+                            type="button"
+                            onClick={() => selectTab(item)}
+                            className={`text-left px-3.5 py-3 rounded-xl text-sm font-semibold border transition ${
+                              activeTab === item.id
+                                ? 'bg-slate-900 text-white border-slate-900'
+                                : 'bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-slate-100 border-slate-200 dark:border-slate-700'
+                            }`}
+                          >
+                            {item.label}
+                          </button>
+                        ))}
+                      </div>
+                      {pushSupported && !pushSubscribed && (
+                        <button
+                          type="button"
+                          disabled={isSubscribingPush}
+                          onClick={handleEnablePushNotifications}
+                          className="w-full mb-2.5 py-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-slate-100 text-sm font-semibold border border-slate-200 dark:border-slate-700"
+                        >
+                          {isSubscribingPush ? '⏳ Подключение...' : '🔔 Включить push-уведомления'}
+                        </button>
+                      )}
+                      {currentUser && (
+                        <button
+                          type="button"
+                          onClick={handleLogout}
+                          className="w-full py-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-slate-100 text-sm font-semibold border border-slate-200 dark:border-slate-700"
+                        >
+                          Выйти из аккаунта 🚪
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                )}
               </>
             );
           })()}
-          
-          {currentUser && (
-            <div style={{ display: 'flex', alignItems: 'center', gap: '10px', color: 'var(--text-secondary)', fontSize: '13px', marginLeft: 'auto', flexShrink: 0, whiteSpace: 'nowrap' }}>
-              {(currentUser.role === 'CHIEF_ACCOUNTANT' || currentUser.role === 'WAREHOUSE' || activeNotificationCount > 0) && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setActiveTab(
-                      currentUser.role === 'CHIEF_ACCOUNTANT'
-                        ? 'accounting'
-                        : currentUser.role === 'WAREHOUSE'
-                          ? 'purchases'
-                          : 'my-tasks'
-                    );
-                    refreshData();
-                  }}
-                  title={
-                    currentUser.role === 'CHIEF_ACCOUNTANT'
-                      ? 'Активные задачи и счета на оплату'
-                      : currentUser.role === 'WAREHOUSE'
-                        ? 'Ожидающие приемки машины и задачи склада'
-                        : 'Активные задачи'
-                  }
-                  className={activeNotificationCount > 0 ? 'bg-emerald-500 animate-pulse text-white' : ''}
-                  style={{
-                    background: activeNotificationCount > 0 ? '#10b981' : 'rgba(255,255,255,0.08)',
-                    color: activeNotificationCount > 0 ? '#ffffff' : 'var(--text-secondary)',
-                    border: activeNotificationCount > 0 ? '1px solid #34d399' : '1px solid var(--border-color)',
-                    padding: '5px 11px',
-                    borderRadius: '6px',
-                    fontSize: '12px',
-                    cursor: 'pointer',
-                    fontWeight: 700,
-                    flexShrink: 0,
-                    boxShadow: activeNotificationCount > 0 ? '0 0 12px rgba(16, 185, 129, 0.45)' : 'none',
-                  }}
-                >
-                  🔔 {currentUser.role === 'CHIEF_ACCOUNTANT' ? 'Оплата' : currentUser.role === 'WAREHOUSE' ? 'К приемке' : 'Задачи'}: {activeNotificationCount}
-                </button>
-              )}
-              {pushSupported && !pushSubscribed && (
-                <button
-                  type="button"
-                  disabled={isSubscribingPush}
-                  onClick={handleEnablePushNotifications}
-                  title="Включить push-уведомления на телефон и компьютер"
-                  style={{
-                    background: 'rgba(245, 158, 11, 0.16)',
-                    color: '#fbbf24',
-                    border: '1px solid rgba(245, 158, 11, 0.4)',
-                    padding: '5px 10px',
-                    borderRadius: '6px',
-                    fontSize: '12px',
-                    cursor: 'pointer',
-                    fontWeight: 600,
-                    flexShrink: 0,
-                  }}
-                >
-                  {isSubscribingPush ? '⏳...' : '🔔 Включить уведомления на телефон'}
-                </button>
-              )}
-              <button
-                type="button"
-                onClick={() => setHelpModalOpen(true)}
-                title="Открыть инструкцию по системе"
-                style={{
-                  background: 'rgba(56, 189, 248, 0.14)',
-                  color: '#38bdf8',
-                  border: '1px solid rgba(56, 189, 248, 0.35)',
-                  padding: '5px 10px',
-                  borderRadius: '6px',
-                  fontSize: '12px',
-                  cursor: 'pointer',
-                  fontWeight: 600,
-                  flexShrink: 0
-                }}
-              >
-                ❓ Инструкция
-              </button>
-              <button
-                type="button"
-                onClick={toggleTheme}
-                title={theme === 'dark' ? 'Переключить на светлую тему' : 'Переключить на тёмную тему'}
-                style={{
-                  background: theme === 'dark' ? 'rgba(255,255,255,0.08)' : '#e2e8f0',
-                  color: theme === 'dark' ? '#fde047' : '#0f172a',
-                  border: '1px solid var(--border-color)',
-                  padding: '5px 10px',
-                  borderRadius: '6px',
-                  fontSize: '12px',
-                  cursor: 'pointer',
-                  fontWeight: 600,
-                  flexShrink: 0
-                }}
-              >
-                {theme === 'dark' ? '☀️ Светлая' : '🌙 Тёмная'}
-              </button>
-              <span style={{ fontWeight: 500 }}>👤 {currentUser.name} ({currentUser.role === 'ADMIN' ? 'Директор' : currentUser.role === 'MANAGER' ? 'Руководитель' : currentUser.role === 'CHIEF_ACCOUNTANT' ? 'Главный бухгалтер' : currentUser.role === 'ACCOUNTANT' ? 'Бухгалтер' : currentUser.role === 'SUPPLY' ? 'Снабжение' : currentUser.role === 'WAREHOUSE' ? 'Кладовщик' : currentUser.role === 'ENGINEER' ? 'Инженер' : 'Сборщик'})</span>
-              <button 
-                onClick={handleLogout}
-                style={{
-                  background: '#f43f5e20',
-                  color: '#fb7185',
-                  border: '1px solid #f43f5e45',
-                  padding: '5px 12px',
-                  borderRadius: '6px',
-                  fontSize: '12px',
-                  cursor: 'pointer',
-                  transition: 'all 0.2s',
-                  fontWeight: 600,
-                  flexShrink: 0
-                }}
-              >
-                Выйти 🚪
-              </button>
-            </div>
-          )}
         </header>
 
         <main className="dashboard-content">
           {activeTab === 'dashboard' && (
             <>
+              {/* Mobile Bank-Style 3x3 Quick Services Grid */}
+              <section className="md:hidden bg-white dark:bg-slate-800 rounded-2xl border border-slate-200/80 dark:border-slate-700 p-4 mb-4 shadow-sm">
+                <div className="text-xs font-semibold uppercase tracking-wider text-slate-400 mb-3">
+                  Сервисы
+                </div>
+                <div className="grid grid-cols-3 gap-2.5">
+                  {[
+                    { label: 'На подпись', icon: '✍️', badge: activeNotificationCount > 0 ? activeNotificationCount : null, action: () => setActiveTab('purchases') },
+                    { label: 'Закупки ТМЦ', icon: '🛒', action: () => setActiveTab('purchases') },
+                    { label: 'Командировки', icon: '✈️', action: () => setActiveTab('trips') },
+                    { label: 'Проекты', icon: '📁', action: () => document.getElementById('projects-section')?.scrollIntoView({ behavior: 'smooth' }) },
+                    { label: 'Задачи', icon: '📋', action: () => setActiveTab(['ENGINEER', 'ASSEMBLER', 'ACCOUNTANT', 'CHIEF_ACCOUNTANT'].includes(currentUser?.role || '') ? 'my-tasks' : 'dashboard') },
+                    { label: 'Приёмка', icon: '📦', action: () => setActiveTab('purchases') },
+                    { label: 'Накладные ЭДО', icon: '📄', action: () => setActiveTab('purchases') },
+                    { label: 'Бухгалтерия', icon: '💳', action: () => setActiveTab('accounting') },
+                    { label: 'Все разделы', icon: '☰', action: () => setMobileMenuOpen(true) },
+                  ].map((srv) => (
+                    <button
+                      key={srv.label}
+                      type="button"
+                      onClick={srv.action}
+                      className="relative flex flex-col items-center justify-center gap-1.5 py-3 px-2 rounded-xl bg-slate-100 dark:bg-slate-700/60 text-slate-800 dark:text-slate-100 active:scale-95 transition"
+                    >
+                      {srv.badge !== undefined && srv.badge !== null && (
+                        <span className="absolute top-1.5 right-1.5 min-w-[18px] h-[18px] px-1 rounded-full bg-slate-900 text-white text-[10px] font-bold flex items-center justify-center">
+                          {srv.badge}
+                        </span>
+                      )}
+                      <span className="text-xl leading-none">{srv.icon}</span>
+                      <span className="text-[11px] font-semibold text-center leading-tight">{srv.label}</span>
+                    </button>
+                  ))}
+                </div>
+              </section>
+
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px', marginBottom: '15px' }}>
                 <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
                   <button
@@ -1664,7 +1802,7 @@ export default function Home() {
                       try { localStorage.setItem('ae_dashboard_expanded_projects', JSON.stringify(next)); } catch {}
                     }}
                     className="inline-btn"
-                    style={{ background: 'rgba(255,255,255,0.06)', color: 'var(--text-primary)', border: '1px solid var(--border-color)', padding: '6px 12px', fontSize: '0.82rem', fontWeight: 600 }}
+                    style={{ background: theme === 'dark' ? '#334155' : '#F1F5F9', color: theme === 'dark' ? '#F8FAFC' : '#1E293B', border: theme === 'dark' ? '1px solid #475569' : '1px solid #E2E8F0', padding: '6px 12px', fontSize: '0.82rem', fontWeight: 600, borderRadius: '10px' }}
                   >
                     {projects.length > 0 && projects.every(p => expandedProjectIds.includes(p.id)) ? '− Свернуть все' : '+ Развернуть все'}
                   </button>
@@ -1672,20 +1810,20 @@ export default function Home() {
                 <button 
                   onClick={handleExportProjects} 
                   className="inline-btn" 
-                  style={{ background: 'var(--accent-orange)', color: '#000', borderColor: 'var(--accent-orange)', padding: '6px 12px', fontSize: '0.85rem', fontWeight: 600 }}
+                  style={{ background: theme === 'dark' ? '#334155' : '#F1F5F9', color: theme === 'dark' ? '#F8FAFC' : '#1E293B', border: theme === 'dark' ? '1px solid #475569' : '1px solid #E2E8F0', padding: '6px 12px', fontSize: '0.85rem', fontWeight: 600, borderRadius: '10px' }}
                 >
                   📥 Экспорт проектов (CSV)
                 </button>
               </div>
 
               {/* Панель фильтров задач по направлениям */}
-              <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center', marginBottom: '14px', padding: '10px 14px', borderRadius: '10px', background: 'rgba(255,255,255,0.03)', border: '1px solid var(--border-color)' }}>
+              <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center', marginBottom: '14px', padding: '10px 14px', borderRadius: '14px', background: theme === 'dark' ? '#1E293B' : '#FFFFFF', border: '1px solid var(--border-color)' }}>
                 <span style={{ fontSize: '0.8rem', color: 'var(--text-muted)', fontWeight: 600, marginRight: '4px' }}>Раздел задач:</span>
                 {[
-                  { key: 'ALL', label: `Все (${stats.activeTasks})`, color: '#334155' },
-                  { key: 'KIPIA', label: `🔧 КИПиА (${stats.activeKipiaTasks})`, color: '#0ea5e9' },
-                  { key: 'ELECTRIC', label: `⚡ Электрика (${stats.activeElectricTasks})`, color: '#f59e0b' },
-                  { key: 'GENERAL', label: `🏢 Общее (${stats.activeGeneralTasks})`, color: '#8b5cf6' },
+                  { key: 'ALL', label: `Все (${stats.activeTasks})` },
+                  { key: 'KIPIA', label: `🔧 КИПиА (${stats.activeKipiaTasks})` },
+                  { key: 'ELECTRIC', label: `⚡ Электрика (${stats.activeElectricTasks})` },
+                  { key: 'GENERAL', label: `🏢 Общее (${stats.activeGeneralTasks})` },
                 ].map((tab) => {
                   const active = taskDeptFilter === tab.key;
                   return (
@@ -1698,9 +1836,10 @@ export default function Home() {
                         padding: '5px 12px',
                         fontSize: '0.78rem',
                         fontWeight: 600,
-                        background: active ? tab.color : 'var(--bg-card)',
-                        color: active ? '#fff' : 'var(--text-primary)',
-                        border: active ? `1px solid ${tab.color}` : '1px solid var(--border-color)',
+                        borderRadius: '10px',
+                        background: active ? '#111827' : (theme === 'dark' ? '#334155' : '#F1F5F9'),
+                        color: active ? '#FFFFFF' : (theme === 'dark' ? '#F8FAFC' : '#1E293B'),
+                        border: active ? '1px solid #111827' : '1px solid #E2E8F0',
                       }}
                     >
                       {tab.label}
@@ -1733,7 +1872,7 @@ export default function Home() {
               </section>
 
               {/* Projects Grid */}
-              <section className="projects-grid">
+              <section id="projects-section" className="projects-grid">
                 {projects.map((project) => {
                   const isProjectBlocked = project.tasks.some(t => t.status === 'BLOCKED');
                   const totalSpent = project.tasks.reduce((sum, t) => sum + (t.cost || 0), 0);

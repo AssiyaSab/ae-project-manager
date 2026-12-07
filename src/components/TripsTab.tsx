@@ -891,15 +891,15 @@ export default function TripsTab({ currentUser, projects, users }: any) {
                 type="button"
                 onClick={() => setShowCreateTripModal(true)}
                 style={{
-                  padding: '8px 16px',
-                  borderRadius: '8px',
+                  padding: '9px 18px',
+                  borderRadius: '12px',
                   border: 'none',
                   cursor: 'pointer',
                   fontWeight: 700,
                   fontSize: '0.85rem',
-                  background: 'linear-gradient(135deg, #3b82f6 0%, #2563eb 100%)',
-                  color: '#fff',
-                  boxShadow: '0 2px 10px rgba(59, 130, 246, 0.35)',
+                  background: '#111827',
+                  color: '#ffffff',
+                  boxShadow: '0 2px 8px rgba(15, 23, 42, 0.16)',
                   display: 'inline-flex',
                   alignItems: 'center',
                   gap: '6px',
@@ -912,7 +912,7 @@ export default function TripsTab({ currentUser, projects, users }: any) {
               type="button"
               onClick={() => fetchData()}
               className="inline-btn"
-              style={{ fontSize: '0.8rem', padding: '6px 10px', background: 'rgba(255,255,255,0.06)', color: 'var(--text-primary)', border: '1px solid var(--border-color)', borderRadius: '8px' }}
+              style={{ fontSize: '0.8rem', padding: '6px 12px', background: 'var(--bg-input)', color: 'var(--text-primary)', border: '1px solid var(--border-color)', borderRadius: '10px', fontWeight: 600 }}
               title="Обновить список командировок"
             >
               🔄 Обновить
@@ -921,7 +921,7 @@ export default function TripsTab({ currentUser, projects, users }: any) {
               type="button"
               onClick={() => { setShowFullArchive((v) => !v); setPage(1); }}
               className="inline-btn"
-              style={{ fontSize: '0.8rem', padding: '6px 10px', background: showFullArchive ? '#475569' : 'rgba(255,255,255,0.06)', color: '#cbd5e1', border: '1px solid var(--border-color)', borderRadius: '8px' }}
+              style={{ fontSize: '0.8rem', padding: '6px 12px', background: showFullArchive ? '#111827' : 'var(--bg-input)', color: showFullArchive ? '#fff' : 'var(--text-primary)', border: '1px solid var(--border-color)', borderRadius: '10px', fontWeight: 600 }}
               title="По умолчанию загружаются активные командировки и закрытые за последние 30 дней"
             >
               {showFullArchive ? '📦 Скрыть архив' : '📦 Весь архив'}
@@ -931,7 +931,7 @@ export default function TripsTab({ currentUser, projects, users }: any) {
                 type="button"
                 onClick={() => setShowRatesModal(true)}
                 className="inline-btn"
-                style={{ fontSize: '0.8rem', padding: '6px 12px', background: 'rgba(59, 130, 246, 0.12)', color: '#60a5fa', border: '1px solid rgba(59, 130, 246, 0.3)', borderRadius: '8px' }}
+                style={{ fontSize: '0.8rem', padding: '6px 12px', background: 'var(--bg-input)', color: 'var(--text-primary)', border: '1px solid var(--border-color)', borderRadius: '10px', fontWeight: 600 }}
               >
                 ⚙️ Нормы суточных ({rates.tier3MrpRate.toLocaleString('ru-RU')} / {rates.tierSeniorRate.toLocaleString('ru-RU')} / {rates.standardRate.toLocaleString('ru-RU')} ₸)
               </button>
@@ -940,46 +940,33 @@ export default function TripsTab({ currentUser, projects, users }: any) {
         </div>
 
         {!canCreateTripInWeb ? (
-          <div style={{ marginBottom: '12px', padding: '10px 14px', borderRadius: '8px', background: 'rgba(56, 189, 248, 0.08)', border: '1px solid rgba(56, 189, 248, 0.25)', color: '#bae6fd', fontSize: '0.83rem' }}>
+          <div style={{ marginBottom: '12px', padding: '10px 14px', borderRadius: '10px', background: 'var(--bg-input)', border: '1px solid var(--border-color)', color: 'var(--text-secondary)', fontSize: '0.83rem' }}>
             ℹ️ Подача заявки на командировку для сборщиков выполняется через <strong>Telegram-бот</strong>. Здесь вы можете отслеживать статус своих поездок и скачивать оформленные документы.
           </div>
         ) : showCreateTripModal ? (
         <div
           onClick={(e) => { if (e.target === e.currentTarget) setShowCreateTripModal(false); }}
-          style={{
-            position: 'fixed',
-            inset: 0,
-            background: 'rgba(0, 0, 0, 0.78)',
-            display: 'flex',
-            justifyContent: 'center',
-            alignItems: 'center',
-            zIndex: 1000,
-            padding: '16px',
-          }}
+          className="fixed inset-0 z-[1000] bg-black/60 backdrop-blur-xs flex items-end md:items-center justify-center p-0 md:p-4"
         >
           <div
-            className="form-card"
+            className="form-card bottom-sheet-modal w-full md:max-w-3xl max-h-[92dvh] rounded-t-3xl md:rounded-2xl flex flex-col overflow-hidden !p-0"
             style={{
-              width: 'min(900px, 100%)',
-              maxHeight: '92vh',
-              overflowY: 'auto',
-              background: '#151b26',
-              border: '1px solid rgba(255,255,255,0.12)',
-              borderRadius: '12px',
-              padding: '18px 20px',
+              background: 'var(--bg-card)',
+              border: '1px solid var(--border-color)',
             }}
           >
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '12px', marginBottom: '12px', flexWrap: 'wrap' }}>
-              <h3 style={{ margin: 0, fontSize: '1.05rem' }}>✈️ Новая заявка на командировку</h3>
+            <div className="flex items-center justify-between gap-3 px-5 py-4 border-b border-slate-200 dark:border-slate-800 shrink-0">
+              <h3 className="m-0 text-base md:text-lg font-bold">✈️ Новая заявка на командировку</h3>
               <button
                 type="button"
                 onClick={() => setShowCreateTripModal(false)}
                 className="inline-btn"
-                style={{ background: 'rgba(255,255,255,0.08)', color: 'var(--text-primary)', padding: '5px 12px', fontSize: '0.82rem' }}
+                style={{ background: 'var(--bg-input)', color: 'var(--text-primary)', border: '1px solid var(--border-color)', padding: '6px 12px', fontSize: '0.82rem', borderRadius: '10px' }}
               >
                 ✕ Закрыть
               </button>
             </div>
+            <div className="flex-1 overflow-y-auto px-5 py-4">
         <form
           onSubmit={handleTripSubmit}
           onKeyDown={(e) => {
@@ -1351,15 +1338,24 @@ export default function TripsTab({ currentUser, projects, users }: any) {
             />
           </div>
 
-          <div style={{ display: 'flex', justifyContent: 'flex-end', alignItems: 'center', paddingTop: '6px', borderTop: '1px dashed var(--border-color)' }}>
+          <div className="sticky bottom-0 z-10 w-full bg-white dark:bg-slate-900 border-t border-slate-200 dark:border-slate-800 pt-3 pb-1 mt-2 flex items-center justify-end gap-2">
             <button
-              className="btn-submit"
+              type="button"
+              onClick={() => setShowCreateTripModal(false)}
+              className="px-4 py-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 text-sm font-semibold border border-slate-200 dark:border-slate-700"
+            >
+              Отмена
+            </button>
+            <button
+              className="btn-submit !w-auto px-6 rounded-xl"
               type="submit"
               disabled={isSubmittingTrip}
               style={{
                 margin: 0,
-                padding: '10px 24px',
-                opacity: isSubmittingTrip ? 0.7 : 1,
+                height: '42px',
+                background: isSubmittingTrip ? '#94a3b8' : '#111827',
+                color: '#fff',
+                fontWeight: 700,
                 cursor: isSubmittingTrip ? 'not-allowed' : 'pointer',
               }}
             >
@@ -1367,6 +1363,7 @@ export default function TripsTab({ currentUser, projects, users }: any) {
             </button>
           </div>
         </form>
+            </div>
           </div>
         </div>
         ) : null}
