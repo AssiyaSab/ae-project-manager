@@ -1434,21 +1434,21 @@ export default function TripsTab({ currentUser, projects, users }: any) {
             const displayBudget = t.totalBudget > 0 ? t.totalBudget : t.budget || 0;
             const breakdown = formatBreakdown(t);
             const deptLabel = t.department === 'KIPIA' ? 'КИПиА' : t.department === 'ELECTRIC' ? 'Электрика' : 'Общие';
-            const badgeMap: Record<string, { label: string; bg: string; color: string }> = {
-              PENDING_DEPARTMENT_HEAD: { label: `1. ОЖИДАЕТ РУК. НАПРАВЛЕНИЯ (${deptLabel.toUpperCase()})`, bg: 'rgba(234, 179, 8, 0.2)', color: '#facc15' },
-              PENDING_APPROVAL: { label: '1. ОЖИДАЕТ ДИРЕКТОРА', bg: 'rgba(245, 158, 11, 0.2)', color: '#f59e0b' },
-              PENDING_BUDGET: { label: '1. ОЖИДАЕТ ДИРЕКТОРА', bg: 'rgba(245, 158, 11, 0.2)', color: '#f59e0b' },
-              PENDING: { label: '1. ОЖИДАЕТ ДИРЕКТОРА', bg: 'rgba(245, 158, 11, 0.2)', color: '#f59e0b' },
-              APPROVED_BY_DIRECTOR: { label: '2. ОДОБРЕНО (ЖДЕТ БУХГАЛТЕРИЮ)', bg: 'rgba(168, 85, 247, 0.2)', color: '#c084fc' },
-              DOCS_READY: { label: '3. ДОКУМЕНТЫ ГОТОВЫ (К ОПЛАТЕ)', bg: 'rgba(59, 130, 246, 0.2)', color: '#60a5fa' },
-              APPROVED_FOR_PAYMENT: { label: '3. ДОКУМЕНТЫ ГОТОВЫ (К ОПЛАТЕ)', bg: 'rgba(59, 130, 246, 0.2)', color: '#60a5fa' },
-              APPROVED: { label: '3. ДОКУМЕНТЫ ГОТОВЫ (К ОПЛАТЕ)', bg: 'rgba(59, 130, 246, 0.2)', color: '#60a5fa' },
-              PAID: { label: '4. ОПЛАЧЕНО', bg: 'rgba(16, 185, 129, 0.2)', color: '#10b981' },
-              DOCS_SUBMITTED: { label: '5. ДОКУМЕНТЫ СДАНЫ', bg: 'rgba(20, 184, 166, 0.2)', color: '#2dd4bf' },
-              COMPLETED: { label: '5. ДОКУМЕНТЫ СДАНЫ', bg: 'rgba(20, 184, 166, 0.2)', color: '#2dd4bf' },
-              REJECTED: { label: 'ОТКЛОНЕНО', bg: 'rgba(239, 68, 68, 0.2)', color: '#ef4444' },
+            const badgeMap: Record<string, { label: string; dot: string }> = {
+              PENDING_DEPARTMENT_HEAD: { label: `1. Ожидает рук. (${deptLabel})`, dot: '#eab308' },
+              PENDING_APPROVAL: { label: '1. Ожидает директора', dot: '#f59e0b' },
+              PENDING_BUDGET: { label: '1. Ожидает директора', dot: '#f59e0b' },
+              PENDING: { label: '1. Ожидает директора', dot: '#f59e0b' },
+              APPROVED_BY_DIRECTOR: { label: '2. Одобрено (ждёт бухгалтерию)', dot: '#8b5cf6' },
+              DOCS_READY: { label: '3. Документы готовы (к оплате)', dot: '#3b82f6' },
+              APPROVED_FOR_PAYMENT: { label: '3. Документы готовы (к оплате)', dot: '#3b82f6' },
+              APPROVED: { label: '3. Документы готовы (к оплате)', dot: '#3b82f6' },
+              PAID: { label: '4. Оплачено', dot: '#10b981' },
+              DOCS_SUBMITTED: { label: '5. Документы сданы', dot: '#14b8a6' },
+              COMPLETED: { label: '5. Документы сданы', dot: '#14b8a6' },
+              REJECTED: { label: 'Отклонено', dot: '#ef4444' },
             };
-            const info = badgeMap[t.status] || { label: t.status, bg: 'rgba(255,255,255,0.1)', color: '#fff' };
+            const info = badgeMap[t.status] || { label: t.status, dot: '#64748b' };
 
             const timelineStages = [
               { label: 'Создана', done: true, date: t.createdAt },
@@ -1494,15 +1494,15 @@ export default function TripsTab({ currentUser, projects, users }: any) {
                         })()}
                       </span>
                       {t.allowanceMode === 'WEEKLY' && (
-                        <span style={{ fontSize: '0.7rem', padding: '2px 7px', borderRadius: '6px', background: 'rgba(168, 85, 247, 0.16)', color: '#c084fc', fontWeight: 600 }}>
+                        <span className="text-[11px] px-2 py-0.5 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700 font-semibold">
                           📅 Понедельно (1-я нед.: {Math.min(7, t.daysCount || 1)} дн. из {t.daysCount || 1} дн.)
                         </span>
                       )}
-                      <span style={{ fontSize: '0.72rem', padding: '2px 8px', borderRadius: '6px', background: t.department === 'KIPIA' ? 'rgba(14, 165, 233, 0.16)' : t.department === 'ELECTRIC' ? 'rgba(245, 158, 11, 0.16)' : 'rgba(100, 116, 139, 0.18)', color: t.department === 'KIPIA' ? '#38bdf8' : t.department === 'ELECTRIC' ? '#fbbf24' : '#cbd5e1', fontWeight: 600 }}>
+                      <span className="text-[11px] px-2 py-0.5 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700 font-semibold">
                         {t.department === 'KIPIA' ? '🔧 КИПиА' : t.department === 'ELECTRIC' ? '⚡ Электрика' : '🏢 Общие'}
                       </span>
                       {t.project?.name && (
-                        <span style={{ fontSize: '0.75rem', padding: '2px 8px', borderRadius: '6px', background: 'rgba(56, 189, 248, 0.14)', color: '#38bdf8', fontWeight: 600 }}>
+                        <span className="text-[11px] px-2 py-0.5 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700 font-semibold">
                           📁 {t.project.name}
                         </span>
                       )}
@@ -1548,7 +1548,8 @@ export default function TripsTab({ currentUser, projects, users }: any) {
                   </div>
 
                   <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: '6px' }}>
-                    <span style={{ padding: '4px 10px', borderRadius: '6px', fontSize: '0.73rem', fontWeight: 700, background: info.bg, color: info.color }}>
+                    <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-slate-100 border border-slate-200 dark:border-slate-700 whitespace-nowrap">
+                      <span className="w-2 h-2 rounded-full shrink-0" style={{ background: info.dot }} />
                       {info.label}
                     </span>
                     {!['REJECTED', 'DOCS_SUBMITTED'].includes(t.status) && (
@@ -1563,8 +1564,7 @@ export default function TripsTab({ currentUser, projects, users }: any) {
                           setAccomPaymentMode('ADVANCE');
                           setAccomVerifyError('');
                         }}
-                        className="inline-btn"
-                        style={{ background: 'rgba(245, 158, 11, 0.18)', color: '#fbbf24', border: '1px solid rgba(245, 158, 11, 0.35)', fontSize: '0.76rem', fontWeight: 600 }}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-100 border border-slate-200 dark:border-slate-700 hover:bg-slate-50 text-xs font-semibold cursor-pointer"
                       >
                         🏠 Заявка на проживание (по факту)
                       </button>
@@ -1606,8 +1606,7 @@ export default function TripsTab({ currentUser, projects, users }: any) {
                           title: `📄 Заявка на командирование #${t.id}`,
                         });
                       }}
-                      className="inline-btn"
-                      style={{ background: 'rgba(148, 163, 184, 0.2)', color: '#e2e8f0', fontSize: '0.75rem', padding: '5px 10px' }}
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 text-slate-900 dark:text-white border border-slate-200 dark:border-slate-700 text-xs font-semibold cursor-pointer"
                     >
                       📄 Заявка на командирование
                     </button>
@@ -1673,16 +1672,14 @@ export default function TripsTab({ currentUser, projects, users }: any) {
                                       <button
                                         type="button"
                                         onClick={() => generateTripPDF(partTripData)}
-                                        className="inline-btn"
-                                        style={{ background: '#3b82f6', color: '#fff', fontSize: '0.73rem', padding: '4px 9px' }}
+                                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-100 border border-slate-200 dark:border-slate-700 hover:bg-slate-50 text-xs font-semibold cursor-pointer"
                                       >
                                         📄 Приказ (PDF)
                                       </button>
                                       <button
                                         type="button"
                                         onClick={() => generateTripCertificatePDF(partTripData)}
-                                        className="inline-btn"
-                                        style={{ background: '#10b981', color: '#fff', fontSize: '0.73rem', padding: '4px 9px' }}
+                                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-100 border border-slate-200 dark:border-slate-700 hover:bg-slate-50 text-xs font-semibold cursor-pointer"
                                       >
                                         📄 Удостоверение (PDF)
                                       </button>
@@ -1691,8 +1688,7 @@ export default function TripsTab({ currentUser, projects, users }: any) {
                                     <button
                                       type="button"
                                       onClick={() => openInWorkModalForParticipant(t, pt, pIdx)}
-                                      className="inline-btn"
-                                      style={{ background: '#8b5cf6', color: '#fff', fontWeight: 600, fontSize: '0.74rem', padding: '4px 10px' }}
+                                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold cursor-pointer"
                                     >
                                       ⚙️ Принять в работу
                                     </button>
@@ -1772,10 +1768,9 @@ export default function TripsTab({ currentUser, projects, users }: any) {
                         <button
                           disabled={loadingKey === `trip_${t.id}_REJECTED`}
                           onClick={() => updateTripStatus(t.id, 'REJECTED', `trip_${t.id}_REJECTED`)}
-                          className="inline-btn"
-                          style={{ background: 'rgba(239, 68, 68, 0.14)', color: '#ef4444' }}
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 text-rose-600 border border-slate-200 dark:border-slate-700 hover:bg-rose-50 text-xs font-semibold cursor-pointer"
                         >
-                          {loadingKey === `trip_${t.id}_REJECTED` ? '⏳...' : '❌ Отклонить'}
+                          {loadingKey === `trip_${t.id}_REJECTED` ? '⏳...' : '✕ Отклонить'}
                         </button>
                       </>
                     )}
@@ -1790,8 +1785,7 @@ export default function TripsTab({ currentUser, projects, users }: any) {
                         <button
                           disabled={isL}
                           onClick={() => updateTripStatus(t.id, 'PAID', k)}
-                          className="inline-btn"
-                          style={{ background: '#10b981', color: '#fff', fontWeight: 600, opacity: isL ? 0.7 : 1 }}
+                          className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold cursor-pointer disabled:opacity-60"
                         >
                           {isL ? '⏳ Сохранение...' : isC ? '✅ Подтверждено' : '💳 Подтвердить оплату'}
                         </button>
@@ -1808,8 +1802,7 @@ export default function TripsTab({ currentUser, projects, users }: any) {
                           setAdvSubAccom(Boolean(t.submittedAccommodation));
                           setAdvFileUrl(t.advanceReportFileUrl || '');
                         }}
-                        className="inline-btn"
-                        style={{ background: '#0ea5e9', color: '#fff', fontWeight: 600 }}
+                        className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold cursor-pointer"
                       >
                         📄 Авансовый отчет / Документы сданы
                       </button>
@@ -1827,8 +1820,7 @@ export default function TripsTab({ currentUser, projects, users }: any) {
                           setAccomPaymentMode('ADVANCE');
                           setAccomVerifyError('');
                         }}
-                        className="inline-btn"
-                        style={{ background: 'rgba(245, 158, 11, 0.18)', color: '#fbbf24', border: '1px solid rgba(245, 158, 11, 0.35)', fontSize: '0.76rem', fontWeight: 600 }}
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-100 border border-slate-200 dark:border-slate-700 hover:bg-slate-50 text-xs font-semibold cursor-pointer"
                       >
                         🏠 Заявка на проживание (по факту)
                       </button>
@@ -1842,10 +1834,9 @@ export default function TripsTab({ currentUser, projects, users }: any) {
                       <button
                         type="button"
                         onClick={() => openTrancheModal(t)}
-                        className="inline-btn"
-                        style={{ background: 'rgba(16, 185, 129, 0.16)', color: '#34d399', border: '1px solid rgba(16, 185, 129, 0.35)', fontSize: '0.76rem', fontWeight: 600 }}
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-100 border border-slate-200 dark:border-slate-700 hover:bg-slate-50 text-xs font-semibold cursor-pointer"
                       >
-                        💵 Запросить транш на неделю (суточные + жилье)
+                        💵 Запросить транш на неделю
                       </button>
                     )}
 
@@ -1858,14 +1849,7 @@ export default function TripsTab({ currentUser, projects, users }: any) {
                             setCommentsModalTrip(t);
                             setNewCommentText('');
                           }}
-                          className="inline-btn"
-                          style={{
-                            background: commentsCount > 0 ? 'rgba(245, 158, 11, 0.22)' : 'rgba(245, 158, 11, 0.12)',
-                            color: commentsCount > 0 ? '#fde68a' : '#fbbf24',
-                            border: commentsCount > 0 ? '1px solid rgba(245, 158, 11, 0.5)' : '1px solid rgba(245, 158, 11, 0.28)',
-                            fontSize: '0.76rem',
-                            fontWeight: 600,
-                          }}
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 text-slate-800 dark:text-slate-200 border border-slate-200 dark:border-slate-700 text-xs font-semibold cursor-pointer"
                         >
                           💬 Комментарии{commentsCount > 0 ? ` (${commentsCount})` : ''}
                         </button>
@@ -1934,8 +1918,7 @@ export default function TripsTab({ currentUser, projects, users }: any) {
                             manualOverrideBudget: t.totalBudget > 0 ? t.totalBudget : t.budget || 0,
                           });
                         }}
-                        className="inline-btn"
-                        style={{ background: 'rgba(59, 130, 246, 0.14)', color: '#60a5fa', fontSize: '0.76rem' }}
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 text-slate-800 dark:text-slate-200 border border-slate-200 dark:border-slate-700 text-xs font-semibold cursor-pointer"
                         title="Редактировать данные командировки"
                       >
                         ✏️ {isAccountingOrAdmin && ['APPROVED_BY_DIRECTOR', 'DOCS_READY', 'PAID'].includes(t.status) ? 'Редактировать документы / данные' : 'Редактировать'}
@@ -1951,8 +1934,7 @@ export default function TripsTab({ currentUser, projects, users }: any) {
                         !t.orderNumber)) && (
                       <button
                         onClick={() => handleDeleteTrip(t.id)}
-                        className="inline-btn"
-                        style={{ background: 'rgba(239, 68, 68, 0.2)', color: '#ef4444', fontSize: '0.76rem' }}
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-800 text-rose-600 border border-rose-200 dark:border-rose-800 hover:bg-rose-50 text-xs font-semibold cursor-pointer"
                         title="Отменить и удалить заявку"
                       >
                         🗑️ Удалить
@@ -1984,15 +1966,27 @@ export default function TripsTab({ currentUser, projects, users }: any) {
                             )}
                           </div>
                           <div style={{ display: 'flex', gap: '6px', alignItems: 'center', flexWrap: 'wrap' }}>
-                            <span style={{
-                              fontSize: '0.71rem',
-                              fontWeight: 700,
-                              padding: '2px 7px',
-                              borderRadius: '6px',
-                              background: tr.status === 'PAID' ? 'rgba(16,185,129,0.2)' : tr.status === 'APPROVED_BY_DIRECTOR' ? 'rgba(56,189,248,0.2)' : tr.status === 'REJECTED' ? 'rgba(239,68,68,0.2)' : 'rgba(245,158,11,0.2)',
-                              color: tr.status === 'PAID' ? '#10b981' : tr.status === 'APPROVED_BY_DIRECTOR' ? '#38bdf8' : tr.status === 'REJECTED' ? '#ef4444' : '#fbbf24',
-                            }}>
-                              {tr.status === 'PAID' ? '💳 ВЫПЛАЧЕНО' : tr.status === 'APPROVED_BY_DIRECTOR' ? '🟢 ОДОБРЕНО ДИРЕКТОРОМ' : tr.status === 'REJECTED' ? '❌ ОТКЛОНЕНО' : '⏳ ЖДЕТ ДИРЕКТОРА'}
+                            <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-slate-100 border border-slate-200 dark:border-slate-700 whitespace-nowrap">
+                              <span
+                                className="w-1.5 h-1.5 rounded-full shrink-0"
+                                style={{
+                                  background:
+                                    tr.status === 'PAID'
+                                      ? '#10b981'
+                                      : tr.status === 'APPROVED_BY_DIRECTOR'
+                                        ? '#3b82f6'
+                                        : tr.status === 'REJECTED'
+                                          ? '#ef4444'
+                                          : '#f59e0b',
+                                }}
+                              />
+                              {tr.status === 'PAID'
+                                ? 'Выплачено'
+                                : tr.status === 'APPROVED_BY_DIRECTOR'
+                                  ? 'Одобрено директором'
+                                  : tr.status === 'REJECTED'
+                                    ? 'Отклонено'
+                                    : 'Ждёт директора'}
                             </span>
                             {tr.status === 'PENDING_DIRECTOR' && currentUser?.role === 'ADMIN' && (
                               <>
@@ -2000,8 +1994,7 @@ export default function TripsTab({ currentUser, projects, users }: any) {
                                   type="button"
                                   disabled={loadingKey === `tranche_${tr.id}_APPROVE`}
                                   onClick={() => handleTrancheAction(tr.id, 'APPROVE', tr.totalAmount)}
-                                  className="inline-btn"
-                                  style={{ background: '#10b981', color: '#fff', fontSize: '0.71rem', padding: '3px 8px' }}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-[11px] font-semibold cursor-pointer"
                                 >
                                   ✅ Одобрить транш
                                 </button>
@@ -2009,10 +2002,10 @@ export default function TripsTab({ currentUser, projects, users }: any) {
                                   type="button"
                                   disabled={loadingKey === `tranche_${tr.id}_REJECT`}
                                   onClick={() => handleTrancheAction(tr.id, 'REJECT', tr.totalAmount)}
-                                  className="inline-btn"
-                                  style={{ background: '#ef4444', color: '#fff', fontSize: '0.71rem', padding: '3px 8px' }}
+                                  className="inline-flex items-center justify-center px-2 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 text-rose-600 border border-slate-200 dark:border-slate-700 hover:bg-rose-50 text-[11px] font-semibold cursor-pointer"
+                                  title="Отклонить"
                                 >
-                                  ❌
+                                  ✕
                                 </button>
                               </>
                             )}
@@ -2021,8 +2014,7 @@ export default function TripsTab({ currentUser, projects, users }: any) {
                                 type="button"
                                 disabled={loadingKey === `tranche_${tr.id}_PAY`}
                                 onClick={() => handleTrancheAction(tr.id, 'PAY', tr.totalAmount)}
-                                className="inline-btn"
-                                style={{ background: '#10b981', color: '#fff', fontSize: '0.71rem', padding: '3px 8px', fontWeight: 600 }}
+                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-[11px] font-semibold cursor-pointer"
                               >
                                 💳 Выплатить транш
                               </button>
@@ -2055,8 +2047,7 @@ export default function TripsTab({ currentUser, projects, users }: any) {
                                   showToast('Ошибка при открытии PDF транша', 'error');
                                 }
                               }}
-                              className="inline-btn"
-                              style={{ background: 'rgba(59, 130, 246, 0.14)', color: '#2563eb', border: '1px solid rgba(59, 130, 246, 0.35)', fontSize: '0.71rem', padding: '3px 8px', fontWeight: 600 }}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-100 border border-slate-200 dark:border-slate-700 hover:bg-slate-50 text-[11px] font-semibold cursor-pointer"
                             >
                               📄 Заявка на транш (PDF)
                             </button>
@@ -2066,8 +2057,7 @@ export default function TripsTab({ currentUser, projects, users }: any) {
                               <button
                                 type="button"
                                 onClick={() => handleDeleteTranche(tr.id)}
-                                className="inline-btn"
-                                style={{ background: '#dc2626', color: '#ffffff', border: '1px solid #b91c1c', fontSize: '0.71rem', padding: '3px 9px', fontWeight: 700 }}
+                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white dark:bg-slate-800 text-rose-600 border border-rose-200 dark:border-rose-800 hover:bg-rose-50 text-[11px] font-semibold cursor-pointer"
                                 title="Удалить недельный транш"
                               >
                                 🗑️ Удалить

@@ -1483,34 +1483,34 @@ export default function Home() {
               background: theme === 'dark' ? '#334155' : '#F1F5F9',
               color: theme === 'dark' ? '#F8FAFC' : '#1E293B',
               border: theme === 'dark' ? '1px solid #475569' : '1px solid #E2E8F0',
-              padding: '6px 12px',
-              borderRadius: '10px',
+              padding: '5px 9px',
+              borderRadius: '8px',
               fontSize: '12px',
               cursor: 'pointer',
               fontWeight: 600,
               flexShrink: 0,
               display: 'inline-flex',
               alignItems: 'center',
-              gap: '6px',
+              gap: '4px',
             };
 
             return (
               <>
                 {/* Desktop Header */}
-                <div className="hidden md:flex w-full items-center justify-between gap-4">
-                  <div className="flex items-center gap-3 shrink-0">
+                <div className="hidden md:flex w-full items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 shrink-0">
                     <img
                       src="/logo.png"
                       alt="АзияЭнергоАвтоматика"
-                      className="h-8 w-auto object-contain"
+                      className="h-7 w-auto object-contain"
                     />
                   </div>
 
-                  <nav className="dashboard-nav flex-1 flex items-center gap-1.5 flex-wrap">
+                  <nav className="dashboard-nav flex-1 flex items-center gap-1 flex-wrap min-w-0">
                     {navItems.map((item) => (
                       <button
                         key={item.id}
-                        className={`nav-btn ${activeTab === item.id ? 'active' : ''}`}
+                        className={`nav-btn !px-2.5 !py-1.5 !text-xs ${activeTab === item.id ? 'active' : ''}`}
                         onClick={() => selectTab(item)}
                       >
                         {item.label}
@@ -1519,7 +1519,7 @@ export default function Home() {
                   </nav>
 
                   {currentUser && (
-                    <div className="flex items-center gap-2 shrink-0 whitespace-nowrap text-[13px]">
+                    <div className="flex items-center gap-1.5 shrink-0 whitespace-nowrap text-xs">
                       {(currentUser.role === 'CHIEF_ACCOUNTANT' || currentUser.role === 'WAREHOUSE' || activeNotificationCount > 0) && (
                         <button
                           type="button"
@@ -1568,7 +1568,7 @@ export default function Home() {
                       >
                         {theme === 'dark' ? '☀️ Светлая' : '🌙 Тёмная'}
                       </button>
-                      <span className="font-medium text-slate-600 dark:text-slate-300 px-1">
+                      <span className="font-medium text-slate-600 dark:text-slate-300 px-1 max-w-[135px] truncate" title={currentUser.name}>
                         👤 {currentUser.name}
                       </span>
                       <button
