@@ -14,12 +14,33 @@ export async function GET(request: Request) {
 
   try {
     const projects = await prisma.project.findMany({
-      include: {
-        manager: true,
+      select: {
+        id: true,
+        name: true,
+        description: true,
+        status: true,
+        budget: true,
+        managerId: true,
+        createdAt: true,
+        updatedAt: true,
+        manager: {
+          select: { id: true, name: true, role: true, title: true },
+        },
         tasks: {
-          include: {
-            assignees: true,
-            alerts: true,
+          select: {
+            id: true,
+            projectId: true,
+            name: true,
+            description: true,
+            status: true,
+            department: true,
+            cost: true,
+            assignees: {
+              select: { id: true, name: true, role: true, title: true },
+            },
+            alerts: {
+              select: { id: true, text: true, status: true, createdAt: true },
+            },
           },
         },
         _count: {

@@ -67,8 +67,10 @@ export default function TripsTab({ currentUser, projects, users }: any) {
   const [tripNeedsHousing, setTripNeedsHousing] = useState(false);
   const [tripProject, setTripProject] = useState('');
   const [showCreateTripModal, setShowCreateTripModal] = useState(false);
+  const [showFullArchive, setShowFullArchive] = useState(false);
   const [isSubmittingTrip, setIsSubmittingTrip] = useState(false);
   const isSubmittingTripRef = useRef(false);
+  const lastFocusFetchRef = useRef<number>(0);
 
   useEffect(() => {
     if (!showCreateTripModal) return;
@@ -300,6 +302,7 @@ export default function TripsTab({ currentUser, projects, users }: any) {
       if (['ADMIN', 'CHIEF_ACCOUNTANT'].includes(currentUser?.role) && filterApprovedById !== 'ALL') {
         params.set('approvedById', filterApprovedById);
       }
+      if (showFullArchive) params.set('includeArchive', '1');
       const [tripsRes, settingsRes] = await Promise.all([
         fetch(`/api/trips?${params.toString()}`, { headers }),
         isAccountingOrAdmin ? fetch('/api/trips/settings', { headers }) : Promise.resolve(null),
@@ -341,12 +344,18 @@ export default function TripsTab({ currentUser, projects, users }: any) {
 
   useEffect(() => {
     fetchData();
-    const onFocus = () => fetchData();
+    const onFocus = () => {
+      if (document.hidden) return;
+      const now = Date.now();
+      if (now - lastFocusFetchRef.current < 60000) return;
+      lastFocusFetchRef.current = now;
+      fetchData();
+    };
     if (typeof window !== 'undefined') {
       window.addEventListener('focus', onFocus);
       return () => window.removeEventListener('focus', onFocus);
     }
-  }, [pass, page, limit, filterProjectId, filterEmployeeId, filterApprovedById]);
+  }, [pass, page, limit, filterProjectId, filterEmployeeId, filterApprovedById, showFullArchive]);
 
   useEffect(() => {
     if (currentUser?.id && currentUser.id > 0 && currentUser.id !== 999 && !tripEmployee) {
@@ -907,6 +916,15 @@ export default function TripsTab({ currentUser, projects, users }: any) {
               title="Обновить список командировок"
             >
               🔄 Обновить
+            </button>
+            <button
+              type="button"
+              onClick={() => { setShowFullArchive((v) => !v); setPage(1); }}
+              className="inline-btn"
+              style={{ fontSize: '0.8rem', padding: '6px 10px', background: showFullArchive ? '#475569' : 'rgba(255,255,255,0.06)', color: '#cbd5e1', border: '1px solid var(--border-color)', borderRadius: '8px' }}
+              title="По умолчанию загружаются активные командировки и закрытые за последние 30 дней"
+            >
+              {showFullArchive ? '📦 Скрыть архив' : '📦 Весь архив'}
             </button>
             {isAccountingOrAdmin && (
               <button

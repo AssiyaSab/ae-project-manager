@@ -34,6 +34,7 @@ export async function GET(request: Request) {
     const approvedByIdParam = searchParams.get('approvedById');
     const statusParam = searchParams.get('status');
     const searchParam = searchParams.get('search')?.trim();
+    const includeArchive = searchParams.get('includeArchive') === '1';
 
     const canSeeAll = ['ADMIN', 'CHIEF_ACCOUNTANT', 'ACCOUNTANT', 'SUPPLY', 'WAREHOUSE'].includes(user.role);
     const userDept = (user as any).department;
@@ -113,6 +114,16 @@ export async function GET(request: Request) {
       });
     }
 
+    if (!includeArchive && (!statusParam || statusParam === 'ALL') && !searchParam) {
+      const thirtyDaysAgo = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
+      extraFilters.push({
+        OR: [
+          { status: { notIn: ['COMPLETED', 'DELIVERED', 'REJECTED'] } },
+          { updatedAt: { gte: thirtyDaysAgo } },
+        ],
+      });
+    }
+
     const whereClause =
       accessWhere && extraFilters.length > 0
         ? { AND: [accessWhere, ...extraFilters] }
@@ -128,29 +139,139 @@ export async function GET(request: Request) {
 
     const purchases = await prisma.purchaseRequest.findMany({
       where: whereClause,
-      include: {
-        project: true,
-        requester: true,
-        supplyUser: true,
-        receivedByUser: true,
+      select: {
+        id: true,
+        type: true,
+        discipline: true,
+        title: true,
+        amount: true,
+        status: true,
+        projectId: true,
+        requesterId: true,
+        supplyUserId: true,
+        receivedByUserId: true,
+        fileUrl: true,
+        invoiceFileUrl: true,
+        stampedFileUrl: true,
+        supplierName: true,
+        invoiceNumber: true,
+        invoiceDate: true,
+        invoiceComment: true,
+        supplyComment: true,
+        isFirstTimeSupplier: true,
+        supplierEdoAddress: true,
+        edoEmail: true,
+        poaEmployeeId: true,
+        poaEmployeeName: true,
+        poaNumber: true,
+        poaDate: true,
+        poaFileUrl: true,
+        poaIssuedTo: true,
+        poaDeliveryMethod: true,
+        poaIsEdo: true,
+        isService: true,
+        isReimbursement: true,
+        isDirectByManager: true,
+        readinessType: true,
+        department: true,
+        deptHeadApprovedAt: true,
+        deptHeadName: true,
+        receiptFileUrl: true,
+        paymentReceiptUrl: true,
+        actFileUrl: true,
+        actNumber: true,
+        actIsEdo: true,
+        actAcceptedAt: true,
+        deliveryNoteUrl: true,
+        closingDocType: true,
+        closingConfirmedByName: true,
+        closingConfirmedAt: true,
+        approvedById: true,
+        approvedByName: true,
+        approvedAt: true,
+        inWorkAt: true,
+        paidAt: true,
+        inTransitAt: true,
+        deliveredAt: true,
+        plannedDeliveryDate: true,
+        expectedDeliveryDate: true,
+        createdAt: true,
+        updatedAt: true,
+        project: { select: { id: true, name: true, status: true } },
+        requester: { select: { id: true, name: true, role: true, title: true } },
+        supplyUser: { select: { id: true, name: true, role: true } },
+        receivedByUser: { select: { id: true, name: true, role: true } },
         items: {
-          include: { invoice: true },
-          orderBy: { id: 'asc' }
+          select: {
+            id: true,
+            name: true,
+            quantity: true,
+            unit: true,
+            price: true,
+            sourceType: true,
+            invoiceId: true,
+            isPaid: true,
+            deliveredQty: true,
+            estimateItemId: true,
+          },
+          orderBy: { id: 'asc' },
         },
         invoices: {
-          include: { items: true },
-          orderBy: { createdAt: 'asc' }
+          select: {
+            id: true,
+            purchaseId: true,
+            supplierName: true,
+            invoiceNumber: true,
+            amount: true,
+            fileUrl: true,
+            stampedFileUrl: true,
+            status: true,
+            readinessType: true,
+            comment: true,
+            paidAt: true,
+            createdAt: true,
+          },
+          orderBy: { createdAt: 'asc' },
         },
         waybills: {
-          orderBy: { receivedAt: 'desc' }
+          select: {
+            id: true,
+            waybillNumber: true,
+            fileUrl: true,
+            receivedBy: true,
+            receivedAt: true,
+          },
+          orderBy: { receivedAt: 'desc' },
         },
       },
       orderBy: { createdAt: 'desc' },
       skip: (safePage - 1) * limit,
       take: limit,
     });
+
+    // Никогда не отдаём тяжёлые data:base64 строки в списковом GET-ответе
+    const stripBase64 = (u?: string | null) => (u && u.startsWith('data:') ? null : u);
+    const safePurchases = purchases.map((p) => ({
+      ...p,
+      fileUrl: stripBase64(p.fileUrl),
+      invoiceFileUrl: p.invoiceFileUrl?.startsWith('data:') ? `/api/purchases/invoice-file?id=${p.id}` : p.invoiceFileUrl,
+      poaFileUrl: stripBase64(p.poaFileUrl),
+      receiptFileUrl: stripBase64(p.receiptFileUrl),
+      paymentReceiptUrl: stripBase64(p.paymentReceiptUrl),
+      actFileUrl: stripBase64(p.actFileUrl),
+      deliveryNoteUrl: stripBase64(p.deliveryNoteUrl),
+      invoices: (p.invoices || []).map((inv) => ({
+        ...inv,
+        fileUrl: stripBase64(inv.fileUrl),
+      })),
+      waybills: (p.waybills || []).map((w) => ({
+        ...w,
+        fileUrl: stripBase64(w.fileUrl) || '',
+      })),
+    }));
+
     return NextResponse.json({
-      items: purchases,
+      items: safePurchases,
       totalCount,
       page: safePage,
       limit,

@@ -24,6 +24,7 @@ export async function GET(request: Request) {
     const approvedByIdParam = searchParams.get('approvedById');
     const statusParam = searchParams.get('status');
     const searchParam = searchParams.get('search')?.trim();
+    const includeArchive = searchParams.get('includeArchive') === '1';
 
     const canSeeAll = ['ADMIN', 'CHIEF_ACCOUNTANT', 'ACCOUNTANT'].includes(user.role);
     const userDept = (user as any).department;
@@ -84,6 +85,16 @@ export async function GET(request: Request) {
       });
     }
 
+    if (!includeArchive && (!statusParam || statusParam === 'ALL') && !searchParam) {
+      const thirtyDaysAgo = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
+      extraFilters.push({
+        OR: [
+          { status: { notIn: ['COMPLETED', 'REJECTED', 'DOCS_SUBMITTED'] } },
+          { updatedAt: { gte: thirtyDaysAgo } },
+        ],
+      });
+    }
+
     const whereClause =
       accessWhere && extraFilters.length > 0
         ? { AND: [accessWhere, ...extraFilters] }
@@ -102,8 +113,8 @@ export async function GET(request: Request) {
     const trips = await prisma.businessTrip.findMany({
       where: whereClause,
       include: {
-        employee: true,
-        project: true,
+        employee: { select: { id: true, name: true, role: true, title: true } },
+        project: { select: { id: true, name: true } },
         participants: {
           include: { employee: { select: { id: true, name: true, role: true, title: true } } },
           orderBy: { id: 'asc' },
@@ -125,19 +136,29 @@ export async function GET(request: Request) {
       skip: (safePage - 1) * limit,
       take: limit,
     });
-    const sanitized = canSeeFinance
-      ? trips
-      : trips.map(t => ({
-          ...t,
-          dailyAllowanceRate: 0,
-          dailyAllowanceTotal: 0,
-          transportCost: 0,
-          ticketAmount: 0,
-          transitAmount: 0,
-          accommodationCost: 0,
-          totalBudget: 0,
-          budget: 0,
-        }));
+    const stripBase64 = (u?: string | null) => (u && u.startsWith('data:') ? null : u);
+    const sanitized = trips.map((t) => {
+      const cleaned = {
+        ...t,
+        advanceReportFileUrl: stripBase64(t.advanceReportFileUrl),
+        requestPdfUrl: stripBase64(t.requestPdfUrl),
+        ticketFileUrls: Array.isArray(t.ticketFileUrls)
+          ? t.ticketFileUrls.filter((u) => typeof u === 'string' && !u.startsWith('data:'))
+          : [],
+      };
+      if (canSeeFinance) return cleaned;
+      return {
+        ...cleaned,
+        dailyAllowanceRate: 0,
+        dailyAllowanceTotal: 0,
+        transportCost: 0,
+        ticketAmount: 0,
+        transitAmount: 0,
+        accommodationCost: 0,
+        totalBudget: 0,
+        budget: 0,
+      };
+    });
     return NextResponse.json({
       items: sanitized,
       totalCount,

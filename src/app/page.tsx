@@ -329,8 +329,8 @@ export default function Home() {
 
         if (currentUser.role === 'CHIEF_ACCOUNTANT') {
           const [purRes, tripRes] = await Promise.all([
-            fetch('/api/purchases?limit=200', { headers, cache: 'no-store' }),
-            fetch('/api/trips?limit=200', { headers, cache: 'no-store' }),
+            fetch('/api/purchases?limit=50', { headers, cache: 'no-store' }),
+            fetch('/api/trips?limit=50', { headers, cache: 'no-store' }),
           ]);
           const paymentItems: { key: string; label: string }[] = [];
 
@@ -397,7 +397,7 @@ export default function Home() {
 
           setActiveNotificationCount(Math.max(activeTasks.length, paymentItems.length));
         } else if (currentUser.role === 'WAREHOUSE') {
-          const purRes = await fetch('/api/purchases?limit=200', { headers, cache: 'no-store' });
+          const purRes = await fetch('/api/purchases?limit=50', { headers, cache: 'no-store' });
           const warehouseItems: { key: string; label: string }[] = [];
           if (purRes.ok) {
             const purData: any = await purRes.json();
@@ -443,8 +443,8 @@ export default function Home() {
         } else if (currentUser.role === 'MANAGER') {
           const userDept = (currentUser as any).department;
           const [purRes, tripRes] = await Promise.all([
-            fetch('/api/purchases?limit=200', { headers, cache: 'no-store' }),
-            fetch('/api/trips?limit=200', { headers, cache: 'no-store' }),
+            fetch('/api/purchases?limit=50', { headers, cache: 'no-store' }),
+            fetch('/api/trips?limit=50', { headers, cache: 'no-store' }),
           ]);
           let pendingApprovalsCount = 0;
           if (purRes.ok) {
@@ -481,7 +481,7 @@ export default function Home() {
     };
 
     checkNewTasks();
-    const timer = setInterval(checkNewTasks, 50000);
+    const timer = setInterval(checkNewTasks, 90000);
     const handleVisibility = () => {
       if (document.visibilityState === 'visible') {
         checkNewTasks();
@@ -511,7 +511,7 @@ export default function Home() {
       const requests: Promise<any>[] = [
         fetch('/api/projects', { headers, cache: 'no-store' }).then(r => r.json()),
         fetch('/api/users', { headers, cache: 'no-store' }).then(r => r.json()),
-        fetch('/api/purchases?limit=200', { headers, cache: 'no-store' }).then(r => r.json()).catch(() => [])
+        fetch('/api/purchases?limit=50', { headers, cache: 'no-store' }).then(r => r.json()).catch(() => [])
       ];
 
       if (isAdmin) {

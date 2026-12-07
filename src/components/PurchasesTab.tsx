@@ -307,6 +307,7 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
   const [filterProjectId, setFilterProjectId] = useState<string>('ALL');
   const [filterEmployeeId, setFilterEmployeeId] = useState<string>('ALL');
   const [filterApprovedById, setFilterApprovedById] = useState<string>('ALL');
+  const [showFullArchive, setShowFullArchive] = useState<boolean>(false);
 
   const fetchData = async () => {
     if (!pass && !currentUser) return;
@@ -324,6 +325,7 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
         params.set('approvedById', filterApprovedById);
       }
       if (searchQuery.trim()) params.set('search', searchQuery.trim());
+      if (showFullArchive) params.set('includeArchive', '1');
       if (
         ['SUPPLY_ALL', 'NEW', 'IN_SUPPLY', 'PENDING_PAYMENT_APPROVAL', 'APPROVED_FOR_PAYMENT', 'IN_TRANSIT', 'PARTIALLY_DELIVERED', 'DELIVERED', 'AWAITING_ACT', 'COMPLETED', 'REJECTED'].includes(
           statusFilter
@@ -355,7 +357,7 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
 
   useEffect(() => {
     fetchData();
-  }, [pass, page, limit, filterProjectId, filterEmployeeId, filterApprovedById, statusFilter, searchQuery]);
+  }, [pass, page, limit, filterProjectId, filterEmployeeId, filterApprovedById, statusFilter, searchQuery, showFullArchive]);
 
   const handlePurchaseSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -2596,6 +2598,16 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
                 style={{ background: statusFilter === 'DELIVERED' ? '#14b8a6' : 'rgba(255,255,255,0.05)', color: '#fff', fontSize: '0.76rem', padding: '5px 10px' }}
               >
                 ✅ На складе ({cDelivered})
+              </button>
+
+              <button
+                type="button"
+                onClick={() => { setShowFullArchive((v) => !v); setPage(1); }}
+                className="inline-btn"
+                style={{ background: showFullArchive ? '#475569' : 'rgba(255,255,255,0.05)', color: '#cbd5e1', fontSize: '0.76rem', padding: '5px 10px' }}
+                title="По умолчанию загружаются активные заявки и закрытые за последние 30 дней"
+              >
+                {showFullArchive ? '📦 Скрыть старый архив' : '📦 Показать весь архив'}
               </button>
             </div>
           );
