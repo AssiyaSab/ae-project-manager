@@ -1433,199 +1433,227 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
   };
 
   // Filtered purchases
-  const renderPurchaseDocs = (p: any) => (
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: '5px', alignItems: 'center' }}>
-                      <button onClick={() => generatePurchasePDF(p)} className="inline-btn" style={{ background: '#3b82f6', color: '#fff', fontSize: '0.75rem', padding: '4px 8px' }}>
-                        📄 Заявка PDF
-                      </button>
+  const renderPurchaseDocs = (p: any) => {
+    const isDirectorApproved = ['APPROVED_FOR_PAYMENT', 'PAID_AND_ORDERED', 'PAID', 'IN_PRODUCTION', 'ON_ORDER', 'POA_ISSUED', 'AWAITING_ACT', 'IN_TRANSIT', 'PARTIALLY_DELIVERED', 'DELIVERED', 'COMPLETED'].includes(p.status);
+    const hasSecondaryDocs =
+      Boolean(p.fileUrl) ||
+      Boolean(p.receiptFileUrl) ||
+      (Boolean(p.invoiceFileUrl) &&
+        (canCommentInvoice ||
+          (['SUPPLY', 'ADMIN'].includes(role) &&
+            !['PAID', 'PAID_AND_ORDERED', 'IN_TRANSIT', 'PARTIALLY_DELIVERED', 'DELIVERED', 'AWAITING_ACT', 'COMPLETED'].includes(p.status)) ||
+          (role === 'ADMIN' && isOfficeInvoiceUrl(p.invoiceFileUrl)))) ||
+      (!p.isService && Boolean(p.poaFileUrl)) ||
+      (!p.isService &&
+        !p.poaFileUrl &&
+        ['ACCOUNTANT', 'CHIEF_ACCOUNTANT', 'ADMIN'].includes(role) &&
+        (role === 'ADMIN' || currentUser?.id !== p.requesterId) &&
+        ['APPROVED_FOR_PAYMENT', 'PAID_AND_ORDERED', 'PAID', 'IN_PRODUCTION', 'ON_ORDER', 'POA_ISSUED', 'IN_TRANSIT', 'PARTIALLY_DELIVERED', 'DELIVERED', 'COMPLETED'].includes(p.status)) ||
+      (p.waybills && p.waybills.length > 0) ||
+      Boolean(p.deliveryNoteUrl) ||
+      Boolean(p.actFileUrl) ||
+      Boolean(p.actIsEdo);
 
-                      {p.fileUrl && (
-                        <button
-                          type="button"
-                          onClick={() => setPreviewFile({ url: formatTelegramOrFileUrl(p.fileUrl), title: `📎 Чек / Спецификация (Заявка #${p.id})` })}
-                          className="inline-btn"
-                          style={{ background: 'rgba(56, 189, 248, 0.14)', color: '#38bdf8', fontSize: '0.73rem', padding: '3px 8px' }}
-                        >
-                          📎 Чек / Спецификация
-                        </button>
-                      )}
-                      {p.receiptFileUrl && parseReceiptFileUrls(p.receiptFileUrl).map((recUrl, rIdx, arr) => (
-                        <button
-                          key={rIdx}
-                          type="button"
-                          onClick={() => setPreviewFile({ url: formatTelegramOrFileUrl(recUrl), title: `🧾 Чек о покупке${arr.length > 1 ? ` #${rIdx + 1}` : ''} (Заявка #${p.id})` })}
-                          className="inline-btn"
-                          style={{ background: 'rgba(16, 185, 129, 0.16)', color: '#34d399', fontSize: '0.73rem', padding: '3px 8px' }}
-                        >
-                          🧾 Чек о покупке{arr.length > 1 ? ` #${rIdx + 1}` : ''}
-                        </button>
-                      ))}
+    const primaryDocBtnCls =
+      'h-9 px-3.5 rounded-lg bg-white dark:bg-slate-800 text-slate-900 dark:text-white border border-slate-300 dark:border-slate-600 hover:bg-slate-50 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer shadow-2xs whitespace-nowrap';
+    const secondaryDocBtnCls =
+      'h-8 px-3 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 text-slate-800 dark:text-slate-100 border border-slate-200 dark:border-slate-700 text-xs font-medium inline-flex items-center gap-1 cursor-pointer whitespace-nowrap';
 
-                      {p.invoiceFileUrl && (() => {
-                        const isDirectorApproved = ['APPROVED_FOR_PAYMENT', 'PAID_AND_ORDERED', 'PAID', 'IN_PRODUCTION', 'ON_ORDER', 'POA_ISSUED', 'AWAITING_ACT', 'IN_TRANSIT', 'PARTIALLY_DELIVERED', 'DELIVERED', 'COMPLETED'].includes(p.status);
-                        return (
-                          <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
-                            <div style={{ display: 'flex', gap: '6px', alignItems: 'center', flexWrap: 'wrap' }}>
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  const rawInvUrl = p.invoiceFileUrl.startsWith('data:')
-                                    ? `/api/purchases/invoice-file?id=${p.id}`
-                                    : formatTelegramOrFileUrl(p.invoiceFileUrl);
-                                  const cachedStamped = isDirectorApproved && p.stampedFileUrl ? p.stampedFileUrl : null;
-                                  setPreviewFile({
-                                    url: cachedStamped || (isDirectorApproved ? `/api/purchases/invoice-stamped/${p.id}` : rawInvUrl),
-                                    downloadUrl: cachedStamped || (isDirectorApproved ? `/api/purchases/invoice-stamped/${p.id}` : undefined),
-                                    fallbackUrl: rawInvUrl,
-                                    title: `📄 Счет поставщика (Заявка #${p.id})`,
-                                  approvalStamp: isDirectorApproved && !cachedStamped
-                                    ? {
-                                        approvedBy: p.approvedByName || 'Быкаев К.Ж.',
-                                        date: formatDate(p.approvedAt || p.paidAt || p.updatedAt || p.createdAt),
-                                        projectName: p.project?.name || undefined,
-                                        poaEmployeeName: p.isService ? null : (p.poaEmployeeName || null),
-                                        poaDeliveryMethod: p.isService ? null : (p.poaDeliveryMethod || null),
-                                        supplierEdoAddress: p.isService ? null : (p.supplierEdoAddress || null),
-                                      }
-                                    : null,
-                                });
-                                }}
-                                className="inline-btn"
-                                style={{ background: 'rgba(139, 92, 246, 0.16)', color: '#c4b5fd', fontSize: '0.73rem', padding: '3px 8px' }}
-                              >
-                                📄 Счет поставщика {isDirectorApproved ? '✅' : ''}
-                              </button>
-                              {canCommentInvoice && (
-                                <button
-                                  type="button"
-                                  onClick={() => handleEditMainInvoiceComment(p)}
-                                  className="inline-btn"
-                                  style={{ background: 'rgba(245, 158, 11, 0.14)', color: '#fbbf24', fontSize: '0.71rem', padding: '3px 7px' }}
-                                >
-                                  💬 Комментарий к счету
-                                </button>
-                              )}
-                              {['SUPPLY', 'ADMIN'].includes(role) &&
-                                !['PAID', 'PAID_AND_ORDERED', 'IN_TRANSIT', 'PARTIALLY_DELIVERED', 'DELIVERED', 'AWAITING_ACT', 'COMPLETED'].includes(p.status) && (
-                                <>
-                                  <button
-                                    type="button"
-                                    onClick={() =>
-                                      setReplaceInvModal({
-                                        kind: 'main',
-                                        purchaseId: p.id,
-                                        fileUrl: p.invoiceFileUrl || '',
-                                        amount: String(p.amount ?? ''),
-                                        supplierName: p.supplierName || '',
-                                        invoiceNumber: p.invoiceNumber || '',
-                                        comment: p.invoiceComment || '',
-                                        wasApproved: p.status === 'APPROVED_FOR_PAYMENT',
-                                      })
-                                    }
-                                    className="inline-btn"
-                                    style={{ background: 'rgba(56, 189, 248, 0.14)', color: '#38bdf8', fontSize: '0.71rem', padding: '3px 7px' }}
-                                  >
-                                    🔄 Заменить счёт
-                                  </button>
-                                  <button
-                                    type="button"
-                                    onClick={() => handleDeleteInvoice('main', p.id)}
-                                    className="inline-btn"
-                                    style={{ background: 'rgba(239, 68, 68, 0.14)', color: '#f87171', fontSize: '0.71rem', padding: '3px 7px' }}
-                                  >
-                                    🗑️ Удалить
-                                  </button>
-                                </>
-                              )}
-                              {role === 'ADMIN' && isOfficeInvoiceUrl(p.invoiceFileUrl) && (
-                                <button
-                                  type="button"
-                                  disabled={loadingKey === `replace_pdf_main_${p.id}`}
-                                  onClick={() => {
-                                    setReplaceOfficeTarget({ kind: 'main', id: p.id });
-                                    setTimeout(() => replaceOfficeInputRef.current?.click(), 0);
-                                  }}
-                                  className="inline-btn"
-                                  style={{ background: 'rgba(16, 185, 129, 0.18)', color: '#34d399', border: '1px solid rgba(16, 185, 129, 0.4)', fontSize: '0.71rem', padding: '3px 7px', fontWeight: 600 }}
-                                  title="Заменить Excel/Word файл на PDF без сброса статуса и печатей"
-                                >
-                                  {loadingKey === `replace_pdf_main_${p.id}` ? '⏳ Загрузка PDF...' : '📄 Заменить файл на PDF'}
-                                </button>
-                              )}
-                            </div>
-                            {p.invoiceComment && (
-                              <div style={{ fontSize: '0.74rem', color: '#fde68a', background: 'rgba(245, 158, 11, 0.1)', border: '1px solid rgba(245, 158, 11, 0.25)', borderRadius: '5px', padding: '3px 7px' }}>
-                                💬 {p.invoiceComment}
-                              </div>
-                            )}
-                          </div>
-                        );
-                      })()}
+    return (
+      <div className="flex flex-col gap-2 items-start text-left">
+        {/* Верхний ряд: главные документы для проверки директором */}
+        <div className="flex flex-wrap items-center justify-start gap-2">
+          {p.invoiceFileUrl && (
+            <button
+              type="button"
+              onClick={() => {
+                const rawInvUrl = p.invoiceFileUrl.startsWith('data:')
+                  ? `/api/purchases/invoice-file?id=${p.id}`
+                  : formatTelegramOrFileUrl(p.invoiceFileUrl);
+                const cachedStamped = isDirectorApproved && p.stampedFileUrl ? p.stampedFileUrl : null;
+                setPreviewFile({
+                  url: cachedStamped || (isDirectorApproved ? `/api/purchases/invoice-stamped/${p.id}` : rawInvUrl),
+                  downloadUrl: cachedStamped || (isDirectorApproved ? `/api/purchases/invoice-stamped/${p.id}` : undefined),
+                  fallbackUrl: rawInvUrl,
+                  title: `📄 Счет поставщика (Заявка #${p.id})`,
+                  approvalStamp: isDirectorApproved && !cachedStamped
+                    ? {
+                        approvedBy: p.approvedByName || 'Быкаев К.Ж.',
+                        date: formatDate(p.approvedAt || p.paidAt || p.updatedAt || p.createdAt),
+                        projectName: p.project?.name || undefined,
+                        poaEmployeeName: p.isService ? null : (p.poaEmployeeName || null),
+                        poaDeliveryMethod: p.isService ? null : (p.poaDeliveryMethod || null),
+                        supplierEdoAddress: p.isService ? null : (p.supplierEdoAddress || null),
+                      }
+                    : null,
+                });
+              }}
+              className={primaryDocBtnCls}
+            >
+              <span>📄 Счет поставщика</span>
+              {isDirectorApproved && <span className="text-emerald-600 font-bold">✅</span>}
+            </button>
+          )}
 
-                      {!p.isService && p.poaFileUrl && (
-                        <button
-                          type="button"
-                          onClick={() => setPreviewFile({ url: formatTelegramOrFileUrl(p.poaFileUrl), title: `📜 Доверенность Д-1 (Заявка #${p.id})` })}
-                          className="inline-btn"
-                          style={{ background: 'rgba(167, 139, 250, 0.16)', color: '#a78bfa', fontSize: '0.73rem', padding: '3px 8px' }}
-                        >
-                          📄 Скачать Д-1
-                        </button>
-                      )}
-                      {!p.isService &&
-                        !p.poaFileUrl &&
-                        ['ACCOUNTANT', 'CHIEF_ACCOUNTANT', 'ADMIN'].includes(role) &&
-                        (role === 'ADMIN' || currentUser?.id !== p.requesterId) &&
-                        ['APPROVED_FOR_PAYMENT', 'PAID_AND_ORDERED', 'PAID', 'IN_PRODUCTION', 'ON_ORDER', 'POA_ISSUED', 'IN_TRANSIT', 'PARTIALLY_DELIVERED', 'DELIVERED', 'COMPLETED'].includes(p.status) && (
-                        <button
-                          type="button"
-                          onClick={() => openPoaModal(p)}
-                          className="inline-btn"
-                          style={{ background: 'rgba(139, 92, 246, 0.2)', color: '#c4b5fd', border: '1px solid rgba(139, 92, 246, 0.4)', fontSize: '0.73rem', padding: '3px 8px' }}
-                          title="Прикрепить доверенность формы Д-1"
-                        >
-                          📜 {p.poaNumber ? `Доверенность Д-1 №${p.poaNumber}` : 'Прикрепить Д-1'}
-                        </button>
-                      )}
+          <button
+            type="button"
+            onClick={() => generatePurchasePDF(p)}
+            className={primaryDocBtnCls}
+          >
+            📄 Заявка PDF
+          </button>
+        </div>
 
-                      {(p.waybills && p.waybills.length > 0) ? (
-                        p.waybills.map((wb: any, idx: number) => (
-                          <button
-                            key={wb.id}
-                            type="button"
-                            onClick={() => setPreviewFile({ url: formatTelegramOrFileUrl(wb.fileUrl), title: `🚚 Накладная ${wb.waybillNumber ? `№${wb.waybillNumber}` : `#${idx + 1}`} (Заявка #${p.id})` })}
-                            className="inline-btn"
-                            style={{ background: 'rgba(20, 184, 166, 0.16)', color: '#2dd4bf', fontSize: '0.73rem', padding: '3px 8px' }}
-                          >
-                            🚚 Накладная {wb.waybillNumber ? `№${wb.waybillNumber}` : `#${idx + 1}`}
-                          </button>
-                        ))
-                      ) : p.deliveryNoteUrl ? (
-                        <button
-                          type="button"
-                          onClick={() => setPreviewFile({ url: formatTelegramOrFileUrl(p.deliveryNoteUrl), title: `🚚 Накладная (Заявка #${p.id})` })}
-                          className="inline-btn"
-                          style={{ background: 'rgba(20, 184, 166, 0.16)', color: '#2dd4bf', fontSize: '0.73rem', padding: '3px 8px' }}
-                        >
-                          🚚 Накладная
-                        </button>
-                      ) : null}
-                      {p.actFileUrl ? (
-                        <button
-                          type="button"
-                          onClick={() => setPreviewFile({ url: formatTelegramOrFileUrl(p.actFileUrl), title: `📄 АВР (Услуга #${p.id})${p.actNumber ? ` №${p.actNumber}` : ''}` })}
-                          className="inline-btn"
-                          style={{ background: 'rgba(16, 185, 129, 0.16)', color: '#34d399', fontSize: '0.73rem', padding: '3px 8px' }}
-                        >
-                          📄 АВР {p.actNumber ? `№${p.actNumber}` : ''}
-                        </button>
-                      ) : p.actIsEdo ? (
-                        <span style={{ fontSize: '0.72rem', color: '#34d399', background: 'rgba(16, 185, 129, 0.12)', padding: '3px 8px', borderRadius: '6px', border: '1px solid rgba(16, 185, 129, 0.3)' }}>
-                          📡 АВР (ЭДО{p.actNumber ? ` №${p.actNumber}` : ''})
-                        </span>
-                      ) : null}
-                    </div>
-  );
+        {/* Нижний ряд: рабочие операции и дополнительные документы */}
+        {hasSecondaryDocs && (
+          <div className="flex flex-wrap items-center justify-start gap-1.5">
+            {p.fileUrl && (
+              <button
+                type="button"
+                onClick={() => setPreviewFile({ url: formatTelegramOrFileUrl(p.fileUrl), title: `📎 Чек / Спецификация (Заявка #${p.id})` })}
+                className={secondaryDocBtnCls}
+              >
+                📎 Чек / Спецификация
+              </button>
+            )}
+            {p.receiptFileUrl && parseReceiptFileUrls(p.receiptFileUrl).map((recUrl, rIdx, arr) => (
+              <button
+                key={rIdx}
+                type="button"
+                onClick={() => setPreviewFile({ url: formatTelegramOrFileUrl(recUrl), title: `🧾 Чек о покупке${arr.length > 1 ? ` #${rIdx + 1}` : ''} (Заявка #${p.id})` })}
+                className={secondaryDocBtnCls}
+              >
+                🧾 Чек о покупке{arr.length > 1 ? ` #${rIdx + 1}` : ''}
+              </button>
+            ))}
+
+            {p.invoiceFileUrl && canCommentInvoice && (
+              <button
+                type="button"
+                onClick={() => handleEditMainInvoiceComment(p)}
+                className={secondaryDocBtnCls}
+              >
+                💬 Комментарий
+              </button>
+            )}
+
+            {p.invoiceFileUrl &&
+              ['SUPPLY', 'ADMIN'].includes(role) &&
+              !['PAID', 'PAID_AND_ORDERED', 'IN_TRANSIT', 'PARTIALLY_DELIVERED', 'DELIVERED', 'AWAITING_ACT', 'COMPLETED'].includes(p.status) && (
+              <>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setReplaceInvModal({
+                      kind: 'main',
+                      purchaseId: p.id,
+                      fileUrl: p.invoiceFileUrl || '',
+                      amount: String(p.amount ?? ''),
+                      supplierName: p.supplierName || '',
+                      invoiceNumber: p.invoiceNumber || '',
+                      comment: p.invoiceComment || '',
+                      wasApproved: p.status === 'APPROVED_FOR_PAYMENT',
+                    })
+                  }
+                  className={secondaryDocBtnCls}
+                >
+                  🔄 Заменить счёт
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleDeleteInvoice('main', p.id)}
+                  className="h-8 px-2.5 rounded-lg bg-white dark:bg-slate-800 text-rose-600 border border-rose-200 dark:border-rose-800 hover:bg-rose-50 text-xs font-medium inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                >
+                  🗑️ Удалить
+                </button>
+              </>
+            )}
+
+            {p.invoiceFileUrl && role === 'ADMIN' && isOfficeInvoiceUrl(p.invoiceFileUrl) && (
+              <button
+                type="button"
+                disabled={loadingKey === `replace_pdf_main_${p.id}`}
+                onClick={() => {
+                  setReplaceOfficeTarget({ kind: 'main', id: p.id });
+                  setTimeout(() => replaceOfficeInputRef.current?.click(), 0);
+                }}
+                className={secondaryDocBtnCls}
+                title="Заменить Excel/Word файл на PDF без сброса статуса и печатей"
+              >
+                {loadingKey === `replace_pdf_main_${p.id}` ? '⏳ Загрузка PDF...' : '📄 Заменить на PDF'}
+              </button>
+            )}
+
+            {!p.isService && p.poaFileUrl && (
+              <button
+                type="button"
+                onClick={() => setPreviewFile({ url: formatTelegramOrFileUrl(p.poaFileUrl), title: `📜 Доверенность Д-1 (Заявка #${p.id})` })}
+                className={secondaryDocBtnCls}
+              >
+                📄 Скачать Д-1
+              </button>
+            )}
+
+            {!p.isService &&
+              !p.poaFileUrl &&
+              ['ACCOUNTANT', 'CHIEF_ACCOUNTANT', 'ADMIN'].includes(role) &&
+              (role === 'ADMIN' || currentUser?.id !== p.requesterId) &&
+              ['APPROVED_FOR_PAYMENT', 'PAID_AND_ORDERED', 'PAID', 'IN_PRODUCTION', 'ON_ORDER', 'POA_ISSUED', 'IN_TRANSIT', 'PARTIALLY_DELIVERED', 'DELIVERED', 'COMPLETED'].includes(p.status) && (
+              <button
+                type="button"
+                onClick={() => openPoaModal(p)}
+                className={secondaryDocBtnCls}
+                title="Прикрепить доверенность формы Д-1"
+              >
+                📜 {p.poaNumber ? `Доверенность Д-1 №${p.poaNumber}` : 'Прикрепить Д-1'}
+              </button>
+            )}
+
+            {(p.waybills && p.waybills.length > 0) ? (
+              p.waybills.map((wb: any, idx: number) => (
+                <button
+                  key={wb.id}
+                  type="button"
+                  onClick={() => setPreviewFile({ url: formatTelegramOrFileUrl(wb.fileUrl), title: `🚚 Накладная ${wb.waybillNumber ? `№${wb.waybillNumber}` : `#${idx + 1}`} (Заявка #${p.id})` })}
+                  className={secondaryDocBtnCls}
+                >
+                  🚚 Накладная {wb.waybillNumber ? `№${wb.waybillNumber}` : `#${idx + 1}`}
+                </button>
+              ))
+            ) : p.deliveryNoteUrl ? (
+              <button
+                type="button"
+                onClick={() => setPreviewFile({ url: formatTelegramOrFileUrl(p.deliveryNoteUrl), title: `🚚 Накладная (Заявка #${p.id})` })}
+                className={secondaryDocBtnCls}
+              >
+                🚚 Накладная
+              </button>
+            ) : null}
+
+            {p.actFileUrl ? (
+              <button
+                type="button"
+                onClick={() => setPreviewFile({ url: formatTelegramOrFileUrl(p.actFileUrl), title: `📄 АВР (Услуга #${p.id})${p.actNumber ? ` №${p.actNumber}` : ''}` })}
+                className={secondaryDocBtnCls}
+              >
+                📄 АВР {p.actNumber ? `№${p.actNumber}` : ''}
+              </button>
+            ) : p.actIsEdo ? (
+              <span className="h-8 px-2.5 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700 text-xs font-medium inline-flex items-center">
+                📡 АВР (ЭДО{p.actNumber ? ` №${p.actNumber}` : ''})
+              </span>
+            ) : null}
+          </div>
+        )}
+
+        {p.invoiceComment && (
+          <div className="text-xs text-slate-800 dark:text-slate-200 bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg px-2.5 py-1">
+            💬 {p.invoiceComment}
+          </div>
+        )}
+      </div>
+    );
+  };
 
   const renderPurchaseActions = (p: any) => (
                     <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
@@ -3438,9 +3466,7 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
                         {p.poaDeliveryMethod === 'EDO' && p.edoEmail && (
                           <button
                             type="button"
-                            className="inline-btn"
-                            title="Скопировать почту ЭДО"
-                            style={{ fontSize: '0.72rem', padding: '2px 8px', background: 'rgba(14, 165, 233, 0.28)', color: '#e0f2fe', border: '1px solid rgba(56, 189, 248, 0.45)' }}
+                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 text-slate-800 dark:text-slate-100 border border-slate-200 dark:border-slate-700 text-xs font-medium cursor-pointer"
                             onClick={() => {
                               navigator.clipboard?.writeText(p.edoEmail);
                               showToast(`📋 Почта ЭДО скопирована: ${p.edoEmail}`, 'info');

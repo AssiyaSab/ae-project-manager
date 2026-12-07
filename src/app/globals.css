@@ -911,13 +911,6 @@ body {
     font-size: 0.8rem !important;
   }
 
-  .mobile-card-actions > div > div {
-    flex-direction: row !important;
-    flex-wrap: wrap !important;
-    align-items: center !important;
-    gap: 8px !important;
-  }
-
   .mobile-card-actions button,
   .mobile-card-actions label,
   .mobile-card-actions a {
