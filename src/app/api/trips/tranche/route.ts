@@ -52,6 +52,13 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: 'Командировка не найдена' }, { status: 404 });
     }
 
+    if (!['APPROVED_BY_DIRECTOR', 'DOCS_READY', 'APPROVED_FOR_PAYMENT', 'APPROVED', 'PAID'].includes(trip.status)) {
+      return NextResponse.json(
+        { error: 'Запрос недельного транша доступен только после одобрения основной командировки Директором' },
+        { status: 400 }
+      );
+    }
+
     const isParticipant =
       trip.employeeId === user.id ||
       trip.participants.some((p) => p.employeeId === user.id);

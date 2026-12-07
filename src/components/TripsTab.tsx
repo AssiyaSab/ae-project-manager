@@ -1854,7 +1854,7 @@ export default function TripsTab({ currentUser, projects, users }: any) {
                       </button>
                     )}
 
-                    {!['REJECTED', 'DOCS_SUBMITTED'].includes(t.status) &&
+                    {['APPROVED_BY_DIRECTOR', 'DOCS_READY', 'APPROVED_FOR_PAYMENT', 'APPROVED', 'PAID'].includes(t.status) &&
                       (currentUser?.role === 'ADMIN' ||
                         currentUser?.role === 'MANAGER' ||
                         currentUser?.id === t.employeeId ||
@@ -1972,7 +1972,9 @@ export default function TripsTab({ currentUser, projects, users }: any) {
                 </div>
 
                 {/* Заявки на недельные транши */}
-                {Array.isArray(t.weeklyTranches) && t.weeklyTranches.length > 0 && (
+                {['APPROVED_BY_DIRECTOR', 'DOCS_READY', 'APPROVED_FOR_PAYMENT', 'APPROVED', 'PAID', 'DOCS_SUBMITTED', 'COMPLETED'].includes(t.status) &&
+                  Array.isArray(t.weeklyTranches) &&
+                  t.weeklyTranches.length > 0 && (
                   <div style={{ marginTop: '8px', padding: '10px 12px', borderRadius: '8px', background: 'rgba(16, 185, 129, 0.06)', border: '1px solid rgba(16, 185, 129, 0.25)', display: 'flex', flexDirection: 'column', gap: '6px' }}>
                     <div style={{ fontSize: '0.78rem', fontWeight: 700, color: '#34d399' }}>
                       💵 Недельные транши ({t.weeklyTranches.length}):
@@ -2939,20 +2941,24 @@ export default function TripsTab({ currentUser, projects, users }: any) {
         );
       })()}
 
-      {trancheModalTrip && (
-        <div style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, background: 'rgba(0,0,0,0.8)', display: 'flex', justifyContent: 'center', alignItems: 'center', zIndex: 1000, padding: '16px' }}>
-          <div className="form-card" style={{ width: '480px', maxWidth: '100%', background: '#151b26' }}>
-            <h3 style={{ marginTop: 0, marginBottom: '6px' }}>💵 Запросить транш на неделю</h3>
+      {trancheModalTrip && (() => {
+        const tPCount = Math.max(1, Array.isArray(trancheModalTrip.participants) && trancheModalTrip.participants.length > 0 ? trancheModalTrip.participants.length : 1);
+        const tRate = Number(trancheModalTrip.dailyAllowanceRate) || rates.standardRate || 10000;
+        const tNumDays = Math.max(1, Number(trancheDays) || 0);
+        return (
+        <div style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, background: 'rgba(0,0,0,0.65)', display: 'flex', justifyContent: 'center', alignItems: 'center', zIndex: 1000, padding: '16px' }}>
+          <div className="form-card" style={{ width: '500px', maxWidth: '100%', background: 'var(--bg-card)', border: '1px solid var(--border-color)' }}>
+            <h3 style={{ marginTop: 0, marginBottom: '6px' }}>💵 Запросить транш на следующую неделю</h3>
             <p style={{ fontSize: '0.82rem', color: 'var(--text-muted)', marginTop: 0, marginBottom: '12px' }}>
-              Командировка #{trancheModalTrip.id} • {trancheModalTrip.destination}
+              Командировка #{trancheModalTrip.id} • {trancheModalTrip.destination} (1-я неделя уже включена в основную заявку)
             </p>
             <form onSubmit={handleTrancheSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
               <div style={{ display: 'flex', gap: '8px' }}>
                 <div style={{ flex: 2 }}>
-                  <label style={{ display: 'block', fontSize: '0.75rem', color: 'var(--text-muted)', marginBottom: '4px' }}>Период недели *</label>
+                  <label style={{ display: 'block', fontSize: '0.75rem', color: 'var(--text-muted)', marginBottom: '4px' }}>Период новой недели *</label>
                   <input
                     className="form-input"
-                    placeholder="Напр.: с 13.12 по 19.12 — 7 дн."
+                    placeholder="Напр.: с 14.12 по 20.12.2026"
                     value={trancheWeekLabel}
                     onChange={(e) => setTrancheWeekLabel(e.target.value)}
                     required
@@ -2968,17 +2974,17 @@ export default function TripsTab({ currentUser, projects, users }: any) {
                     onChange={(e) => {
                       const d = e.target.value;
                       setTrancheDays(d);
-                      const pCount = Math.max(1, Array.isArray(trancheModalTrip.participants) && trancheModalTrip.participants.length > 0 ? trancheModalTrip.participants.length : 1);
-                      const rate = Number(trancheModalTrip.dailyAllowanceRate) || rates.standardRate || 10000;
                       const numD = Math.max(1, Number(d) || 0);
-                      setTrancheDailyAllowance(String(Math.round(rate * numD * pCount * 100) / 100));
+                      setTrancheDailyAllowance(String(Math.round(tRate * numD * tPCount * 100) / 100));
                     }}
                     required
                   />
                 </div>
               </div>
               <div>
-                <label style={{ display: 'block', fontSize: '0.75rem', color: '#38bdf8', marginBottom: '4px' }}>Суточные на группу (₸)</label>
+                <label style={{ display: 'block', fontSize: '0.75rem', color: 'var(--text-primary)', fontWeight: 600, marginBottom: '4px' }}>
+                  1. Суточные за новую неделю (₸) · <span style={{ fontWeight: 400, color: 'var(--text-muted)' }}>{tNumDays} дн. × {tRate.toLocaleString('ru-RU')} ₸ × {tPCount} чел.</span>
+                </label>
                 <input
                   className="form-input"
                   type="number"
@@ -2989,14 +2995,14 @@ export default function TripsTab({ currentUser, projects, users }: any) {
                 />
               </div>
               <div style={{ display: 'flex', gap: '8px' }}>
-                <div style={{ flex: 1 }}>
-                  <label style={{ display: 'block', fontSize: '0.75rem', color: 'var(--text-muted)', marginBottom: '4px' }}>Проживание / аренда (₸)</label>
+                <div style={{ flex: 1.4 }}>
+                  <label style={{ display: 'block', fontSize: '0.75rem', color: 'var(--text-primary)', fontWeight: 600, marginBottom: '4px' }}>2. Проживание на новую неделю (по факту / план, ₸)</label>
                   <input
                     className="form-input"
                     type="number"
                     step="0.01"
                     min="0"
-                    placeholder="0"
+                    placeholder="0 — если жильё уже оплачено"
                     value={trancheAccomCost}
                     onChange={(e) => setTrancheAccomCost(e.target.value)}
                   />
@@ -3020,19 +3026,20 @@ export default function TripsTab({ currentUser, projects, users }: any) {
                 value={trancheComment}
                 onChange={(e) => setTrancheComment(e.target.value)}
               />
-              <div style={{ fontSize: '0.84rem', fontWeight: 700, color: '#34d399' }}>
+              <div style={{ fontSize: '0.86rem', fontWeight: 700, color: 'var(--text-primary)' }}>
                 Итого к выдаче: {formatMoney((Number(trancheDailyAllowance) || 0) + (Number(trancheAccomCost) || 0) + (Number(trancheOtherCost) || 0))}
               </div>
               <div style={{ display: 'flex', gap: '10px', marginTop: '6px' }}>
                 <button type="button" className="inline-btn" onClick={() => setTrancheModalTrip(null)}>Отмена</button>
-                <button type="submit" disabled={isSubmittingTranche} className="btn-submit" style={{ background: '#10b981', color: '#fff' }}>
+                <button type="submit" disabled={isSubmittingTranche} className="btn-submit" style={{ background: '#111827', color: '#fff' }}>
                   {isSubmittingTranche ? '⏳ Отправка...' : '💵 Отправить Директору'}
                 </button>
               </div>
             </form>
           </div>
         </div>
-      )}
+        );
+      })()}
 
       {accomModalTrip && (
         <div style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, background: 'rgba(0,0,0,0.8)', display: 'flex', justifyContent: 'center', alignItems: 'center', zIndex: 1000, padding: '16px' }}>
