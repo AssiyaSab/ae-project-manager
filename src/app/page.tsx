@@ -1506,7 +1506,12 @@ export default function Home() {
               if (item.refresh) refreshData();
             };
 
-            const firstName = currentUser?.name ? currentUser.name.split(' ')[0] : 'Коллега';
+            const getFirstName = (fullName?: string): string => {
+              if (!fullName || !fullName.trim()) return 'Коллега';
+              const parts = fullName.trim().split(/\s+/);
+              return parts.length >= 2 ? parts[1] : parts[0];
+            };
+            const firstName = getFirstName(currentUser?.name);
             const headerBtnStyle: React.CSSProperties = {
               background: theme === 'dark' ? '#334155' : '#F1F5F9',
               color: theme === 'dark' ? '#F8FAFC' : '#1E293B',
