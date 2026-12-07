@@ -3700,17 +3700,17 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
                         isSupply ||
                         (role === 'MANAGER' && !['COMPLETED', 'REJECTED'].includes(p.status)) ||
                         (currentUser?.id && currentUser.id === p.requesterId && ['NEW', 'PENDING_APPROVAL', 'PENDING', 'IN_SUPPLY', 'IN_PROCUREMENT'].includes(p.status))) && (
-                        <button onClick={() => setEditingPurchase(p)} className="inline-btn" style={{ background: 'rgba(255,255,255,0.1)', color: '#fff' }} title="Редактировать заявку">
+                        <button onClick={() => setEditingPurchase(p)} className="inline-flex items-center justify-center px-2 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-slate-200 border border-slate-200 dark:border-slate-700 hover:bg-slate-200 text-xs font-semibold cursor-pointer" title="Редактировать заявку">
                           ✏️
                         </button>
                       )}
-                      {(role === 'ADMIN' ||
+                      {(['ADMIN', 'DIRECTOR'].includes(role) ||
                         (currentUser?.id &&
                           currentUser.id === p.requesterId &&
                           ['NEW', 'PENDING_DEPARTMENT_HEAD', 'PENDING_APPROVAL', 'PENDING', 'IN_SUPPLY', 'IN_PROCUREMENT', 'PENDING_PAYMENT_APPROVAL', 'REJECTED'].includes(p.status) &&
                           !(p.invoices || []).some((inv: any) => inv.status === 'PAID' || inv.paidAt) &&
                           !p.paidAt)) && (
-                        <button onClick={() => handleDeletePurchase(p.id)} className="inline-btn" style={{ background: 'rgba(239, 68, 68, 0.2)', color: '#ef4444' }} title="Отменить и удалить заявку">
+                        <button onClick={() => handleDeletePurchase(p.id)} className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white dark:bg-slate-800 text-rose-600 border border-rose-200 dark:border-rose-800 hover:bg-rose-50 text-xs font-semibold cursor-pointer" title="Отменить и удалить заявку">
                           🗑️ Удалить
                         </button>
                       )}

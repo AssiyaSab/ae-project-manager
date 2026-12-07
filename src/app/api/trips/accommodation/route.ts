@@ -3,6 +3,7 @@ import { prisma } from '@/lib/db';
 import { validateAuth, createAuditLog, isChiefAccountantUser } from '@/lib/auth';
 import { sendTelegramMessage } from '@/lib/telegram';
 import { parseMoney, formatMoney, formatDirectorSignature } from '@/lib/formatters';
+import { deleteBlobsIfUnused } from '@/lib/blobCleanup';
 
 export const dynamic = 'force-dynamic';
 
@@ -308,5 +309,54 @@ export async function PATCH(request: Request) {
   } catch (error) {
     console.error('PATCH /api/trips/accommodation error:', error);
     return NextResponse.json({ error: 'Failed to update accommodation request' }, { status: 500 });
+  }
+}
+
+export async function DELETE(request: Request) {
+  const user = await validateAuth(request);
+  if (!user) {
+    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  }
+
+  try {
+    const { searchParams } = new URL(request.url);
+    const id = Number(searchParams.get('id'));
+    if (!id || isNaN(id)) {
+      return NextResponse.json({ error: 'id is required' }, { status: 400 });
+    }
+
+    const existing = await prisma.tripAccommodationRequest.findUnique({
+      where: { id },
+      include: { trip: { select: { id: true, employeeId: true } } },
+    });
+    if (!existing) {
+      return NextResponse.json({ error: 'Заявка на проживание не найдена' }, { status: 404 });
+    }
+
+    const isAuthor =
+      Boolean(existing.employeeId && existing.employeeId === user.id) ||
+      Boolean(existing.trip?.employeeId && existing.trip.employeeId === user.id);
+    const canDelete =
+      ['ADMIN', 'DIRECTOR'].includes(user.role) || (isAuthor && existing.status !== 'PAID');
+
+    if (!canDelete) {
+      return NextResponse.json(
+        { error: 'Удалить заявку на проживание может только Администратор/Директор или автор до оплаты' },
+        { status: 403 }
+      );
+    }
+
+    await prisma.tripAccommodationRequest.delete({ where: { id: existing.id } });
+    await deleteBlobsIfUnused([existing.receiptFileUrl, existing.closingReceiptUrl]);
+    await createAuditLog(
+      user.id || null,
+      'DELETE_TRIP_ACCOMMODATION',
+      `Удалена заявка на проживание #${existing.id} по командировке #${existing.tripId}`
+    );
+
+    return NextResponse.json({ success: true });
+  } catch (error) {
+    console.error('DELETE /api/trips/accommodation error:', error);
+    return NextResponse.json({ error: 'Failed to delete accommodation request' }, { status: 500 });
   }
 }

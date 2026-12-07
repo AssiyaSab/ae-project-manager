@@ -891,6 +891,33 @@ export default function TripsTab({ currentUser, projects, users }: any) {
     }
   };
 
+  const handleDeleteAccommodation = async (accomId: number) => {
+    if (!window.confirm('Удалить ошибочную заявку на проживание? Связанные файлы также будут удалены.')) return;
+    try {
+      const res = await fetch('/api/trips/accommodation?id=' + accomId, {
+        method: 'DELETE',
+        headers: getAuthHeaders(),
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        showToast(err.error || 'Не удалось удалить заявку на проживание', 'error');
+        return;
+      }
+      showToast('🗑️ Заявка на проживание удалена', 'success');
+      setTrips((prev) =>
+        prev.map((trip) =>
+          Array.isArray(trip.accommodationRequests)
+            ? { ...trip, accommodationRequests: trip.accommodationRequests.filter((item: any) => item.id !== accomId) }
+            : trip
+        )
+      );
+      fetchData();
+    } catch (e) {
+      console.error(e);
+      showToast('Ошибка сети при удалении заявки на проживание', 'error');
+    }
+  };
+
   const formatBreakdown = (t: any) => {
     const days = t.daysCount || 1;
     const dailyTotal = t.dailyAllowanceTotal || 0;
@@ -2086,12 +2113,12 @@ export default function TripsTab({ currentUser, projects, users }: any) {
                           t.employeeId === currentUser?.id ||
                           (Array.isArray(t.participants) && t.participants.some((pt: any) => pt.employeeId === currentUser?.id)));
                       return (
-                        <div key={ar.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px', fontSize: '0.78rem', padding: '6px 8px', borderRadius: '6px', background: 'rgba(255,255,255,0.03)' }}>
+                        <div key={ar.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px', fontSize: '0.78rem', padding: '8px 10px', borderRadius: '8px', background: 'var(--bg-input)', border: '1px solid var(--border-color)' }}>
                           <div>
-                            <span style={{ fontSize: '0.68rem', padding: '1px 6px', borderRadius: '4px', marginRight: '6px', background: isAdvance ? 'rgba(56,189,248,0.16)' : 'rgba(16,185,129,0.16)', color: isAdvance ? '#38bdf8' : '#34d399', fontWeight: 700 }}>
+                            <span className="inline-block text-[11px] px-2 py-0.5 rounded-full mr-1.5 bg-slate-200/70 dark:bg-slate-700 text-slate-800 dark:text-slate-100 font-semibold">
                               {isAdvance ? '💸 Аванс' : '🧾 Возмещение'}
                             </span>
-                            <strong>{ar.employee?.name || 'Сотрудник'}</strong>
+                            <strong style={{ color: 'var(--text-primary)' }}>{ar.employee?.name || 'Сотрудник'}</strong>
                             {canSeeAccomSum && <> — <strong className="tabular-nums">{formatMoney(ar.amount || 0)}</strong></>}
                             {ar.days ? ` (${ar.days} сут.)` : ''}
                             {ar.comment ? ` • ${ar.comment}` : ''}
@@ -2099,8 +2126,7 @@ export default function TripsTab({ currentUser, projects, users }: any) {
                               <button
                                 type="button"
                                 onClick={() => setPreviewFile({ url: formatTelegramOrFileUrl(ar.receiptFileUrl), title: `🧾 Чек / документ проживания #${ar.id}` })}
-                                className="inline-btn"
-                                style={{ marginLeft: '8px', background: 'rgba(56, 189, 248, 0.14)', color: '#38bdf8', fontSize: '0.71rem', padding: '2px 7px' }}
+                                className="inline-flex items-center gap-1 ml-2 px-2 py-0.5 rounded-lg bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-100 border border-slate-200 dark:border-slate-700 hover:bg-slate-50 text-[11px] font-semibold cursor-pointer"
                               >
                                 🧾 Чек
                               </button>
@@ -2109,51 +2135,48 @@ export default function TripsTab({ currentUser, projects, users }: any) {
                               <button
                                 type="button"
                                 onClick={() => setPreviewFile({ url: formatTelegramOrFileUrl(ar.closingReceiptUrl), title: `🧾 Закрывающий чек/АВР #${ar.id}` })}
-                                className="inline-btn"
-                                style={{ marginLeft: '6px', background: 'rgba(16, 185, 129, 0.16)', color: '#34d399', fontSize: '0.71rem', padding: '2px 7px' }}
+                                className="inline-flex items-center gap-1 ml-1.5 px-2 py-0.5 rounded-lg bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-100 border border-slate-200 dark:border-slate-700 hover:bg-slate-50 text-[11px] font-semibold cursor-pointer"
                               >
                                 📎 Закр. чек/АВР
                               </button>
                             )}
                             {ar.approvedByName && ar.directorApprovedAt && (
-                              <div style={{ fontSize: '0.7rem', color: '#34d399', fontWeight: 600, marginTop: '2px' }}>
+                              <div style={{ fontSize: '0.7rem', color: '#059669', fontWeight: 600, marginTop: '2px' }}>
                                 ✅ Утверждено: {formatDirectorSignature(ar.approvedByName)} ({formatShortDateTime(ar.directorApprovedAt)})
                               </div>
                             )}
                           </div>
                           <div style={{ display: 'flex', gap: '6px', alignItems: 'center', flexWrap: 'wrap' }}>
-                            <span style={{
-                              fontSize: '0.71rem',
-                              fontWeight: 700,
-                              padding: '2px 7px',
-                              borderRadius: '6px',
-                              background: ar.status === 'PAID' ? 'rgba(16,185,129,0.2)' : ar.status === 'AWAITING_RECEIPT' ? 'rgba(56,189,248,0.2)' : ar.status === 'APPROVED_BY_DIRECTOR' ? 'rgba(16,185,129,0.14)' : ar.status === 'REJECTED' ? 'rgba(239,68,68,0.2)' : 'rgba(245,158,11,0.2)',
-                              color: ar.status === 'PAID' ? '#10b981' : ar.status === 'AWAITING_RECEIPT' ? '#38bdf8' : ar.status === 'APPROVED_BY_DIRECTOR' ? '#34d399' : ar.status === 'REJECTED' ? '#ef4444' : '#fbbf24',
-                            }}>
+                            <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-100 border border-slate-200 dark:border-slate-700 whitespace-nowrap">
+                              <span
+                                className="w-1.5 h-1.5 rounded-full shrink-0"
+                                style={{
+                                  background:
+                                    ar.status === 'PAID'
+                                      ? '#10b981'
+                                      : ar.status === 'AWAITING_RECEIPT'
+                                        ? '#3b82f6'
+                                        : ar.status === 'APPROVED_BY_DIRECTOR'
+                                          ? '#10b981'
+                                          : ar.status === 'REJECTED'
+                                            ? '#ef4444'
+                                            : '#f59e0b',
+                                }}
+                              />
                               {ar.status === 'PAID'
-                                ? (isAdvance ? '✅ ЗАКРЫТО (ЧЕК/АВР СДАН)' : '✅ ВОЗМЕЩЕНО И ЗАКРЫТО')
+                                ? (isAdvance ? 'Закрыто (чек/АВР сдан)' : 'Возмещено и закрыто')
                                 : ar.status === 'AWAITING_RECEIPT'
-                                  ? '💳 ДЕНЬГИ ВЫДАНЫ (ЖДЕМ ЧЕК/АВР)'
+                                  ? 'Деньги выданы (ждём чек/АВР)'
                                   : ar.status === 'APPROVED_BY_DIRECTOR'
-                                    ? '🟢 ОДОБРЕНО ДИРЕКТОРОМ'
+                                    ? 'Одобрено директором'
                                     : ar.status === 'REJECTED'
-                                      ? '❌ ОТКЛОНЕНО'
-                                      : '⏳ ЖДЕТ ДИРЕКТОРА'}
+                                      ? 'Отклонено'
+                                      : 'Ждёт директора'}
                             </span>
                             {canUploadClosing && (
                               <label
-                                style={{
-                                  display: 'inline-flex',
-                                  alignItems: 'center',
-                                  gap: '5px',
-                                  cursor: uploadingClosingAccomId === ar.id ? 'wait' : 'pointer',
-                                  background: '#0ea5e9',
-                                  color: '#fff',
-                                  fontSize: '0.71rem',
-                                  fontWeight: 600,
-                                  padding: '3px 9px',
-                                  borderRadius: '6px',
-                                }}
+                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-[11px] font-semibold"
+                                style={{ cursor: uploadingClosingAccomId === ar.id ? 'wait' : 'pointer' }}
                               >
                                 {uploadingClosingAccomId === ar.id ? '🤖 Проверка чека...' : '📎 Загрузить чек или АВР'}
                                 <input
@@ -2175,8 +2198,7 @@ export default function TripsTab({ currentUser, projects, users }: any) {
                                   type="button"
                                   disabled={loadingKey === `accom_${ar.id}_APPROVE`}
                                   onClick={() => handleAccommodationAction(ar.id, 'APPROVE', ar.amount)}
-                                  className="inline-btn"
-                                  style={{ background: '#10b981', color: '#fff', fontSize: '0.71rem', padding: '3px 8px' }}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-[11px] font-semibold cursor-pointer"
                                 >
                                   ✅ Одобрить проживание
                                 </button>
@@ -2184,10 +2206,10 @@ export default function TripsTab({ currentUser, projects, users }: any) {
                                   type="button"
                                   disabled={loadingKey === `accom_${ar.id}_REJECT`}
                                   onClick={() => handleAccommodationAction(ar.id, 'REJECT', ar.amount)}
-                                  className="inline-btn"
-                                  style={{ background: '#ef4444', color: '#fff', fontSize: '0.71rem', padding: '3px 8px' }}
+                                  className="inline-flex items-center justify-center px-2 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 text-rose-600 border border-slate-200 dark:border-slate-700 hover:bg-rose-50 text-[11px] font-semibold cursor-pointer"
+                                  title="Отклонить"
                                 >
-                                  ❌
+                                  ✕
                                 </button>
                               </>
                             )}
@@ -2196,10 +2218,21 @@ export default function TripsTab({ currentUser, projects, users }: any) {
                                 type="button"
                                 disabled={loadingKey === `accom_${ar.id}_PAY`}
                                 onClick={() => handleAccommodationAction(ar.id, 'PAY', ar.amount)}
-                                className="inline-btn"
-                                style={{ background: '#10b981', color: '#fff', fontSize: '0.71rem', padding: '3px 8px', fontWeight: 600 }}
+                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-[11px] font-semibold cursor-pointer"
                               >
                                 {ar.paymentMode !== 'REIMBURSEMENT' ? '💳 Деньги выданы (Ждем чек/АВР)' : '💳 Возместить и закрыть'}
+                              </button>
+                            )}
+                            {(['ADMIN', 'DIRECTOR'].includes(currentUser?.role || '') ||
+                              ((ar.employeeId === currentUser?.id || t.employeeId === currentUser?.id) &&
+                                ar.status !== 'PAID')) && (
+                              <button
+                                type="button"
+                                onClick={() => handleDeleteAccommodation(ar.id)}
+                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white dark:bg-slate-800 text-rose-600 border border-rose-200 dark:border-rose-800 hover:bg-rose-50 text-[11px] font-semibold cursor-pointer"
+                                title="Удалить заявку на проживание"
+                              >
+                                🗑️ Удалить
                               </button>
                             )}
                           </div>
