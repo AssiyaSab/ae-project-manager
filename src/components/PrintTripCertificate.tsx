@@ -20,8 +20,8 @@ const PrintTripCertificate = forwardRef<HTMLDivElement, PrintTripCertificateProp
       : 'дней';
 
   const orderDate = formatDate(trip.approvedAt || trip.createdAt);
-  const orderNumber = trip.orderNumber || `${trip.id}-л/с`;
-  const certNumber = trip.certificateNumber || String(trip.id);
+  const orderNumber = trip.orderNumber?.trim() || '______________';
+  const certNumber = trip.certificateNumber?.trim() || '______________';
   const docYear = start.getFullYear() || new Date().getFullYear();
 
   const isApproved = ['APPROVED_BY_DIRECTOR', 'DOCS_READY', 'PAID', 'DOCS_SUBMITTED', 'APPROVED_FOR_PAYMENT', 'APPROVED', 'COMPLETED'].includes(trip.status);

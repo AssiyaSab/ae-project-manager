@@ -171,12 +171,8 @@ export default function TripsTab({ currentUser, projects, users }: any) {
 
     setInWorkTrip(t);
     setInWorkParticipant(participant);
-    setInWorkOrderNumber(
-      participant?.orderNumber || (pCount > 1 ? `${t.id}-${idx + 1}-л/с` : t.orderNumber || `${t.id}-л/с`)
-    );
-    setInWorkCertificateNumber(
-      participant?.certificateNumber || (pCount > 1 ? `${t.id}/${idx + 1}` : t.certificateNumber || String(t.id))
-    );
+    setInWorkOrderNumber(participant?.orderNumber || t.orderNumber || '');
+    setInWorkCertificateNumber(participant?.certificateNumber || t.certificateNumber || '');
     setInWorkDailyAllowance(String(defaultDaily));
     setInWorkTransportCost(String(defaultTrans));
     setInWorkAccommodationCost(String(defaultAccom));
@@ -849,7 +845,7 @@ export default function TripsTab({ currentUser, projects, users }: any) {
   };
 
   const handleDeleteTrip = async (id: number) => {
-    if (!window.confirm(`Вы действительно хотите отменить и удалить свою заявку №${id}? Это действие нельзя отменить.`)) return;
+    if (!window.confirm(`Удалить ошибочную заявку №${id}? Связанные PDF-файлы также будут удалены.`)) return;
     try {
       const res = await fetch('/api/trips?id=' + id, {
         method: 'DELETE',
@@ -865,6 +861,26 @@ export default function TripsTab({ currentUser, projects, users }: any) {
     } catch (e) {
       console.error(e);
       showToast('Ошибка сети при удалении командировки', 'error');
+    }
+  };
+
+  const handleDeleteTranche = async (trancheId: number) => {
+    if (!window.confirm('Удалить ошибочный недельный транш? Связанные PDF-файлы также будут удалены.')) return;
+    try {
+      const res = await fetch('/api/trips/tranche?id=' + trancheId, {
+        method: 'DELETE',
+        headers: getAuthHeaders(),
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        showToast(err.error || 'Не удалось удалить недельный транш', 'error');
+        return;
+      }
+      showToast('🗑️ Недельный транш удалён', 'success');
+      fetchData();
+    } catch (e) {
+      console.error(e);
+      showToast('Ошибка сети при удалении недельного транша', 'error');
     }
   };
 
@@ -1644,7 +1660,7 @@ export default function TripsTab({ currentUser, projects, users }: any) {
                                   {pt.employee?.title && <span style={{ color: 'var(--text-muted)', marginLeft: '5px' }}>({pt.employee.title})</span>}
                                   {isPartReady && (
                                     <span style={{ color: '#93c5fd', marginLeft: '8px', fontSize: '0.74rem' }}>
-                                      Приказ №{partTripData.orderNumber || `${t.id}-л/с`} • Удост. №{partTripData.certificateNumber || t.id}
+                                      Приказ №{partTripData.orderNumber || '____'} • Удост. №{partTripData.certificateNumber || '____'}
                                       {isAccountingOrAdmin && (pt.totalBudget > 0 || t.totalBudget > 0) ? ` • ${formatMoney(pt.totalBudget > 0 ? pt.totalBudget : t.totalBudget)}` : ''}
                                     </span>
                                   )}
@@ -1910,8 +1926,8 @@ export default function TripsTab({ currentUser, projects, users }: any) {
                             allowanceMode: t.allowanceMode || 'FULL',
                             ticketAmount: t.ticketAmount ?? 0,
                             requireAccommodation: Boolean(t.requireAccommodation),
-                            orderNumber: t.orderNumber || `${t.id}-л/с`,
-                            certificateNumber: t.certificateNumber || String(t.id),
+                            orderNumber: t.orderNumber || '',
+                            certificateNumber: t.certificateNumber || '',
                             dailyAllowanceTotal: t.dailyAllowanceTotal ?? 0,
                             manualOverrideBudget: t.totalBudget > 0 ? t.totalBudget : t.budget || 0,
                           });
@@ -2042,6 +2058,19 @@ export default function TripsTab({ currentUser, projects, users }: any) {
                             >
                               📄 Заявка на транш (PDF)
                             </button>
+                            {(currentUser?.role === 'ADMIN' ||
+                              ((tr.requesterId === currentUser?.id || t.employeeId === currentUser?.id) &&
+                                tr.status !== 'PAID')) && (
+                              <button
+                                type="button"
+                                onClick={() => handleDeleteTranche(tr.id)}
+                                className="inline-btn"
+                                style={{ background: 'rgba(239, 68, 68, 0.16)', color: '#ef4444', border: '1px solid rgba(239, 68, 68, 0.35)', fontSize: '0.71rem', padding: '3px 8px' }}
+                                title="Удалить недельный транш"
+                              >
+                                🗑️ Удалить
+                              </button>
+                            )}
                           </div>
                         </div>
                       );
@@ -2649,26 +2678,24 @@ export default function TripsTab({ currentUser, projects, users }: any) {
             >
               <div>
                 <label style={{ display: 'block', fontSize: '0.78rem', color: 'var(--text-muted)', marginBottom: '4px' }}>
-                  Регистрационный номер приказа *
+                  Регистрационный номер приказа (необязательно — если пусто, в PDF будет прочерк)
                 </label>
                 <input
                   className="form-input"
-                  placeholder="Например: 264-л/с"
+                  placeholder="Оставьте пустым для прочерка № ______________"
                   value={inWorkOrderNumber}
                   onChange={(e) => setInWorkOrderNumber(e.target.value)}
-                  required
                 />
               </div>
               <div>
                 <label style={{ display: 'block', fontSize: '0.78rem', color: 'var(--text-muted)', marginBottom: '4px' }}>
-                  Номер командировочного удостоверения *
+                  Номер командировочного удостоверения (необязательно — если пусто, в PDF будет прочерк)
                 </label>
                 <input
                   className="form-input"
-                  placeholder="Например: 45"
+                  placeholder="Оставьте пустым для прочерка № ______________"
                   value={inWorkCertificateNumber}
                   onChange={(e) => setInWorkCertificateNumber(e.target.value)}
-                  required
                 />
               </div>
               <div>

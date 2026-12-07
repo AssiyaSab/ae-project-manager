@@ -4,6 +4,7 @@ import { validateAuth, createAuditLog, isChiefAccountantUser } from '@/lib/auth'
 import { sendTelegramMessage } from '@/lib/telegram';
 import { parseMoney, formatDirectorSignature } from '@/lib/formatters';
 import { generateAndSaveTranchePdf } from '@/lib/bakedTripPdfs';
+import { deleteBlobIfUnused } from '@/lib/blobCleanup';
 
 export const dynamic = 'force-dynamic';
 
@@ -261,5 +262,53 @@ export async function PATCH(request: Request) {
   } catch (error) {
     console.error('PATCH /api/trips/tranche error:', error);
     return NextResponse.json({ error: 'Failed to update weekly tranche' }, { status: 500 });
+  }
+}
+
+export async function DELETE(request: Request) {
+  const user = await validateAuth(request);
+  if (!user) {
+    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  }
+
+  try {
+    const { searchParams } = new URL(request.url);
+    const id = Number(searchParams.get('id'));
+    if (!id || isNaN(id)) {
+      return NextResponse.json({ error: 'id is required' }, { status: 400 });
+    }
+
+    const existing = await prisma.tripWeeklyTranche.findUnique({
+      where: { id },
+      include: { trip: { select: { id: true, employeeId: true } } },
+    });
+    if (!existing) {
+      return NextResponse.json({ error: 'Недельный транш не найден' }, { status: 404 });
+    }
+
+    const isAuthor =
+      Boolean(existing.requesterId && existing.requesterId === user.id) ||
+      Boolean(existing.trip?.employeeId && existing.trip.employeeId === user.id);
+    const canDelete = user.role === 'ADMIN' || (isAuthor && existing.status !== 'PAID');
+
+    if (!canDelete) {
+      return NextResponse.json(
+        { error: 'Удалить недельный транш может только Администратор/Директор или автор до оплаты' },
+        { status: 403 }
+      );
+    }
+
+    await prisma.tripWeeklyTranche.delete({ where: { id: existing.id } });
+    await deleteBlobIfUnused(existing.pdfUrl, null);
+    await createAuditLog(
+      user.id || null,
+      'DELETE_TRIP_TRANCHE',
+      `Удалён недельный транш #${existing.id} (${existing.weekLabel}) по командировке #${existing.tripId}`
+    );
+
+    return NextResponse.json({ success: true });
+  } catch (error) {
+    console.error('DELETE /api/trips/tranche error:', error);
+    return NextResponse.json({ error: 'Failed to delete weekly tranche' }, { status: 500 });
   }
 }

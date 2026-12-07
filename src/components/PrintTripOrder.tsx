@@ -17,7 +17,7 @@ const PrintTripOrder = forwardRef<HTMLDivElement, PrintTripOrderProps>(({ trip }
   const monthsRu = ['января', 'февраля', 'марта', 'апреля', 'мая', 'июня', 'июля', 'августа', 'сентября', 'октября', 'ноября', 'декабря'];
   const formattedDate = `${creationDate.getDate()} ${monthsRu[creationDate.getMonth()]} ${creationDate.getFullYear()} года`;
   const approvedDateStr = formatDate(trip.approvedAt || trip.createdAt);
-  const orderNum = trip.orderNumber || `${trip.id}-л/с`;
+  const orderNum = trip.orderNumber?.trim() || '______________';
   const isApproved = ['APPROVED_BY_DIRECTOR', 'DOCS_READY', 'PAID', 'DOCS_SUBMITTED', 'APPROVED_FOR_PAYMENT', 'APPROVED', 'COMPLETED'].includes(trip.status);
 
   return (
