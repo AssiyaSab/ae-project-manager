@@ -74,6 +74,17 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [replaceOfficeTarget, setReplaceOfficeTarget] = useState<{ kind: 'main' | 'subinvoice'; id: number } | null>(null);
   const replaceOfficeInputRef = useRef<HTMLInputElement>(null);
+  const resultsListRef = useRef<HTMLDivElement>(null);
+  const [statusCounts, setStatusCounts] = useState<Record<string, number>>({});
+  const [showMobileExtraFilters, setShowMobileExtraFilters] = useState(false);
+
+  const scrollToResultsOnMobile = () => {
+    if (typeof window !== 'undefined' && window.innerWidth < 768) {
+      setTimeout(() => {
+        resultsListRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }, 60);
+    }
+  };
 
   // Convert Cashless -> Cash / Reimbursement Modal State
   const [convertCashModalPurchase, setConvertCashModalPurchase] = useState<any>(null);
@@ -327,7 +338,7 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
       if (searchQuery.trim()) params.set('search', searchQuery.trim());
       if (showFullArchive) params.set('includeArchive', '1');
       if (
-        ['SUPPLY_ALL', 'NEW', 'IN_SUPPLY', 'PENDING_PAYMENT_APPROVAL', 'APPROVED_FOR_PAYMENT', 'IN_TRANSIT', 'PARTIALLY_DELIVERED', 'DELIVERED', 'AWAITING_ACT', 'COMPLETED', 'REJECTED'].includes(
+        ['SUPPLY_ALL', 'NEW', 'PENDING_GIP', 'SUPPLY', 'IN_SUPPLY', 'GIP_INVOICE', 'PENDING_PAYMENT_APPROVAL', 'ACCOUNTANT', 'APPROVED_FOR_PAYMENT', 'POA_ISSUED', 'IN_TRANSIT', 'PARTIALLY_DELIVERED', 'RECEIVED_PENDING_DOCS', 'DELIVERED', 'AWAITING_ACT', 'COMPLETED', 'REJECTED'].includes(
           statusFilter
         )
       ) {
@@ -345,6 +356,9 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
         setPurchases(pRes.items);
         setTotalCount(Number(pRes.totalCount) || 0);
         setTotalPages(Number(pRes.totalPages) || 1);
+        if (pRes.statusCounts && typeof pRes.statusCounts === 'object') {
+          setStatusCounts(pRes.statusCounts);
+        }
       }
     } catch (e) {
       console.error(e);
@@ -2074,9 +2088,9 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
       return ['NEW', 'IN_SUPPLY', 'IN_PROCUREMENT', 'PAID', 'PAID_AND_ORDERED', 'PARTIALLY_DELIVERED'].includes(p.status);
     }
     if (statusFilter === 'NEW') return p.status === 'NEW';
-    if (statusFilter === 'PENDING_GIP') return ['PENDING_APPROVAL', 'PENDING', 'PENDING_EXPENSE'].includes(p.status);
-    if (statusFilter === 'SUPPLY') return ['IN_SUPPLY', 'IN_PROCUREMENT', 'APPROVED'].includes(p.status);
-    if (statusFilter === 'GIP_INVOICE') return p.status === 'PENDING_PAYMENT_APPROVAL';
+    if (statusFilter === 'PENDING_GIP' || statusFilter === 'GIP_INVOICE') {
+      return ['PENDING_APPROVAL', 'PENDING', 'PENDING_EXPENSE', 'PENDING_PAYMENT_APPROVAL'].includes(p.status);
+    }
     if (statusFilter === 'ACCOUNTANT') return ['APPROVED_FOR_PAYMENT', 'APPROVED_EXPENSE'].includes(p.status);
     if (statusFilter === 'POA_ISSUED') return ['PAID_AND_ORDERED', 'PAID', 'POA_ISSUED'].includes(p.status);
     if (statusFilter === 'IN_TRANSIT') return ['IN_TRANSIT', 'POA_ISSUED', 'PAID_AND_ORDERED', 'PAID'].includes(p.status);
@@ -2947,49 +2961,38 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
         {/* СТРОКА 1: АНАЛИТИКА И ФИЛЬТР ПО НАПРАВЛЕНИЯМ (ТОЛЬКО ДЛЯ ADMIN / MANAGER / CHIEF_ACCOUNTANT) */}
         {['ADMIN', 'MANAGER', 'CHIEF_ACCOUNTANT'].includes(role) && (
         <div style={{ display: 'flex', gap: '8px', marginTop: '6px', flexWrap: 'wrap', alignItems: 'center', padding: '6px 10px', background: 'var(--bg-input)', borderRadius: '8px', border: '1px solid var(--border-color)' }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
-            <span style={{ fontSize: '0.78rem', color: 'var(--text-muted)', fontWeight: 600 }}>📊 Аналитика:</span>
-            <select 
-              className="form-select" 
-              style={{ width: 'auto', minWidth: '170px', padding: '4px 8px', fontSize: '0.78rem', height: '30px' }}
-              value={projectFilter}
-              onChange={e => setProjectFilter(e.target.value)}
-            >
-              <option value="ALL">Все проекты</option>
-              {projects.map((p: any) => <option key={p.id} value={p.id}>{p.name}</option>)}
-            </select>
-          </div>
+          <span style={{ fontSize: '0.78rem', color: 'var(--text-muted)', fontWeight: 600 }}>📊 Направления:</span>
 
           <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', alignItems: 'center', flex: 1 }}>
             <button
               type="button"
-              onClick={() => setDisciplineFilter('ALL')}
+              onClick={() => { setDisciplineFilter('ALL'); scrollToResultsOnMobile(); }}
               className="inline-btn"
-              style={{ fontSize: '0.75rem', padding: '4px 10px', background: disciplineFilter === 'ALL' ? '#334155' : 'var(--bg-card)', color: disciplineFilter === 'ALL' ? '#fff' : 'var(--text-primary)', border: disciplineFilter === 'ALL' ? '1px solid #64748b' : '1px solid var(--border-color)' }}
+              style={{ fontSize: '0.75rem', padding: '4px 10px', background: disciplineFilter === 'ALL' ? '#111827' : 'var(--bg-card)', color: disciplineFilter === 'ALL' ? '#fff' : 'var(--text-primary)', border: '1px solid var(--border-color)' }}
             >
               Все
             </button>
             <button
               type="button"
-              onClick={() => setDisciplineFilter(disciplineFilter === 'KIP' ? 'ALL' : 'KIP')}
+              onClick={() => { setDisciplineFilter(disciplineFilter === 'KIP' ? 'ALL' : 'KIP'); scrollToResultsOnMobile(); }}
               className="inline-btn"
-              style={{ fontSize: '0.75rem', padding: '4px 10px', background: disciplineFilter === 'KIP' ? 'rgba(14, 165, 233, 0.25)' : 'rgba(14, 165, 233, 0.08)', color: '#0284c7', border: disciplineFilter === 'KIP' ? '1px solid #0ea5e9' : '1px solid rgba(14, 165, 233, 0.35)' }}
+              style={{ fontSize: '0.75rem', padding: '4px 10px', background: disciplineFilter === 'KIP' ? '#111827' : 'var(--bg-card)', color: disciplineFilter === 'KIP' ? '#fff' : 'var(--text-primary)', border: '1px solid var(--border-color)' }}
             >
               🎛️ КИПиА ({analytics.kipCount}): <strong>{analytics.kipSum.toLocaleString('ru-RU')} ₸</strong>
             </button>
             <button
               type="button"
-              onClick={() => setDisciplineFilter(disciplineFilter === 'ELECTRO' ? 'ALL' : 'ELECTRO')}
+              onClick={() => { setDisciplineFilter(disciplineFilter === 'ELECTRO' ? 'ALL' : 'ELECTRO'); scrollToResultsOnMobile(); }}
               className="inline-btn"
-              style={{ fontSize: '0.75rem', padding: '4px 10px', background: disciplineFilter === 'ELECTRO' ? 'rgba(245, 158, 11, 0.25)' : 'rgba(245, 158, 11, 0.08)', color: '#d97706', border: disciplineFilter === 'ELECTRO' ? '1px solid #f59e0b' : '1px solid rgba(245, 158, 11, 0.35)' }}
+              style={{ fontSize: '0.75rem', padding: '4px 10px', background: disciplineFilter === 'ELECTRO' ? '#111827' : 'var(--bg-card)', color: disciplineFilter === 'ELECTRO' ? '#fff' : 'var(--text-primary)', border: '1px solid var(--border-color)' }}
             >
               ⚡ Электрика ({analytics.electroCount}): <strong>{analytics.electroSum.toLocaleString('ru-RU')} ₸</strong>
             </button>
             <button
               type="button"
-              onClick={() => setDisciplineFilter(disciplineFilter === 'GENERAL' ? 'ALL' : 'GENERAL')}
+              onClick={() => { setDisciplineFilter(disciplineFilter === 'GENERAL' ? 'ALL' : 'GENERAL'); scrollToResultsOnMobile(); }}
               className="inline-btn"
-              style={{ fontSize: '0.75rem', padding: '4px 10px', background: disciplineFilter === 'GENERAL' ? '#475569' : 'var(--bg-card)', color: disciplineFilter === 'GENERAL' ? '#fff' : 'var(--text-secondary)', border: '1px solid var(--border-color)' }}
+              style={{ fontSize: '0.75rem', padding: '4px 10px', background: disciplineFilter === 'GENERAL' ? '#111827' : 'var(--bg-card)', color: disciplineFilter === 'GENERAL' ? '#fff' : 'var(--text-primary)', border: '1px solid var(--border-color)' }}
             >
               📦 Общее ({analytics.generalCount}): <strong>{analytics.generalSum.toLocaleString('ru-RU')} ₸</strong>
             </button>
@@ -3058,117 +3061,143 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
 
         {/* СТРОКА 3: КНОПКИ СТАТУСОВ СО СЧЁТЧИКАМИ */}
         {(() => {
-          const cSupplyTodo = purchases.filter((p) => ['NEW', 'IN_SUPPLY', 'IN_PROCUREMENT', 'PAID', 'PAID_AND_ORDERED', 'PARTIALLY_DELIVERED'].includes(p.status)).length;
-          const cPendingGip = purchases.filter((p) => ['PENDING_APPROVAL', 'PENDING', 'PENDING_EXPENSE'].includes(p.status)).length;
-          const cInSupply = purchases.filter((p) => ['IN_SUPPLY', 'IN_PROCUREMENT', 'APPROVED'].includes(p.status)).length;
-          const cGipInvoice = purchases.filter((p) => p.status === 'PENDING_PAYMENT_APPROVAL').length;
-          const cAccountant = purchases.filter((p) => ['APPROVED_FOR_PAYMENT', 'APPROVED_EXPENSE'].includes(p.status)).length;
-          const cPoa = purchases.filter((p) => ['PAID_AND_ORDERED', 'PAID', 'POA_ISSUED'].includes(p.status)).length;
-          const cInTransit = purchases.filter((p) => ['IN_TRANSIT', 'POA_ISSUED', 'PAID_AND_ORDERED', 'PAID'].includes(p.status)).length;
-          const cPendingDocs = purchases.filter((p) => p.status === 'RECEIVED_PENDING_DOCS').length;
-          const cDelivered = purchases.filter((p) => ['DELIVERED', 'RECEIVED_PENDING_DOCS', 'COMPLETED'].includes(p.status)).length;
+          const hasServerCounts = Object.keys(statusCounts).length > 0;
+          const sumStatuses = (statuses: string[]) =>
+            hasServerCounts
+              ? statuses.reduce((acc, st) => acc + (statusCounts[st] || 0), 0)
+              : purchases.filter((p) => statuses.includes(p.status)).length;
+          const cAll = hasServerCounts
+            ? Object.values(statusCounts).reduce((a, b) => a + b, 0)
+            : purchases.length;
+          const cSupplyTodo = sumStatuses(['NEW', 'IN_SUPPLY', 'IN_PROCUREMENT', 'PAID', 'PAID_AND_ORDERED', 'PARTIALLY_DELIVERED']);
+          const cPendingGip = sumStatuses(['PENDING_APPROVAL', 'PENDING', 'PENDING_EXPENSE', 'PENDING_PAYMENT_APPROVAL']);
+          const cInSupply = sumStatuses(['IN_SUPPLY', 'IN_PROCUREMENT', 'APPROVED']);
+          const cAccountant = sumStatuses(['APPROVED_FOR_PAYMENT', 'APPROVED_EXPENSE']);
+          const cPoa = sumStatuses(['PAID_AND_ORDERED', 'PAID', 'POA_ISSUED']);
+          const cInTransit = sumStatuses(['IN_TRANSIT', 'POA_ISSUED', 'PAID_AND_ORDERED', 'PAID', 'IN_PRODUCTION', 'ON_ORDER']);
+          const cPendingDocs = sumStatuses(['RECEIVED_PENDING_DOCS']);
+          const cDelivered = sumStatuses(['DELIVERED', 'RECEIVED_PENDING_DOCS', 'COMPLETED']);
+
+          const selectStatusFilter = (nextStatus: string) => {
+            setStatusFilter(nextStatus);
+            scrollToResultsOnMobile();
+          };
+
+          const pillCls = (isActive: boolean) =>
+            `shrink-0 whitespace-nowrap px-3 py-1.5 rounded-xl text-xs font-semibold border cursor-pointer transition ${
+              isActive
+                ? 'bg-slate-900 text-white border-slate-900'
+                : 'bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 text-slate-800 dark:text-slate-100 border-slate-200 dark:border-slate-700'
+            }`;
 
           return (
-            <div style={{ display: 'flex', gap: '6px', marginTop: '8px', flexWrap: 'wrap', alignItems: 'center' }}>
+            <div className="flex overflow-x-auto no-scrollbar gap-2 py-1 mt-2 md:flex-wrap items-center">
               {role === 'SUPPLY' && (
                 <button
-                  onClick={() => setStatusFilter('SUPPLY_ALL')}
-                  className="inline-btn"
-                  style={{ background: statusFilter === 'SUPPLY_ALL' ? '#111827' : 'var(--bg-input)', color: statusFilter === 'SUPPLY_ALL' ? '#fff' : 'var(--text-primary)', border: '1px solid var(--border-color)', borderRadius: '10px', fontWeight: 600, fontSize: '0.76rem', padding: '5px 10px' }}
+                  type="button"
+                  onClick={() => selectStatusFilter('SUPPLY_ALL')}
+                  className={pillCls(statusFilter === 'SUPPLY_ALL')}
                 >
                   📦 К исполнению ({cSupplyTodo})
                 </button>
               )}
 
               <button
-                onClick={() => setStatusFilter('ALL')}
-                className="inline-btn"
-                style={{ background: statusFilter === 'ALL' ? '#111827' : 'var(--bg-input)', color: statusFilter === 'ALL' ? '#fff' : 'var(--text-primary)', border: '1px solid var(--border-color)', borderRadius: '10px', fontSize: '0.76rem', padding: '5px 10px' }}
+                type="button"
+                onClick={() => selectStatusFilter('ALL')}
+                className={pillCls(statusFilter === 'ALL')}
               >
-                Все ({purchases.length})
+                Все ({cAll})
               </button>
 
               <button
-                onClick={() => setStatusFilter('PENDING_GIP')}
-                className="inline-btn"
-                style={{ background: statusFilter === 'PENDING_GIP' ? '#111827' : 'var(--bg-input)', color: statusFilter === 'PENDING_GIP' ? '#fff' : 'var(--text-primary)', border: '1px solid var(--border-color)', borderRadius: '10px', fontSize: '0.76rem', padding: '5px 10px' }}
+                type="button"
+                onClick={() => selectStatusFilter('PENDING_GIP')}
+                className={pillCls(statusFilter === 'PENDING_GIP' || statusFilter === 'GIP_INVOICE')}
               >
                 ⏳ Ждут Директора ({cPendingGip})
               </button>
 
               <button
-                onClick={() => setStatusFilter('SUPPLY')}
-                className="inline-btn"
-                style={{ background: statusFilter === 'SUPPLY' ? '#111827' : 'var(--bg-input)', color: statusFilter === 'SUPPLY' ? '#fff' : 'var(--text-primary)', border: '1px solid var(--border-color)', borderRadius: '10px', fontSize: '0.76rem', padding: '5px 10px' }}
+                type="button"
+                onClick={() => selectStatusFilter('SUPPLY')}
+                className={pillCls(statusFilter === 'SUPPLY')}
               >
                 📦 В снабжении ({cInSupply})
               </button>
 
               <button
-                onClick={() => setStatusFilter('GIP_INVOICE')}
-                className="inline-btn"
-                style={{ background: statusFilter === 'GIP_INVOICE' ? '#111827' : 'var(--bg-input)', color: statusFilter === 'GIP_INVOICE' ? '#fff' : 'var(--text-primary)', border: '1px solid var(--border-color)', borderRadius: '10px', fontSize: '0.76rem', padding: '5px 10px' }}
-              >
-                📑 Утверждение счета ({cGipInvoice})
-              </button>
-
-              <button
-                onClick={() => setStatusFilter('ACCOUNTANT')}
-                className="inline-btn"
-                style={{ background: statusFilter === 'ACCOUNTANT' ? '#111827' : 'var(--bg-input)', color: statusFilter === 'ACCOUNTANT' ? '#fff' : 'var(--text-primary)', border: '1px solid var(--border-color)', borderRadius: '10px', fontSize: '0.76rem', padding: '5px 10px' }}
+                type="button"
+                onClick={() => selectStatusFilter('ACCOUNTANT')}
+                className={pillCls(statusFilter === 'ACCOUNTANT')}
               >
                 💳 На оплате ({cAccountant})
               </button>
 
               <button
-                onClick={() => setStatusFilter('POA_ISSUED')}
-                className="inline-btn"
-                style={{ background: statusFilter === 'POA_ISSUED' ? '#111827' : 'var(--bg-input)', color: statusFilter === 'POA_ISSUED' ? '#fff' : 'var(--text-primary)', border: '1px solid var(--border-color)', borderRadius: '10px', fontSize: '0.76rem', padding: '5px 10px' }}
+                type="button"
+                onClick={() => selectStatusFilter('POA_ISSUED')}
+                className={pillCls(statusFilter === 'POA_ISSUED')}
               >
                 📜 Д-1 ({cPoa})
               </button>
 
               <button
-                onClick={() => setStatusFilter('IN_TRANSIT')}
-                className="inline-btn"
-                style={{ background: statusFilter === 'IN_TRANSIT' ? '#111827' : 'var(--bg-input)', color: statusFilter === 'IN_TRANSIT' ? '#fff' : 'var(--text-primary)', border: '1px solid var(--border-color)', borderRadius: '10px', fontSize: '0.76rem', padding: '5px 10px' }}
+                type="button"
+                onClick={() => selectStatusFilter('IN_TRANSIT')}
+                className={pillCls(statusFilter === 'IN_TRANSIT')}
               >
                 🚚 В пути ({cInTransit})
               </button>
 
               {['ACCOUNTANT', 'CHIEF_ACCOUNTANT', 'ADMIN'].includes(role) && (
                 <button
-                  onClick={() => setStatusFilter('RECEIVED_PENDING_DOCS')}
-                  className="inline-btn"
-                  style={{ background: statusFilter === 'RECEIVED_PENDING_DOCS' ? '#111827' : 'var(--bg-input)', color: statusFilter === 'RECEIVED_PENDING_DOCS' ? '#fff' : 'var(--text-primary)', border: '1px solid var(--border-color)', borderRadius: '10px', fontSize: '0.76rem', padding: '5px 10px', fontWeight: 600 }}
+                  type="button"
+                  onClick={() => selectStatusFilter('RECEIVED_PENDING_DOCS')}
+                  className={pillCls(statusFilter === 'RECEIVED_PENDING_DOCS')}
                 >
                   📑 Ожидают накладную ({cPendingDocs})
                 </button>
               )}
 
               <button
-                onClick={() => setStatusFilter('DELIVERED')}
-                className="inline-btn"
-                style={{ background: statusFilter === 'DELIVERED' ? '#111827' : 'var(--bg-input)', color: statusFilter === 'DELIVERED' ? '#fff' : 'var(--text-primary)', border: '1px solid var(--border-color)', borderRadius: '10px', fontSize: '0.76rem', padding: '5px 10px' }}
+                type="button"
+                onClick={() => selectStatusFilter('DELIVERED')}
+                className={pillCls(statusFilter === 'DELIVERED')}
               >
                 ✅ На складе ({cDelivered})
               </button>
 
               <button
                 type="button"
-                onClick={() => { setShowFullArchive((v) => !v); setPage(1); }}
-                className="inline-btn"
-                style={{ background: showFullArchive ? '#111827' : 'var(--bg-input)', color: showFullArchive ? '#fff' : 'var(--text-primary)', border: '1px solid var(--border-color)', borderRadius: '10px', fontSize: '0.76rem', padding: '5px 10px' }}
+                onClick={() => { setShowFullArchive((v) => !v); setPage(1); scrollToResultsOnMobile(); }}
+                className={pillCls(showFullArchive)}
                 title="По умолчанию загружаются активные заявки и закрытые за последние 30 дней"
               >
-                {showFullArchive ? '📦 Скрыть старый архив' : '📦 Показать весь архив'}
+                {showFullArchive ? '📦 Скрыть старый архив' : '📦 Весь архив'}
               </button>
             </div>
           );
         })()}
 
+        {/* MOBILE TOGGLE FOR EXTRA FILTERS */}
+        <div className="md:hidden mt-2 flex items-center justify-between gap-2">
+          <button
+            type="button"
+            onClick={() => setShowMobileExtraFilters((v) => !v)}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-slate-100 border border-slate-200 dark:border-slate-700 text-xs font-semibold cursor-pointer"
+          >
+            <span>⚙️ Ещё фильтры</span>
+            {(filterProjectId !== 'ALL' || filterEmployeeId !== 'ALL' || filterApprovedById !== 'ALL') && (
+              <span className="w-2 h-2 rounded-full bg-slate-900 dark:bg-white inline-block" />
+            )}
+            <span className="text-[10px] opacity-70">{showMobileExtraFilters ? '▲' : '▼'}</span>
+          </button>
+          <span className="text-xs text-slate-500">Найдено: {totalCount}</span>
+        </div>
+
         {/* GMAIL PAGINATION & PROJECT/EMPLOYEE FILTERS (TOP) */}
-        <div style={{ marginTop: '8px' }}>
+        <div className={showMobileExtraFilters ? 'block mt-2' : 'hidden md:block mt-2'}>
           <GmailPaginationBar
             projects={projects}
             users={users}
@@ -3214,7 +3243,7 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
         </div>
 
         {/* MOBILE BANK-STYLE PURCHASE CARDS */}
-        <div className="md:hidden flex flex-col gap-3 mt-3">
+        <div ref={resultsListRef} className="md:hidden flex flex-col gap-3 mt-3 scroll-mt-4">
           {filteredPurchases.map((p) => {
             const totalSum = (p.invoices && p.invoices.length > 0)
               ? p.invoices.reduce((s: number, inv: any) => s + (Number(inv.amount) || 0), 0)

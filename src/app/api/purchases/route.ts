@@ -60,24 +60,58 @@ export async function GET(request: Request) {
       }
     }
 
-    const extraFilters: any[] = [];
+    const baseFilters: any[] = [];
     if (projectIdParam && projectIdParam !== 'ALL' && !isNaN(Number(projectIdParam))) {
-      extraFilters.push({ projectId: Number(projectIdParam) });
+      baseFilters.push({ projectId: Number(projectIdParam) });
     }
     const canFilterByEmployee = ['ADMIN', 'CHIEF_ACCOUNTANT', 'ACCOUNTANT', 'SUPPLY', 'WAREHOUSE', 'MANAGER'].includes(user.role);
     if (canFilterByEmployee && employeeIdParam && employeeIdParam !== 'ALL' && !isNaN(Number(employeeIdParam))) {
       const empIdNum = Number(employeeIdParam);
-      extraFilters.push({
+      baseFilters.push({
         OR: [{ requesterId: empIdNum }, { poaEmployeeId: empIdNum }],
       });
     }
     if (['ADMIN', 'CHIEF_ACCOUNTANT'].includes(user.role) && approvedByIdParam && approvedByIdParam !== 'ALL') {
       if (approvedByIdParam === 'ME' && user.id > 0 && user.id !== 999) {
-        extraFilters.push({ approvedById: user.id });
+        baseFilters.push({ approvedById: user.id });
       } else if (!isNaN(Number(approvedByIdParam))) {
-        extraFilters.push({ approvedById: Number(approvedByIdParam) });
+        baseFilters.push({ approvedById: Number(approvedByIdParam) });
       }
     }
+    if (searchParam) {
+      baseFilters.push({
+        OR: [
+          { title: { contains: searchParam, mode: 'insensitive' } },
+          { supplierName: { contains: searchParam, mode: 'insensitive' } },
+          { invoiceNumber: { contains: searchParam, mode: 'insensitive' } },
+          { project: { name: { contains: searchParam, mode: 'insensitive' } } },
+          { requester: { name: { contains: searchParam, mode: 'insensitive' } } },
+        ],
+      });
+    }
+
+    const buildWhere = (filters: any[]) =>
+      accessWhere && filters.length > 0
+        ? { AND: [accessWhere, ...filters] }
+        : accessWhere
+          ? accessWhere
+          : filters.length > 0
+            ? { AND: filters }
+            : undefined;
+
+    const countFilters = [...baseFilters];
+    if (!includeArchive && !searchParam) {
+      const thirtyDaysAgo = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
+      countFilters.push({
+        OR: [
+          { status: { notIn: ['COMPLETED', 'DELIVERED', 'REJECTED'] } },
+          { updatedAt: { gte: thirtyDaysAgo } },
+        ],
+      });
+    }
+    const countWhere = buildWhere(countFilters);
+
+    const extraFilters: any[] = [...baseFilters];
     if (statusParam && statusParam !== 'ALL') {
       if (statusParam === 'SUPPLY_ALL') {
         extraFilters.push({
@@ -92,8 +126,16 @@ export async function GET(request: Request) {
             ],
           },
         });
+      } else if (statusParam === 'PENDING_GIP' || statusParam === 'GIP_INVOICE') {
+        extraFilters.push({ status: { in: ['PENDING_APPROVAL', 'PENDING', 'PENDING_EXPENSE', 'PENDING_PAYMENT_APPROVAL'] } });
+      } else if (statusParam === 'SUPPLY') {
+        extraFilters.push({ status: { in: ['IN_SUPPLY', 'IN_PROCUREMENT', 'APPROVED'] } });
       } else if (statusParam === 'IN_SUPPLY') {
         extraFilters.push({ status: { in: ['NEW', 'PENDING_APPROVAL', 'PENDING', 'IN_SUPPLY', 'IN_PROCUREMENT'] } });
+      } else if (statusParam === 'ACCOUNTANT') {
+        extraFilters.push({ status: { in: ['APPROVED_FOR_PAYMENT', 'APPROVED_EXPENSE'] } });
+      } else if (statusParam === 'POA_ISSUED') {
+        extraFilters.push({ status: { in: ['PAID_AND_ORDERED', 'PAID', 'POA_ISSUED'] } });
       } else if (statusParam === 'IN_TRANSIT') {
         extraFilters.push({ status: { in: ['IN_TRANSIT', 'POA_ISSUED', 'PAID_AND_ORDERED', 'PAID', 'IN_PRODUCTION', 'ON_ORDER'] } });
       } else if (statusParam === 'DELIVERED') {
@@ -101,17 +143,6 @@ export async function GET(request: Request) {
       } else {
         extraFilters.push({ status: statusParam });
       }
-    }
-    if (searchParam) {
-      extraFilters.push({
-        OR: [
-          { title: { contains: searchParam, mode: 'insensitive' } },
-          { supplierName: { contains: searchParam, mode: 'insensitive' } },
-          { invoiceNumber: { contains: searchParam, mode: 'insensitive' } },
-          { project: { name: { contains: searchParam, mode: 'insensitive' } } },
-          { requester: { name: { contains: searchParam, mode: 'insensitive' } } },
-        ],
-      });
     }
 
     if (!includeArchive && (!statusParam || statusParam === 'ALL') && !searchParam) {
@@ -124,16 +155,20 @@ export async function GET(request: Request) {
       });
     }
 
-    const whereClause =
-      accessWhere && extraFilters.length > 0
-        ? { AND: [accessWhere, ...extraFilters] }
-        : accessWhere
-          ? accessWhere
-          : extraFilters.length > 0
-            ? { AND: extraFilters }
-            : undefined;
+    const whereClause = buildWhere(extraFilters);
 
-    const totalCount = await prisma.purchaseRequest.count({ where: whereClause });
+    const [totalCount, groupedStatuses] = await Promise.all([
+      prisma.purchaseRequest.count({ where: whereClause }),
+      prisma.purchaseRequest.groupBy({
+        by: ['status'],
+        where: countWhere,
+        _count: { _all: true },
+      }),
+    ]);
+    const statusCounts: Record<string, number> = {};
+    for (const row of groupedStatuses) {
+      statusCounts[row.status] = row._count._all;
+    }
     const totalPages = Math.max(1, Math.ceil(totalCount / limit));
     const safePage = Math.min(page, totalPages);
 
@@ -276,6 +311,7 @@ export async function GET(request: Request) {
       page: safePage,
       limit,
       totalPages,
+      statusCounts,
     });
   } catch (error) {
     console.error('GET /api/purchases error:', error);
