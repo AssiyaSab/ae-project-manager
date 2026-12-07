@@ -11,8 +11,10 @@ import PrintPurchaseRequest from './PrintPurchaseRequest';
 import autoTable from 'jspdf-autotable';
 import * as XLSX from 'xlsx';
 import FilePreviewModal, { formatTelegramOrFileUrl } from './FilePreviewModal';
+import DbLoadingIndicator from './DbLoadingIndicator';
 
 export default function AccountingTab({ currentUser, projects, users }: any) {
+  const [isLoading, setIsLoading] = useState(true);
   const [previewFile, setPreviewFile] = useState<{ url: string; title: string } | null>(null);
   const [purchases, setPurchases] = useState<any[]>([]);
   const [trips, setTrips] = useState<any[]>([]);
@@ -191,7 +193,8 @@ export default function AccountingTab({ currentUser, projects, users }: any) {
   const pass = typeof window !== 'undefined' ? localStorage.getItem('ae_admin_password') : '';
 
   const fetchData = async () => {
-    if (!pass) return;
+    if (!pass) { setIsLoading(false); return; }
+    setIsLoading(true);
     try {
       const headers = { 
         'x-auth-password': pass,
@@ -214,6 +217,8 @@ export default function AccountingTab({ currentUser, projects, users }: any) {
       if (Array.isArray(tasksRes)) setAccountingTasks(tasksRes);
     } catch (e) {
       console.error(e);
+    } finally {
+      setIsLoading(false);
     }
   };
 
@@ -324,6 +329,8 @@ export default function AccountingTab({ currentUser, projects, users }: any) {
       fetchData();
     } catch (e) {
       console.error(e);
+    } finally {
+      setIsLoading(false);
     }
   };
 
@@ -337,6 +344,8 @@ export default function AccountingTab({ currentUser, projects, users }: any) {
       fetchData();
     } catch (e) {
       console.error(e);
+    } finally {
+      setIsLoading(false);
     }
   };
 
@@ -351,6 +360,8 @@ export default function AccountingTab({ currentUser, projects, users }: any) {
       fetchData();
     } catch (e) {
       console.error(e);
+    } finally {
+      setIsLoading(false);
     }
   };
   // Генерация PDF: Командировочное удостоверение
@@ -413,6 +424,7 @@ export default function AccountingTab({ currentUser, projects, users }: any) {
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '30px' }}>
+      {isLoading && purchases.length === 0 && trips.length === 0 && <DbLoadingIndicator />}
       
       {/* 1. Модуль интеграции с 1С (Выгрузка расходов и закрытых продаж) */}
       <div className="card">

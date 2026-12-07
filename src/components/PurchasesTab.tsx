@@ -12,10 +12,12 @@ import FilePreviewModal, { formatTelegramOrFileUrl } from './FilePreviewModal';
 import WarehousePurchasesView from './WarehousePurchasesView';
 import GmailPaginationBar from './GmailPaginationBar';
 import { canApproveTripDepartment } from '@/lib/tripRules';
+import DbLoadingIndicator, { InlineClockSpinner } from './DbLoadingIndicator';
 
 export default function PurchasesTab({ currentUser, projects, users, highlightPurchaseId }: any) {
   const { showToast } = useToast();
   const [purchases, setPurchases] = useState<any[]>([]);
+  const [isLoading, setIsLoading] = useState<boolean>(true);
   const [loadingKey, setLoadingKey] = useState<string | null>(null);
   const [confirmedKey, setConfirmedKey] = useState<string | null>(null);
 
@@ -321,7 +323,8 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
   const [showFullArchive, setShowFullArchive] = useState<boolean>(false);
 
   const fetchData = async () => {
-    if (!pass && !currentUser) return;
+    if (!pass && !currentUser) { setIsLoading(false); return; }
+    setIsLoading(true);
     try {
       const headers = { 
         'x-auth-password': pass || '',
@@ -362,6 +365,8 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
       }
     } catch (e) {
       console.error(e);
+    } finally {
+      setIsLoading(false);
     }
   };
 
@@ -1702,7 +1707,7 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
                                 className="inline-btn"
                                 style={{ background: '#10b981', color: '#fff', fontWeight: 600 }}
                               >
-                                {isL ? '⏳...' : `✅ Согласовать (${dLabel})`}
+                                {isL ? <span className="inline-flex items-center gap-1.5"><InlineClockSpinner /> Подождите...</span> : `✅ Согласовать (${dLabel})`}
                               </button>
                             );
                           })()}
@@ -1712,7 +1717,7 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
                             className="inline-btn"
                             style={{ background: '#ef4444', color: '#fff' }}
                           >
-                            {loadingKey === `pur_${p.id}_REJECTED` ? '⏳...' : '❌ Отклонить'}
+                            {loadingKey === `pur_${p.id}_REJECTED` ? <span className="inline-flex items-center gap-1.5"><InlineClockSpinner /> Подождите...</span> : '❌ Отклонить'}
                           </button>
                         </>
                       )}
@@ -1730,7 +1735,7 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
                             style={{ background: '#10b981', color: '#fff', opacity: isL ? 0.7 : 1 }}
                             title="Взять заявку в работу снабжения"
                           >
-                            {isL ? '⏳ Сохранение...' : isC ? '✅ Подтверждено' : '⚙️ Взять в работу'}
+                            {isL ? <span className="inline-flex items-center gap-1.5"><InlineClockSpinner /> Подождите...</span> : isC ? '✅ Подтверждено' : '⚙️ Взять в работу'}
                           </button>
                         );
                       })()}
@@ -1774,7 +1779,7 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
                                 style={{ background: '#10b981', color: '#fff', opacity: isL ? 0.7 : 1 }}
                                 title="Утвердить сумму счета и передать на оплату в бухгалтерию"
                               >
-                                {isL ? '⏳ Сохранение...' : isC ? '✅ Подтверждено' : '✅ Утвердить счет'}
+                                {isL ? <span className="inline-flex items-center gap-1.5"><InlineClockSpinner /> Подождите...</span> : isC ? '✅ Подтверждено' : '✅ Утвердить счет'}
                               </button>
                             );
                           })()}
@@ -1785,7 +1790,7 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
                             style={{ background: '#ef4444', color: '#fff' }}
                             title="Отклонить счет"
                           >
-                            {loadingKey === `pur_${p.id}_REJECTED` ? '⏳...' : '❌ Отклонить'}
+                            {loadingKey === `pur_${p.id}_REJECTED` ? <span className="inline-flex items-center gap-1.5"><InlineClockSpinner /> Подождите...</span> : '❌ Отклонить'}
                           </button>
                         </>
                       )}
@@ -1804,7 +1809,7 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
                               style={{ background: '#10b981', color: '#fff', fontWeight: 600, opacity: isL ? 0.7 : 1 }}
                               title={p.isReimbursement ? 'Главный бухгалтер: подтвердить перечисление возмещения сотруднику' : 'Главный бухгалтер: подтвердить оплату счета'}
                             >
-                              {isL ? '⏳ Сохранение...' : isC ? '✅ Подтверждено' : (p.isReimbursement ? '💳 Возместить / Перечислено сотруднику' : '💳 Подтвердить оплату')}
+                              {isL ? <span className="inline-flex items-center gap-1.5"><InlineClockSpinner /> Подождите...</span> : isC ? '✅ Подтверждено' : (p.isReimbursement ? '💳 Возместить / Перечислено сотруднику' : '💳 Подтвердить оплату')}
                             </button>
                           );
                         })() : null
@@ -1877,7 +1882,7 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
                                 style={{ background: '#10b981', color: '#fff', opacity: isL ? 0.7 : 1 }}
                                 title="Одобрить чек подотчета"
                               >
-                                {isL ? '⏳ Сохранение...' : isC ? '✅ Подтверждено' : '✅ Одобрить подотчет'}
+                                {isL ? <span className="inline-flex items-center gap-1.5"><InlineClockSpinner /> Подождите...</span> : isC ? '✅ Подтверждено' : '✅ Одобрить подотчет'}
                               </button>
                             );
                           })()}
@@ -1887,7 +1892,7 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
                             className="inline-btn"
                             style={{ background: '#ef4444', color: '#fff' }}
                           >
-                            {loadingKey === `pur_${p.id}_REJECTED` ? '⏳...' : '❌'}
+                            {loadingKey === `pur_${p.id}_REJECTED` ? <span className="inline-flex items-center gap-1.5"><InlineClockSpinner /> Подождите...</span> : '❌'}
                           </button>
                         </>
                       )}
@@ -1904,7 +1909,7 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
                             style={{ background: '#10b981', color: '#fff', fontWeight: 600, opacity: isL ? 0.7 : 1 }}
                             title="Главный бухгалтер: выплатить подотчет"
                           >
-                            {isL ? '⏳ Сохранение...' : isC ? '✅ Подтверждено' : '💳 Выплатить'}
+                            {isL ? <span className="inline-flex items-center gap-1.5"><InlineClockSpinner /> Подождите...</span> : isC ? '✅ Подтверждено' : '💳 Выплатить'}
                           </button>
                         );
                       })()}
@@ -1957,7 +1962,7 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
                               className="inline-btn"
                               style={{ background: '#0ea5e9', color: '#fff', fontSize: '0.74rem', fontWeight: 600 }}
                             >
-                              {loadingKey === `pur_${p.id}_CLOSE_EDO` ? '⏳...' : '🌐 Накладная получена по ЭДО'}
+                              {loadingKey === `pur_${p.id}_CLOSE_EDO` ? <span className="inline-flex items-center gap-1.5"><InlineClockSpinner /> Подождите...</span> : '🌐 Накладная получена по ЭДО'}
                             </button>
                             <button
                               type="button"
@@ -1966,7 +1971,7 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
                               className="inline-btn"
                               style={{ background: '#10b981', color: '#fff', fontSize: '0.74rem', fontWeight: 600 }}
                             >
-                              {loadingKey === `pur_${p.id}_CLOSE_PAPER_FROM_WAREHOUSE` ? '⏳...' : '📄 Бумажная накладная сдана (принёс складовщик)'}
+                              {loadingKey === `pur_${p.id}_CLOSE_PAPER_FROM_WAREHOUSE` ? <span className="inline-flex items-center gap-1.5"><InlineClockSpinner /> Подождите...</span> : '📄 Бумажная накладная сдана (принёс складовщик)'}
                             </button>
                             <label style={{ fontSize: '0.72rem', color: '#cbd5e1', cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: '4px', padding: '3px 8px', borderRadius: '6px', background: 'rgba(255,255,255,0.06)', border: '1px solid rgba(255,255,255,0.14)' }}>
                               {isUploadingClosingDocId === p.id ? '⏳ Загрузка...' : closingDocFiles[p.id] ? '✅ Скан подшит' : '📎 Подшить скан (опц.)'}
@@ -3242,6 +3247,8 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
           />
         </div>
 
+        {isLoading && <DbLoadingIndicator compact={purchases.length > 0} />}
+
         {/* MOBILE BANK-STYLE PURCHASE CARDS */}
         <div ref={resultsListRef} className="md:hidden flex flex-col gap-3 mt-3 scroll-mt-4">
           {filteredPurchases.map((p) => {
@@ -3852,7 +3859,7 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
                                         className="inline-btn"
                                         style={{ fontSize: '0.72rem', padding: '3px 8px', background: 'rgba(20, 184, 166, 0.2)', color: '#2dd4bf' }}
                                       >
-                                        {loadingKey === `item_stock_${it.id}` ? '⏳...' : '📦 Взять со склада'}
+                                        {loadingKey === `item_stock_${it.id}` ? <span className="inline-flex items-center gap-1.5"><InlineClockSpinner /> Подождите...</span> : '📦 Взять со склада'}
                                       </button>
                                     )}
                                   </td>
@@ -3968,7 +3975,7 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
                                       style={{ background: 'rgba(16, 185, 129, 0.18)', color: '#34d399', border: '1px solid rgba(16, 185, 129, 0.4)', fontSize: '0.71rem', padding: '2px 7px', fontWeight: 600 }}
                                       title="Заменить Excel/Word файл на PDF без сброса статуса и печатей"
                                     >
-                                      {loadingKey === `replace_pdf_subinvoice_${inv.id}` ? '⏳...' : '📄 Заменить файл на PDF'}
+                                      {loadingKey === `replace_pdf_subinvoice_${inv.id}` ? <span className="inline-flex items-center gap-1.5"><InlineClockSpinner /> Подождите...</span> : '📄 Заменить файл на PDF'}
                                     </button>
                                   )}
                                   {inv.status === 'PENDING_APPROVAL' && role === 'ADMIN' && !Boolean(currentUser && (String(currentUser.login || '').toLowerCase() === 'as.bykayeva' || currentUser.id === 17 || String(currentUser.name || '').toLowerCase().includes('асия'))) && (
@@ -3979,7 +3986,7 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
                                         className="inline-btn"
                                         style={{ background: '#10b981', color: '#fff', fontSize: '0.72rem', padding: '3px 8px' }}
                                       >
-                                        {loadingKey === `inv_${inv.id}_APPROVE` ? '⏳...' : '✅ Утвердить счет'}
+                                        {loadingKey === `inv_${inv.id}_APPROVE` ? <span className="inline-flex items-center gap-1.5"><InlineClockSpinner /> Подождите...</span> : '✅ Утвердить счет'}
                                       </button>
                                       <button
                                         disabled={loadingKey === `inv_${inv.id}_REJECT`}
@@ -3987,7 +3994,7 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
                                         className="inline-btn"
                                         style={{ background: '#ef4444', color: '#fff', fontSize: '0.72rem', padding: '3px 8px' }}
                                       >
-                                        {loadingKey === `inv_${inv.id}_REJECT` ? '⏳...' : '❌ Отклонить'}
+                                        {loadingKey === `inv_${inv.id}_REJECT` ? <span className="inline-flex items-center gap-1.5"><InlineClockSpinner /> Подождите...</span> : '❌ Отклонить'}
                                       </button>
                                     </>
                                   )}
@@ -3998,7 +4005,7 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
                                       className="inline-btn"
                                       style={{ background: '#10b981', color: '#fff', fontSize: '0.72rem', padding: '3px 8px' }}
                                     >
-                                      {loadingKey === `inv_${inv.id}_PAY` ? '⏳...' : '💳 Подтвердить оплату'}
+                                      {loadingKey === `inv_${inv.id}_PAY` ? <span className="inline-flex items-center gap-1.5"><InlineClockSpinner /> Подождите...</span> : '💳 Подтвердить оплату'}
                                     </button>
                                   )}
                                 </div>
@@ -4624,7 +4631,7 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
               <div style={{ display: 'flex', gap: '10px', marginTop: '8px' }}>
                 <button type="button" className="inline-btn" onClick={() => setPoaModalPurchase(null)}>Отмена</button>
                 <button type="submit" disabled={loadingKey === `poa_${poaModalPurchase.id}`} className="btn-submit" style={{ background: poaIsEdo ? '#0ea5e9' : '#8b5cf6' }}>
-                  {loadingKey === `poa_${poaModalPurchase.id}` ? '⏳ Сохранение...' : poaIsEdo ? '📡 Сохранить (ЭДО)' : '📜 Выдать доверенность'}
+                  {loadingKey === `poa_${poaModalPurchase.id}` ? <span className="inline-flex items-center gap-1.5"><InlineClockSpinner /> Подождите...</span> : poaIsEdo ? '📡 Сохранить (ЭДО)' : '📜 Выдать доверенность'}
                 </button>
               </div>
             </form>
@@ -4774,7 +4781,7 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
               <div style={{ display: 'flex', gap: '10px', marginTop: '8px' }}>
                 <button type="button" className="inline-btn" onClick={() => setMultiInvoiceModalPurchase(null)}>Отмена</button>
                 <button type="submit" disabled={loadingKey === `multi_inv_create_${multiInvoiceModalPurchase.id}`} className="btn-submit">
-                  {loadingKey === `multi_inv_create_${multiInvoiceModalPurchase.id}` ? '⏳ Сохранение...' : 'Сохранить счет'}
+                  {loadingKey === `multi_inv_create_${multiInvoiceModalPurchase.id}` ? <span className="inline-flex items-center gap-1.5"><InlineClockSpinner /> Подождите...</span> : 'Сохранить счет'}
                 </button>
               </div>
             </form>
@@ -4818,7 +4825,7 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
               <div style={{ display: 'flex', gap: '10px', marginTop: '6px' }}>
                 <button type="button" className="inline-btn" onClick={() => setInTransitModalPurchase(null)}>Отмена</button>
                 <button type="submit" disabled={loadingKey === `pur_${inTransitModalPurchase.id}_IN_TRANSIT`} className="btn-submit" style={{ background: '#3b82f6' }}>
-                  {loadingKey === `pur_${inTransitModalPurchase.id}_IN_TRANSIT` ? '⏳ Сохранение...' : '🚚 Подтвердить «В пути»'}
+                  {loadingKey === `pur_${inTransitModalPurchase.id}_IN_TRANSIT` ? <span className="inline-flex items-center gap-1.5"><InlineClockSpinner /> Подождите...</span> : '🚚 Подтвердить «В пути»'}
                 </button>
               </div>
             </form>
@@ -4932,7 +4939,7 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
                     cursor: 'pointer',
                   }}
                 >
-                  {loadingKey === `pur_${deliveryModalPurchase.id}_RECEIVE_DELIVERY` ? '⏳ Сохранение...' : '📦 Подтвердить приёмку ТМЦ'}
+                  {loadingKey === `pur_${deliveryModalPurchase.id}_RECEIVE_DELIVERY` ? <span className="inline-flex items-center gap-1.5"><InlineClockSpinner /> Подождите...</span> : '📦 Подтвердить приёмку ТМЦ'}
                 </button>
               </div>
             </form>
@@ -5004,7 +5011,7 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
                   className="btn-submit"
                   style={{ background: '#10b981' }}
                 >
-                  {loadingKey === `pur_${actModalPurchase.id}_ACCEPT_ACT` ? '⏳ Сохранение...' : '✅ Подтвердить приемку услуги'}
+                  {loadingKey === `pur_${actModalPurchase.id}_ACCEPT_ACT` ? <span className="inline-flex items-center gap-1.5"><InlineClockSpinner /> Подождите...</span> : '✅ Подтвердить приемку услуги'}
                 </button>
               </div>
             </form>
@@ -5107,7 +5114,7 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
                   className="btn-submit"
                   style={{ background: '#0ea5e9', color: '#fff' }}
                 >
-                  {isSavingReplaceInv ? '⏳ Сохранение...' : '🔄 Сохранить замену'}
+                  {isSavingReplaceInv ? <span className="inline-flex items-center gap-1.5"><InlineClockSpinner /> Подождите...</span> : '🔄 Сохранить замену'}
                 </button>
               </div>
             </form>
@@ -5251,7 +5258,7 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
                   className="btn-submit"
                   style={{ background: '#f59e0b', color: '#000', fontWeight: 700 }}
                 >
-                  {isSubmittingConvertCash ? '⏳ Сохранение...' : '✅ Перевести на наличные'}
+                  {isSubmittingConvertCash ? <span className="inline-flex items-center gap-1.5"><InlineClockSpinner /> Подождите...</span> : '✅ Перевести на наличные'}
                 </button>
               </div>
             </form>

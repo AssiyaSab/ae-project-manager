@@ -9,6 +9,7 @@ import AccountingTab from '@/components/AccountingTab';
 import SalesTab from '@/components/SalesTab';
 import ProjectEstimateModal from '@/components/ProjectEstimateModal';
 import { HelpGuideModal } from '@/components/HelpGuideModal';
+import DbLoadingIndicator, { InlineClockSpinner } from '@/components/DbLoadingIndicator';
 import { formatDate, formatDateTime } from '@/lib/formatters';
 
 interface User {
@@ -494,11 +495,15 @@ export default function Home() {
     };
   }, [currentUser?.id, currentUser?.role, adminPassword, loginUserId, showToast]);
 
+  const [isInitialLoading, setIsInitialLoading] = useState(false);
+  const [isAddingUser, setIsAddingUser] = useState(false);
+
   // Fetch initial data
   const refreshData = async () => {
     const pass = adminPassword || localStorage.getItem('ae_admin_password') || '';
     const login = loginUserId || localStorage.getItem('ae_auth_login') || '';
     if (!pass) return;
+    if (projects.length === 0) setIsInitialLoading(true);
     try {
       const headers = { 
         'x-auth-login': login,
@@ -534,6 +539,8 @@ export default function Home() {
       }
     } catch (error) {
       console.error('Failed to load data:', error);
+    } finally {
+      setIsInitialLoading(false);
     }
   };
 
@@ -748,6 +755,8 @@ export default function Home() {
       refreshData();
     } catch (err) {
       console.error(err);
+    } finally {
+      setIsAddingUser(false);
     }
   };
 
@@ -762,6 +771,8 @@ export default function Home() {
       refreshData();
     } catch (err) {
       console.error(err);
+    } finally {
+      setIsAddingUser(false);
     }
   };
 
@@ -824,6 +835,8 @@ export default function Home() {
       refreshData();
     } catch (err) {
       console.error(err);
+    } finally {
+      setIsAddingUser(false);
     }
   };
 
@@ -1014,6 +1027,8 @@ export default function Home() {
       refreshData();
     } catch (err) {
       console.error(err);
+    } finally {
+      setIsAddingUser(false);
     }
   };
 
@@ -1050,6 +1065,8 @@ export default function Home() {
       refreshData();
     } catch (err) {
       console.error(err);
+    } finally {
+      setIsAddingUser(false);
     }
   };
 
@@ -1064,6 +1081,8 @@ export default function Home() {
       refreshData();
     } catch (err) {
       console.error(err);
+    } finally {
+      setIsAddingUser(false);
     }
   };
 
@@ -1108,6 +1127,8 @@ export default function Home() {
       refreshData();
     } catch (err) {
       console.error(err);
+    } finally {
+      setIsAddingUser(false);
     }
   };
 
@@ -1127,6 +1148,8 @@ export default function Home() {
       refreshData();
     } catch (err) {
       console.error(err);
+    } finally {
+      setIsAddingUser(false);
     }
   };
 
@@ -1141,13 +1164,16 @@ export default function Home() {
       refreshData();
     } catch (err) {
       console.error(err);
+    } finally {
+      setIsAddingUser(false);
     }
   };
 
   // Create User
   const handleCreateUser = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newUserName || !newUserRole) return;
+    if (!newUserName || !newUserRole || isAddingUser) return;
+    setIsAddingUser(true);
     try {
       await fetch('/api/users', {
         method: 'POST',
@@ -1174,6 +1200,8 @@ export default function Home() {
       refreshData();
     } catch (err) {
       console.error(err);
+    } finally {
+      setIsAddingUser(false);
     }
   };
 
@@ -1756,6 +1784,7 @@ export default function Home() {
         <main className="dashboard-content">
           {activeTab === 'dashboard' && (
             <>
+              {isInitialLoading && projects.length === 0 && <DbLoadingIndicator />}
               {/* Mobile Bank-Style 3x3 Quick Services Grid */}
               <section className="md:hidden bg-white dark:bg-slate-800 rounded-2xl border border-slate-200/80 dark:border-slate-700 p-4 mb-4 shadow-sm">
                 <div className="text-xs font-semibold uppercase tracking-wider text-slate-400 mb-3">
@@ -2779,8 +2808,14 @@ export default function Home() {
                       onChange={(e) => setNewUserPinCode(e.target.value.replace(/\D/g, ''))}
                     />
                   </div>
-                  <button type="submit" className="btn-submit" style={{ alignSelf: 'flex-end', height: '42px', marginTop: '10px' }}>
-                    Добавить сотрудника
+                  <button type="submit" disabled={isAddingUser} className="btn-submit" style={{ alignSelf: 'flex-end', height: '42px', marginTop: '10px', opacity: isAddingUser ? 0.75 : 1, cursor: isAddingUser ? 'not-allowed' : 'pointer' }}>
+                    {isAddingUser ? (
+                      <span className="inline-flex items-center justify-center gap-2 text-white">
+                        <InlineClockSpinner /> Подождите...
+                      </span>
+                    ) : (
+                      'Добавить сотрудника'
+                    )}
                   </button>
                 </form>
               </section>

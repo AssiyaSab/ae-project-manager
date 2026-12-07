@@ -23,8 +23,10 @@ import {
   getNextMondayTranchePeriod,
 } from '@/lib/tripRules';
 import { useToast } from './ToastProvider';
+import DbLoadingIndicator, { InlineClockSpinner } from './DbLoadingIndicator';
 
 export default function TripsTab({ currentUser, projects, users }: any) {
+  const [isLoading, setIsLoading] = useState<boolean>(true);
   const { showToast } = useToast();
   const [trips, setTrips] = useState<any[]>([]);
   const [loadingKey, setLoadingKey] = useState<string | null>(null);
@@ -287,8 +289,9 @@ export default function TripsTab({ currentUser, projects, users }: any) {
   const [filterEmployeeId, setFilterEmployeeId] = useState<string>('ALL');
   const [filterApprovedById, setFilterApprovedById] = useState<string>('ALL');
 
-  const fetchData = async () => {
-    if (!pass && currentUser?.role !== 'ENGINEER' && currentUser?.role !== 'ASSEMBLER') return;
+  const fetchData = async (silent = false) => {
+    if (!pass && currentUser?.role !== 'ENGINEER' && currentUser?.role !== 'ASSEMBLER') { setIsLoading(false); return; }
+    if (!silent) setIsLoading(true);
     try {
       const headers = getAuthHeaders();
       const params = new URLSearchParams();
@@ -334,6 +337,7 @@ export default function TripsTab({ currentUser, projects, users }: any) {
     } catch (e) {
       console.error(e);
     } finally {
+      setIsLoading(false);
       isSubmittingTripRef.current = false;
       setIsSubmittingTrip(false);
     }
@@ -346,7 +350,7 @@ export default function TripsTab({ currentUser, projects, users }: any) {
       const now = Date.now();
       if (now - lastFocusFetchRef.current < 60000) return;
       lastFocusFetchRef.current = now;
-      fetchData();
+      fetchData(true);
     };
     if (typeof window !== 'undefined') {
       window.addEventListener('focus', onFocus);
@@ -1456,6 +1460,8 @@ export default function TripsTab({ currentUser, projects, users }: any) {
           showFilters={true}
         />
 
+        {isLoading && <DbLoadingIndicator compact={trips.length > 0} />}
+
         {/* УНИФИЦИРОВАННЫЕ КАРТОЧКИ КОМАНДИРОВОК (как в разделе Закупки ТМЦ) */}
         <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
           {trips.map((t) => {
@@ -1761,7 +1767,7 @@ export default function TripsTab({ currentUser, projects, users }: any) {
                               className="inline-btn"
                               style={{ background: 'rgba(16, 185, 129, 0.18)', color: '#10b981', fontWeight: 600 }}
                             >
-                              {isL ? '⏳ Сохранение...' : `✅ Согласовать (${deptLabel})`}
+                              {isL ? <span className="inline-flex items-center gap-1.5"><InlineClockSpinner /> Подождите...</span> : `✅ Согласовать (${deptLabel})`}
                             </button>
                           );
                         })()}
@@ -1771,7 +1777,7 @@ export default function TripsTab({ currentUser, projects, users }: any) {
                           className="inline-btn"
                           style={{ background: 'rgba(239, 68, 68, 0.14)', color: '#ef4444' }}
                         >
-                          {loadingKey === `trip_${t.id}_REJECTED` ? '⏳...' : '❌ Отклонить'}
+                          {loadingKey === `trip_${t.id}_REJECTED` ? <span className="inline-flex items-center gap-1.5"><InlineClockSpinner /> Подождите...</span> : '❌ Отклонить'}
                         </button>
                       </>
                     )}
@@ -1789,7 +1795,7 @@ export default function TripsTab({ currentUser, projects, users }: any) {
                               className="inline-btn"
                               style={{ background: isC ? '#10b981' : 'rgba(16, 185, 129, 0.18)', color: isC ? '#fff' : '#10b981', fontWeight: 600 }}
                             >
-                              {isL ? '⏳ Сохранение...' : isC ? '✅ Подтверждено' : '✅ Одобрить'}
+                              {isL ? <span className="inline-flex items-center gap-1.5"><InlineClockSpinner /> Подождите...</span> : isC ? '✅ Подтверждено' : '✅ Одобрить'}
                             </button>
                           );
                         })()}
@@ -1798,7 +1804,7 @@ export default function TripsTab({ currentUser, projects, users }: any) {
                           onClick={() => updateTripStatus(t.id, 'REJECTED', `trip_${t.id}_REJECTED`)}
                           className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 text-rose-600 border border-slate-200 dark:border-slate-700 hover:bg-rose-50 text-xs font-semibold cursor-pointer"
                         >
-                          {loadingKey === `trip_${t.id}_REJECTED` ? '⏳...' : '✕ Отклонить'}
+                          {loadingKey === `trip_${t.id}_REJECTED` ? <span className="inline-flex items-center gap-1.5"><InlineClockSpinner /> Подождите...</span> : '✕ Отклонить'}
                         </button>
                       </>
                     )}
@@ -1815,7 +1821,7 @@ export default function TripsTab({ currentUser, projects, users }: any) {
                           onClick={() => updateTripStatus(t.id, 'PAID', k)}
                           className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold cursor-pointer disabled:opacity-60"
                         >
-                          {isL ? '⏳ Сохранение...' : isC ? '✅ Подтверждено' : '💳 Подтвердить оплату'}
+                          {isL ? <span className="inline-flex items-center gap-1.5"><InlineClockSpinner /> Подождите...</span> : isC ? '✅ Подтверждено' : '💳 Подтвердить оплату'}
                         </button>
                       );
                     })()}
@@ -2801,7 +2807,7 @@ export default function TripsTab({ currentUser, projects, users }: any) {
               <div style={{ display: 'flex', gap: '10px', marginTop: '6px' }}>
                 <button type="button" className="inline-btn" onClick={() => setInWorkTrip(null)}>Отмена</button>
                 <button type="submit" disabled={loadingKey === `trip_${inWorkTrip.id}_DOCS_READY`} className="btn-submit" style={{ background: '#8b5cf6' }}>
-                  {loadingKey === `trip_${inWorkTrip.id}_DOCS_READY` ? '⏳ Сохранение...' : '💾 Сохранить и сформировать документы'}
+                  {loadingKey === `trip_${inWorkTrip.id}_DOCS_READY` ? <span className="inline-flex items-center gap-1.5"><InlineClockSpinner /> Подождите...</span> : '💾 Сохранить и сформировать документы'}
                 </button>
               </div>
             </form>
@@ -2932,7 +2938,7 @@ export default function TripsTab({ currentUser, projects, users }: any) {
                       cursor: allChecked ? 'pointer' : 'not-allowed',
                     }}
                   >
-                    {loadingKey === key ? '⏳ Сохранение...' : '✅ Закрыть авансовый отчет'}
+                    {loadingKey === key ? <span className="inline-flex items-center gap-1.5"><InlineClockSpinner /> Подождите...</span> : '✅ Закрыть авансовый отчет'}
                   </button>
                 </div>
               </form>
