@@ -1986,13 +1986,13 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
           {!isReimbursement && !isService && (
             <div style={{ flex: '1 1 280px', padding: '8px 12px', borderRadius: '8px', background: 'rgba(139, 92, 246, 0.08)', border: '1px solid rgba(139, 92, 246, 0.25)', display: 'flex', flexDirection: 'column', gap: '6px' }}>
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', flexWrap: 'wrap' }}>
-                <span style={{ fontSize: '0.78rem', color: '#ddd6fe', fontWeight: 600 }}>📄 Формат закрытия (ЭДО / Бумага):</span>
+                <span style={{ fontSize: '0.78rem', color: 'var(--text-primary)', fontWeight: 600 }}>📄 Формат закрытия (ЭДО / Бумага):</span>
                 <div style={{ display: 'flex', gap: '6px' }}>
                   <button
                     type="button"
                     onClick={() => setPoaDeliveryMethod('STANDARD')}
                     className="inline-btn"
-                    style={{ background: poaDeliveryMethod === 'STANDARD' ? '#8b5cf6' : 'rgba(255,255,255,0.06)', color: '#fff', fontSize: '0.73rem', padding: '4px 8px' }}
+                    style={{ background: poaDeliveryMethod === 'STANDARD' ? '#111827' : 'var(--bg-input)', color: poaDeliveryMethod === 'STANDARD' ? '#fff' : 'var(--text-primary)', border: '1px solid var(--border-color)', fontSize: '0.73rem', padding: '4px 8px' }}
                   >
                     Общепринятый вариант
                   </button>
@@ -2000,7 +2000,7 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
                     type="button"
                     onClick={() => setPoaDeliveryMethod('EDO')}
                     className="inline-btn"
-                    style={{ background: poaDeliveryMethod === 'EDO' ? '#0ea5e9' : 'rgba(255,255,255,0.06)', color: '#fff', fontSize: '0.73rem', padding: '4px 8px' }}
+                    style={{ background: poaDeliveryMethod === 'EDO' ? '#111827' : 'var(--bg-input)', color: poaDeliveryMethod === 'EDO' ? '#fff' : 'var(--text-primary)', border: '1px solid var(--border-color)', fontSize: '0.73rem', padding: '4px 8px' }}
                   >
                     📡 ЭДО
                   </button>
@@ -2037,7 +2037,7 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
               borderRadius: '8px' 
             }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px' }}>
-                <div style={{ fontWeight: 600, fontSize: '0.9rem', color: '#f1f5f9', display: 'flex', alignItems: 'center', gap: '8px' }}>
+                <div style={{ fontWeight: 600, fontSize: '0.9rem', color: 'var(--text-primary)', display: 'flex', alignItems: 'center', gap: '8px' }}>
                   <span>📋 Спецификация позиций ТМЦ</span>
                   <span style={{ fontSize: '0.75rem', background: '#3b82f6', color: '#fff', padding: '2px 8px', borderRadius: '12px', fontWeight: 700 }}>
                     {purchaseItems.length} поз.
@@ -2247,7 +2247,7 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
                       type="button"
                       onClick={() => setIsService(false)}
                       className="inline-btn"
-                      style={{ background: !isService ? '#3b82f6' : 'rgba(255,255,255,0.06)', color: '#fff', fontSize: '0.76rem' }}
+                      style={{ background: !isService ? '#111827' : 'var(--bg-input)', color: !isService ? '#fff' : 'var(--text-primary)', border: '1px solid var(--border-color)', fontSize: '0.76rem' }}
                     >
                       📦 ТМЦ (Товар)
                     </button>
@@ -2262,7 +2262,7 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
                         setIsFirstTimeSupplier(false);
                       }}
                       className="inline-btn"
-                      style={{ background: isService ? '#f59e0b' : 'rgba(255,255,255,0.06)', color: '#fff', fontSize: '0.76rem' }}
+                      style={{ background: isService ? '#111827' : 'var(--bg-input)', color: isService ? '#fff' : 'var(--text-primary)', border: '1px solid var(--border-color)', fontSize: '0.76rem' }}
                     >
                       🛠️ Услуга
                     </button>
@@ -2299,10 +2299,10 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
                       ))}
                     </select>
                     <div style={{ display: 'flex', gap: '6px', alignItems: 'center' }}>
-                      <button type="button" onClick={() => setPoaDeliveryMethod('STANDARD')} className="inline-btn" style={{ background: poaDeliveryMethod === 'STANDARD' ? '#8b5cf6' : 'rgba(255,255,255,0.06)', color: '#fff', fontSize: '0.75rem' }}>
+                      <button type="button" onClick={() => setPoaDeliveryMethod('STANDARD')} className="inline-btn" style={{ background: poaDeliveryMethod === 'STANDARD' ? '#111827' : 'var(--bg-input)', color: poaDeliveryMethod === 'STANDARD' ? '#fff' : 'var(--text-primary)', border: '1px solid var(--border-color)', fontSize: '0.75rem' }}>
                         Общепринятый вариант
                       </button>
-                      <button type="button" onClick={() => setPoaDeliveryMethod('EDO')} className="inline-btn" style={{ background: poaDeliveryMethod === 'EDO' ? '#0ea5e9' : 'rgba(255,255,255,0.06)', color: '#fff', fontSize: '0.75rem' }}>
+                      <button type="button" onClick={() => setPoaDeliveryMethod('EDO')} className="inline-btn" style={{ background: poaDeliveryMethod === 'EDO' ? '#111827' : 'var(--bg-input)', color: poaDeliveryMethod === 'EDO' ? '#fff' : 'var(--text-primary)', border: '1px solid var(--border-color)', fontSize: '0.75rem' }}>
                         По ЭДО
                       </button>
                     </div>
@@ -2790,7 +2790,7 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
                         borderRadius: '6px', 
                         fontSize: '0.8rem' 
                       }}>
-                        <div style={{ fontWeight: 600, color: '#93c5fd' }}>
+                        <div style={{ fontWeight: 600, color: 'var(--accent-cyan)' }}>
                           🏢 Поставщик: {p.supplierName}
                         </div>
                         <div style={{ display: 'flex', gap: '15px', marginTop: '3px', color: 'var(--text-muted)', flexWrap: 'wrap' }}>
@@ -2799,7 +2799,7 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
                           {p.supplyUser && <span>Снабженец: {p.supplyUser.name}</span>}
                         </div>
                         {p.supplyComment && (
-                          <div style={{ fontStyle: 'italic', marginTop: '4px', color: '#cbd5e1' }}>
+                          <div style={{ fontStyle: 'italic', marginTop: '4px', color: 'var(--text-secondary)' }}>
                             «{p.supplyComment}»
                           </div>
                         )}

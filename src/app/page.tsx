@@ -3559,7 +3559,7 @@ export default function Home() {
                 ✕
               </button>
             </div>
-            <div style={{ padding: '10px 12px', borderRadius: '8px', background: 'rgba(56, 189, 248, 0.1)', border: '1px solid rgba(56, 189, 248, 0.3)', fontSize: '0.84rem', color: '#e2e8f0' }}>
+            <div style={{ padding: '10px 12px', borderRadius: '8px', background: 'rgba(56, 189, 248, 0.1)', border: '1px solid rgba(56, 189, 248, 0.3)', fontSize: '0.84rem', color: 'var(--text-primary)' }}>
               Проверено файлов в Blob: <strong>{blobPreviewData.totalChecked}</strong> · Актуальных ссылок в БД: <strong>{blobPreviewData.referencedCount}</strong><br />
               Найдено «осиротевших» файлов (старше 48 часов): <strong>{blobPreviewData.candidatesCount}</strong> ({blobPreviewData.totalSizeMb} МБ)
             </div>
@@ -3636,10 +3636,10 @@ export default function Home() {
                 <div style={{ fontSize: '0.78rem', color: '#fca5a5', marginBottom: '4px', fontWeight: 600 }}>
                   Откуда переносим (дубликат будет удалён):
                 </div>
-                <div style={{ fontWeight: 700, fontSize: '0.95rem', color: '#fff' }}>
+                <div style={{ fontWeight: 700, fontSize: '0.95rem', color: 'var(--text-primary)' }}>
                   {mergeSourceProject.name}
                 </div>
-                <div style={{ fontSize: '0.78rem', color: '#cbd5e1', marginTop: '4px' }}>
+                <div style={{ fontSize: '0.78rem', color: 'var(--text-secondary)', marginTop: '4px' }}>
                   Закупок ТМЦ: <strong>{mergeSourceProject._count?.purchaseRequests || 0}</strong> ·
                   Командировок: <strong>{mergeSourceProject._count?.businessTrips || 0}</strong> ·
                   Задач: <strong>{mergeSourceProject._count?.tasks ?? mergeSourceProject.tasks?.length ?? 0}</strong> ·

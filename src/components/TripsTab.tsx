@@ -989,22 +989,14 @@ export default function TripsTab({ currentUser, projects, users }: any) {
                 ✕ Закрыть
               </button>
             </div>
-            <div className="flex-1 overflow-y-auto px-5 py-4">
-        <form
-          onSubmit={handleTripSubmit}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter' && isSubmittingTripRef.current) e.preventDefault();
-          }}
-          style={{
-            display: 'flex',
-            flexDirection: 'column',
-            gap: '12px',
-            padding: '14px',
-            background: 'rgba(255,255,255,0.02)',
-            borderRadius: '10px',
-            border: '1px solid var(--border-color)',
-          }}
-        >
+            <form
+              onSubmit={handleTripSubmit}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && isSubmittingTripRef.current) e.preventDefault();
+              }}
+              className="flex flex-col flex-1 min-h-0"
+            >
+              <div className="flex-1 overflow-y-auto px-5 py-4 pb-6 flex flex-col gap-3">
           {/* Строка 1: Сотрудник (или мультивыбор для руководителей КИПиА/Электрики и ADMIN), Цель, Проект, Направление */}
           <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
             {canGroupSelect ? (
@@ -1361,32 +1353,35 @@ export default function TripsTab({ currentUser, projects, users }: any) {
             />
           </div>
 
-          <div className="sticky bottom-0 z-10 w-full bg-white dark:bg-slate-900 border-t border-slate-200 dark:border-slate-800 pt-3 pb-1 mt-2 flex items-center justify-end gap-2">
-            <button
-              type="button"
-              onClick={() => setShowCreateTripModal(false)}
-              className="px-4 py-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 text-sm font-semibold border border-slate-200 dark:border-slate-700"
-            >
-              Отмена
-            </button>
-            <button
-              className="btn-submit !w-auto px-6 rounded-xl"
-              type="submit"
-              disabled={isSubmittingTrip}
-              style={{
-                margin: 0,
-                height: '42px',
-                background: isSubmittingTrip ? '#94a3b8' : '#111827',
-                color: '#fff',
-                fontWeight: 700,
-                cursor: isSubmittingTrip ? 'not-allowed' : 'pointer',
-              }}
-            >
-              {isSubmittingTrip ? '⏳ Создаём заявку...' : '🚀 + Подать заявку на командировку'}
-            </button>
-          </div>
-        </form>
-            </div>
+              </div>
+              <div
+                className="shrink-0 w-full border-t border-slate-200 dark:border-slate-800 px-5 py-3 z-20 flex items-center justify-end gap-2"
+                style={{ background: 'var(--bg-card)' }}
+              >
+                <button
+                  type="button"
+                  onClick={() => setShowCreateTripModal(false)}
+                  className="px-4 py-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 text-sm font-semibold border border-slate-200 dark:border-slate-700"
+                >
+                  Отмена
+                </button>
+                <button
+                  className="btn-submit !w-auto px-6 rounded-xl"
+                  type="submit"
+                  disabled={isSubmittingTrip}
+                  style={{
+                    margin: 0,
+                    height: '42px',
+                    background: isSubmittingTrip ? '#94a3b8' : '#111827',
+                    color: '#fff',
+                    fontWeight: 700,
+                    cursor: isSubmittingTrip ? 'not-allowed' : 'pointer',
+                  }}
+                >
+                  {isSubmittingTrip ? '⏳ Создаём заявку...' : '🚀 + Подать заявку на командировку'}
+                </button>
+              </div>
+            </form>
           </div>
         </div>
         ) : null}
@@ -1658,15 +1653,15 @@ export default function TripsTab({ currentUser, projects, users }: any) {
                                   gap: '8px',
                                   padding: '6px 10px',
                                   borderRadius: '8px',
-                                  background: isPartReady ? 'rgba(59, 130, 246, 0.08)' : 'rgba(255, 255, 255, 0.03)',
-                                  border: isPartReady ? '1px solid rgba(59, 130, 246, 0.25)' : '1px solid rgba(255, 255, 255, 0.08)',
+                                  background: isPartReady ? 'rgba(59, 130, 246, 0.08)' : 'var(--bg-input)',
+                                  border: isPartReady ? '1px solid rgba(59, 130, 246, 0.25)' : '1px solid var(--border-color)',
                                 }}
                               >
                                 <div style={{ fontSize: '0.78rem' }}>
-                                  <strong style={{ color: '#f8fafc' }}>{pt.employee?.name || 'Сотрудник'}</strong>
+                                  <strong style={{ color: 'var(--text-primary)' }}>{pt.employee?.name || 'Сотрудник'}</strong>
                                   {pt.employee?.title && <span style={{ color: 'var(--text-muted)', marginLeft: '5px' }}>({pt.employee.title})</span>}
                                   {isPartReady && (
-                                    <span style={{ color: '#93c5fd', marginLeft: '8px', fontSize: '0.74rem' }}>
+                                    <span style={{ color: 'var(--accent-cyan)', marginLeft: '8px', fontSize: '0.74rem', fontWeight: 600 }}>
                                       Приказ №{partTripData.orderNumber || '____'} • Удост. №{partTripData.certificateNumber || '____'}
                                       {isAccountingOrAdmin && (pt.totalBudget > 0 || t.totalBudget > 0) ? ` • ${formatMoney(pt.totalBudget > 0 ? pt.totalBudget : t.totalBudget)}` : ''}
                                     </span>
@@ -2061,7 +2056,7 @@ export default function TripsTab({ currentUser, projects, users }: any) {
                                 }
                               }}
                               className="inline-btn"
-                              style={{ background: 'rgba(59, 130, 246, 0.16)', color: '#93c5fd', border: '1px solid rgba(59, 130, 246, 0.35)', fontSize: '0.71rem', padding: '3px 8px' }}
+                              style={{ background: 'rgba(59, 130, 246, 0.14)', color: '#2563eb', border: '1px solid rgba(59, 130, 246, 0.35)', fontSize: '0.71rem', padding: '3px 8px', fontWeight: 600 }}
                             >
                               📄 Заявка на транш (PDF)
                             </button>
@@ -3035,13 +3030,13 @@ export default function TripsTab({ currentUser, projects, users }: any) {
                     padding: '10px 12px',
                     borderRadius: '8px',
                     cursor: 'pointer',
-                    border: accomPaymentMode === 'ADVANCE' ? '2px solid #38bdf8' : '1px solid var(--border-color)',
-                    background: accomPaymentMode === 'ADVANCE' ? 'rgba(56, 189, 248, 0.14)' : 'rgba(255,255,255,0.03)',
-                    color: '#fff',
+                    border: accomPaymentMode === 'ADVANCE' ? '2px solid #0284c7' : '1px solid var(--border-color)',
+                    background: accomPaymentMode === 'ADVANCE' ? 'rgba(56, 189, 248, 0.14)' : 'var(--bg-input)',
+                    color: 'var(--text-primary)',
                   }}
                 >
                   <div style={{ fontWeight: 700, fontSize: '0.84rem' }}>💸 Нужны деньги ДО оплаты (Аванс на карту)</div>
-                  <div style={{ fontSize: '0.73rem', color: '#cbd5e1', marginTop: '3px' }}>
+                  <div style={{ fontSize: '0.73rem', color: 'var(--text-muted)', marginTop: '3px' }}>
                     Если своих денег нет: запросите сумму заранее (чек не нужен), а после получения денег и оплаты прикрепите чек или АВР.
                   </div>
                 </button>
@@ -3057,12 +3052,12 @@ export default function TripsTab({ currentUser, projects, users }: any) {
                     borderRadius: '8px',
                     cursor: 'pointer',
                     border: accomPaymentMode === 'REIMBURSEMENT' ? '2px solid #10b981' : '1px solid var(--border-color)',
-                    background: accomPaymentMode === 'REIMBURSEMENT' ? 'rgba(16, 185, 129, 0.14)' : 'rgba(255,255,255,0.03)',
-                    color: '#fff',
+                    background: accomPaymentMode === 'REIMBURSEMENT' ? 'rgba(16, 185, 129, 0.14)' : 'var(--bg-input)',
+                    color: 'var(--text-primary)',
                   }}
                 >
                   <div style={{ fontWeight: 700, fontSize: '0.84rem' }}>🧾 Уже оплатил сам (Возмещение по чеку)</div>
-                  <div style={{ fontSize: '0.73rem', color: '#cbd5e1', marginTop: '3px' }}>
+                  <div style={{ fontSize: '0.73rem', color: 'var(--text-muted)', marginTop: '3px' }}>
                     Если вы уже оплатили жилье/расходы из своих средств — прикрепите чек для возврата на карту.
                   </div>
                 </button>
@@ -3233,7 +3228,7 @@ export default function TripsTab({ currentUser, projects, users }: any) {
                       }}
                     >
                       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', marginBottom: '4px', flexWrap: 'wrap' }}>
-                        <div style={{ fontSize: '0.82rem', fontWeight: 700, color: '#fde68a' }}>
+                        <div style={{ fontSize: '0.82rem', fontWeight: 700, color: '#b45309' }}>
                           {c.user?.name || c.authorName || 'Сотрудник'}
                           {authorTitle && (
                             <span style={{ fontWeight: 400, color: 'var(--text-muted)', marginLeft: '6px', fontSize: '0.75rem' }}>
@@ -3243,7 +3238,7 @@ export default function TripsTab({ currentUser, projects, users }: any) {
                         </div>
                         <div style={{ fontSize: '0.73rem', color: 'var(--text-muted)' }}>{timeStr}</div>
                       </div>
-                      <div style={{ fontSize: '0.85rem', color: '#f8fafc', whiteSpace: 'pre-wrap', lineHeight: 1.4 }}>
+                      <div style={{ fontSize: '0.85rem', color: 'var(--text-primary)', whiteSpace: 'pre-wrap', lineHeight: 1.4 }}>
                         {c.text}
                       </div>
                     </div>
