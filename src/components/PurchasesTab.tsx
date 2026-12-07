@@ -1433,6 +1433,574 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
   };
 
   // Filtered purchases
+  const renderPurchaseDocs = (p: any) => (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '5px', alignItems: 'center' }}>
+                      <button onClick={() => generatePurchasePDF(p)} className="inline-btn" style={{ background: '#3b82f6', color: '#fff', fontSize: '0.75rem', padding: '4px 8px' }}>
+                        📄 Заявка PDF
+                      </button>
+
+                      {p.fileUrl && (
+                        <button
+                          type="button"
+                          onClick={() => setPreviewFile({ url: formatTelegramOrFileUrl(p.fileUrl), title: `📎 Чек / Спецификация (Заявка #${p.id})` })}
+                          className="inline-btn"
+                          style={{ background: 'rgba(56, 189, 248, 0.14)', color: '#38bdf8', fontSize: '0.73rem', padding: '3px 8px' }}
+                        >
+                          📎 Чек / Спецификация
+                        </button>
+                      )}
+                      {p.receiptFileUrl && parseReceiptFileUrls(p.receiptFileUrl).map((recUrl, rIdx, arr) => (
+                        <button
+                          key={rIdx}
+                          type="button"
+                          onClick={() => setPreviewFile({ url: formatTelegramOrFileUrl(recUrl), title: `🧾 Чек о покупке${arr.length > 1 ? ` #${rIdx + 1}` : ''} (Заявка #${p.id})` })}
+                          className="inline-btn"
+                          style={{ background: 'rgba(16, 185, 129, 0.16)', color: '#34d399', fontSize: '0.73rem', padding: '3px 8px' }}
+                        >
+                          🧾 Чек о покупке{arr.length > 1 ? ` #${rIdx + 1}` : ''}
+                        </button>
+                      ))}
+
+                      {p.invoiceFileUrl && (() => {
+                        const isDirectorApproved = ['APPROVED_FOR_PAYMENT', 'PAID_AND_ORDERED', 'PAID', 'IN_PRODUCTION', 'ON_ORDER', 'POA_ISSUED', 'AWAITING_ACT', 'IN_TRANSIT', 'PARTIALLY_DELIVERED', 'DELIVERED', 'COMPLETED'].includes(p.status);
+                        return (
+                          <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
+                            <div style={{ display: 'flex', gap: '6px', alignItems: 'center', flexWrap: 'wrap' }}>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const rawInvUrl = p.invoiceFileUrl.startsWith('data:')
+                                    ? `/api/purchases/invoice-file?id=${p.id}`
+                                    : formatTelegramOrFileUrl(p.invoiceFileUrl);
+                                  const cachedStamped = isDirectorApproved && p.stampedFileUrl ? p.stampedFileUrl : null;
+                                  setPreviewFile({
+                                    url: cachedStamped || (isDirectorApproved ? `/api/purchases/invoice-stamped/${p.id}` : rawInvUrl),
+                                    downloadUrl: cachedStamped || (isDirectorApproved ? `/api/purchases/invoice-stamped/${p.id}` : undefined),
+                                    fallbackUrl: rawInvUrl,
+                                    title: `📄 Счет поставщика (Заявка #${p.id})`,
+                                  approvalStamp: isDirectorApproved && !cachedStamped
+                                    ? {
+                                        approvedBy: p.approvedByName || 'Быкаев К.Ж.',
+                                        date: formatDate(p.approvedAt || p.paidAt || p.updatedAt || p.createdAt),
+                                        projectName: p.project?.name || undefined,
+                                        poaEmployeeName: p.isService ? null : (p.poaEmployeeName || null),
+                                        poaDeliveryMethod: p.isService ? null : (p.poaDeliveryMethod || null),
+                                        supplierEdoAddress: p.isService ? null : (p.supplierEdoAddress || null),
+                                      }
+                                    : null,
+                                });
+                                }}
+                                className="inline-btn"
+                                style={{ background: 'rgba(139, 92, 246, 0.16)', color: '#c4b5fd', fontSize: '0.73rem', padding: '3px 8px' }}
+                              >
+                                📄 Счет поставщика {isDirectorApproved ? '✅' : ''}
+                              </button>
+                              {canCommentInvoice && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleEditMainInvoiceComment(p)}
+                                  className="inline-btn"
+                                  style={{ background: 'rgba(245, 158, 11, 0.14)', color: '#fbbf24', fontSize: '0.71rem', padding: '3px 7px' }}
+                                >
+                                  💬 Комментарий к счету
+                                </button>
+                              )}
+                              {['SUPPLY', 'ADMIN'].includes(role) &&
+                                !['PAID', 'PAID_AND_ORDERED', 'IN_TRANSIT', 'PARTIALLY_DELIVERED', 'DELIVERED', 'AWAITING_ACT', 'COMPLETED'].includes(p.status) && (
+                                <>
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setReplaceInvModal({
+                                        kind: 'main',
+                                        purchaseId: p.id,
+                                        fileUrl: p.invoiceFileUrl || '',
+                                        amount: String(p.amount ?? ''),
+                                        supplierName: p.supplierName || '',
+                                        invoiceNumber: p.invoiceNumber || '',
+                                        comment: p.invoiceComment || '',
+                                        wasApproved: p.status === 'APPROVED_FOR_PAYMENT',
+                                      })
+                                    }
+                                    className="inline-btn"
+                                    style={{ background: 'rgba(56, 189, 248, 0.14)', color: '#38bdf8', fontSize: '0.71rem', padding: '3px 7px' }}
+                                  >
+                                    🔄 Заменить счёт
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleDeleteInvoice('main', p.id)}
+                                    className="inline-btn"
+                                    style={{ background: 'rgba(239, 68, 68, 0.14)', color: '#f87171', fontSize: '0.71rem', padding: '3px 7px' }}
+                                  >
+                                    🗑️ Удалить
+                                  </button>
+                                </>
+                              )}
+                              {role === 'ADMIN' && isOfficeInvoiceUrl(p.invoiceFileUrl) && (
+                                <button
+                                  type="button"
+                                  disabled={loadingKey === `replace_pdf_main_${p.id}`}
+                                  onClick={() => {
+                                    setReplaceOfficeTarget({ kind: 'main', id: p.id });
+                                    setTimeout(() => replaceOfficeInputRef.current?.click(), 0);
+                                  }}
+                                  className="inline-btn"
+                                  style={{ background: 'rgba(16, 185, 129, 0.18)', color: '#34d399', border: '1px solid rgba(16, 185, 129, 0.4)', fontSize: '0.71rem', padding: '3px 7px', fontWeight: 600 }}
+                                  title="Заменить Excel/Word файл на PDF без сброса статуса и печатей"
+                                >
+                                  {loadingKey === `replace_pdf_main_${p.id}` ? '⏳ Загрузка PDF...' : '📄 Заменить файл на PDF'}
+                                </button>
+                              )}
+                            </div>
+                            {p.invoiceComment && (
+                              <div style={{ fontSize: '0.74rem', color: '#fde68a', background: 'rgba(245, 158, 11, 0.1)', border: '1px solid rgba(245, 158, 11, 0.25)', borderRadius: '5px', padding: '3px 7px' }}>
+                                💬 {p.invoiceComment}
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })()}
+
+                      {!p.isService && p.poaFileUrl && (
+                        <button
+                          type="button"
+                          onClick={() => setPreviewFile({ url: formatTelegramOrFileUrl(p.poaFileUrl), title: `📜 Доверенность Д-1 (Заявка #${p.id})` })}
+                          className="inline-btn"
+                          style={{ background: 'rgba(167, 139, 250, 0.16)', color: '#a78bfa', fontSize: '0.73rem', padding: '3px 8px' }}
+                        >
+                          📄 Скачать Д-1
+                        </button>
+                      )}
+                      {!p.isService &&
+                        !p.poaFileUrl &&
+                        ['ACCOUNTANT', 'CHIEF_ACCOUNTANT', 'ADMIN'].includes(role) &&
+                        (role === 'ADMIN' || currentUser?.id !== p.requesterId) &&
+                        ['APPROVED_FOR_PAYMENT', 'PAID_AND_ORDERED', 'PAID', 'IN_PRODUCTION', 'ON_ORDER', 'POA_ISSUED', 'IN_TRANSIT', 'PARTIALLY_DELIVERED', 'DELIVERED', 'COMPLETED'].includes(p.status) && (
+                        <button
+                          type="button"
+                          onClick={() => openPoaModal(p)}
+                          className="inline-btn"
+                          style={{ background: 'rgba(139, 92, 246, 0.2)', color: '#c4b5fd', border: '1px solid rgba(139, 92, 246, 0.4)', fontSize: '0.73rem', padding: '3px 8px' }}
+                          title="Прикрепить доверенность формы Д-1"
+                        >
+                          📜 {p.poaNumber ? `Доверенность Д-1 №${p.poaNumber}` : 'Прикрепить Д-1'}
+                        </button>
+                      )}
+
+                      {(p.waybills && p.waybills.length > 0) ? (
+                        p.waybills.map((wb: any, idx: number) => (
+                          <button
+                            key={wb.id}
+                            type="button"
+                            onClick={() => setPreviewFile({ url: formatTelegramOrFileUrl(wb.fileUrl), title: `🚚 Накладная ${wb.waybillNumber ? `№${wb.waybillNumber}` : `#${idx + 1}`} (Заявка #${p.id})` })}
+                            className="inline-btn"
+                            style={{ background: 'rgba(20, 184, 166, 0.16)', color: '#2dd4bf', fontSize: '0.73rem', padding: '3px 8px' }}
+                          >
+                            🚚 Накладная {wb.waybillNumber ? `№${wb.waybillNumber}` : `#${idx + 1}`}
+                          </button>
+                        ))
+                      ) : p.deliveryNoteUrl ? (
+                        <button
+                          type="button"
+                          onClick={() => setPreviewFile({ url: formatTelegramOrFileUrl(p.deliveryNoteUrl), title: `🚚 Накладная (Заявка #${p.id})` })}
+                          className="inline-btn"
+                          style={{ background: 'rgba(20, 184, 166, 0.16)', color: '#2dd4bf', fontSize: '0.73rem', padding: '3px 8px' }}
+                        >
+                          🚚 Накладная
+                        </button>
+                      ) : null}
+                      {p.actFileUrl ? (
+                        <button
+                          type="button"
+                          onClick={() => setPreviewFile({ url: formatTelegramOrFileUrl(p.actFileUrl), title: `📄 АВР (Услуга #${p.id})${p.actNumber ? ` №${p.actNumber}` : ''}` })}
+                          className="inline-btn"
+                          style={{ background: 'rgba(16, 185, 129, 0.16)', color: '#34d399', fontSize: '0.73rem', padding: '3px 8px' }}
+                        >
+                          📄 АВР {p.actNumber ? `№${p.actNumber}` : ''}
+                        </button>
+                      ) : p.actIsEdo ? (
+                        <span style={{ fontSize: '0.72rem', color: '#34d399', background: 'rgba(16, 185, 129, 0.12)', padding: '3px 8px', borderRadius: '6px', border: '1px solid rgba(16, 185, 129, 0.3)' }}>
+                          📡 АВР (ЭДО{p.actNumber ? ` №${p.actNumber}` : ''})
+                        </span>
+                      ) : null}
+                    </div>
+  );
+
+  const renderPurchaseActions = (p: any) => (
+                    <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
+                      {p.type !== 'EXPENSE' &&
+                        !p.isReimbursement &&
+                        ['NEW', 'IN_SUPPLY', 'IN_PROCUREMENT'].includes(p.status) &&
+                        !p.paidAt &&
+                        ((currentUser?.id && p.requesterId === currentUser.id) || ['SUPPLY', 'ADMIN'].includes(role)) && (
+                          <button
+                            type="button"
+                            onClick={() => openConvertToCashModal(p)}
+                            className="inline-btn"
+                            style={{ background: 'rgba(245, 158, 11, 0.16)', color: '#fbbf24', border: '1px solid rgba(245, 158, 11, 0.4)', fontSize: '0.73rem', fontWeight: 600 }}
+                            title="Переключить заявку с безнала на наличные / подотчёт по чеку"
+                          >
+                            🔄 Перевести на наличные (по чеку)
+                          </button>
+                      )}
+                      
+                      {/* 0. DEPARTMENT HEAD APPROVAL (KIPIA / ELECTRIC) */}
+                      {p.status === 'PENDING_DEPARTMENT_HEAD' && canApproveTripDepartment(currentUser, p.department) && (
+                        <>
+                          {(() => {
+                            const nextDeptStatus = p.isReimbursement ? 'PENDING_PAYMENT_APPROVAL' : 'IN_SUPPLY';
+                            const k = `pur_${p.id}_DEPT_APPROVE`;
+                            const isL = loadingKey === k;
+                            const dLabel = p.department === 'KIPIA' ? 'КИПиА' : 'Электрика';
+                            return (
+                              <button
+                                disabled={isL}
+                                onClick={() => updatePurchaseStatus(p.id, nextDeptStatus, {}, k)}
+                                className="inline-btn"
+                                style={{ background: '#10b981', color: '#fff', fontWeight: 600 }}
+                              >
+                                {isL ? '⏳...' : `✅ Согласовать (${dLabel})`}
+                              </button>
+                            );
+                          })()}
+                          <button
+                            disabled={loadingKey === `pur_${p.id}_REJECTED`}
+                            onClick={() => updatePurchaseStatus(p.id, 'REJECTED', {}, `pur_${p.id}_REJECTED`)}
+                            className="inline-btn"
+                            style={{ background: '#ef4444', color: '#fff' }}
+                          >
+                            {loadingKey === `pur_${p.id}_REJECTED` ? '⏳...' : '❌ Отклонить'}
+                          </button>
+                        </>
+                      )}
+
+                      {/* 1. SUPPLY: TAKE NEW PURCHASE INTO WORK */}
+                      {(['NEW', 'PENDING_APPROVAL', 'PENDING'].includes(p.status)) && isSupply && (() => {
+                        const k = `pur_${p.id}_IN_SUPPLY`;
+                        const isL = loadingKey === k;
+                        const isC = confirmedKey === k;
+                        return (
+                          <button
+                            disabled={isL}
+                            onClick={() => updatePurchaseStatus(p.id, 'IN_SUPPLY', {}, k)}
+                            className="inline-btn"
+                            style={{ background: '#10b981', color: '#fff', opacity: isL ? 0.7 : 1 }}
+                            title="Взять заявку в работу снабжения"
+                          >
+                            {isL ? '⏳ Сохранение...' : isC ? '✅ Подтверждено' : '⚙️ Взять в работу'}
+                          </button>
+                        );
+                      })()}
+
+                      {/* 2. SUPPLY ACTION: PROCESS INVOICE & MULTI-INVOICE (ONLY IN_SUPPLY / IN_PROCUREMENT) */}
+                      {(p.status === 'IN_SUPPLY' || p.status === 'IN_PROCUREMENT') && isSupply && (
+                        <>
+                          <button 
+                            onClick={() => openSupplyModal(p)} 
+                            className="inline-btn" 
+                            style={{ background: '#3b82f6', color: '#fff' }}
+                            title="Внести данные поставщика, счет и сумму"
+                          >
+                            📝 Внести счет
+                          </button>
+                          {p.items && p.items.length > 0 && (
+                            <button
+                              onClick={() => openMultiInvoiceModal(p)}
+                              className="inline-btn"
+                              style={{ background: '#0ea5e9', color: '#fff' }}
+                              title="Добавить отдельный счет и привязать позиции"
+                            >
+                              + Добавить счет на оплату
+                            </button>
+                          )}
+                        </>
+                      )}
+
+                      {/* 3. DIRECTOR (ADMIN ONLY, EXCLUDING ASIYA) APPROVAL OF INVOICE */}
+                      {p.status === 'PENDING_PAYMENT_APPROVAL' && role === 'ADMIN' && !Boolean(currentUser && (String(currentUser.login || '').toLowerCase() === 'as.bykayeva' || currentUser.id === 17 || String(currentUser.name || '').toLowerCase().includes('асия'))) && (
+                        <>
+                          {(() => {
+                            const k = `pur_${p.id}_APPROVED_FOR_PAYMENT`;
+                            const isL = loadingKey === k;
+                            const isC = confirmedKey === k;
+                            return (
+                              <button
+                                disabled={isL}
+                                onClick={() => handleApproveInvoice(p)}
+                                className="inline-btn"
+                                style={{ background: '#10b981', color: '#fff', opacity: isL ? 0.7 : 1 }}
+                                title="Утвердить сумму счета и передать на оплату в бухгалтерию"
+                              >
+                                {isL ? '⏳ Сохранение...' : isC ? '✅ Подтверждено' : '✅ Утвердить счет'}
+                              </button>
+                            );
+                          })()}
+                          <button
+                            disabled={loadingKey === `pur_${p.id}_REJECTED`}
+                            onClick={() => updatePurchaseStatus(p.id, 'REJECTED', {}, `pur_${p.id}_REJECTED`)}
+                            className="inline-btn"
+                            style={{ background: '#ef4444', color: '#fff' }}
+                            title="Отклонить счет"
+                          >
+                            {loadingKey === `pur_${p.id}_REJECTED` ? '⏳...' : '❌ Отклонить'}
+                          </button>
+                        </>
+                      )}
+
+                      {/* 4. CHIEF ACCOUNTANT PAYMENT ACTION (STRICTLY AFTER DIRECTOR APPROVAL) */}
+                      {p.status === 'APPROVED_FOR_PAYMENT' && (
+                        isChiefAccountant ? (() => {
+                          const k = `pur_${p.id}_PAID_AND_ORDERED`;
+                          const isL = loadingKey === k;
+                          const isC = confirmedKey === k;
+                          return (
+                            <button
+                              disabled={isL}
+                              onClick={() => updatePurchaseStatus(p.id, 'PAID_AND_ORDERED', {}, k)}
+                              className="inline-btn"
+                              style={{ background: '#10b981', color: '#fff', fontWeight: 600, opacity: isL ? 0.7 : 1 }}
+                              title={p.isReimbursement ? 'Главный бухгалтер: подтвердить перечисление возмещения сотруднику' : 'Главный бухгалтер: подтвердить оплату счета'}
+                            >
+                              {isL ? '⏳ Сохранение...' : isC ? '✅ Подтверждено' : (p.isReimbursement ? '💳 Возместить / Перечислено сотруднику' : '💳 Подтвердить оплату')}
+                            </button>
+                          );
+                        })() : null
+                      )}
+
+                      {/* 4.5 ACCOUNTANT / ADMIN: ISSUE OR ATTACH POA (ДОВЕРЕННОСТЬ Д-1) ONLY AFTER PAYMENT, NOT SERVICE */}
+                      {(() => {
+                        const canManagePoa =
+                          !p.isService &&
+                          ['ACCOUNTANT', 'CHIEF_ACCOUNTANT', 'ADMIN'].includes(role) &&
+                          (role === 'ADMIN' || currentUser?.id !== p.requesterId);
+                        const hasPoa = Boolean(p.poaFileUrl || p.poaNumber);
+                        const isPoaStage = [
+                          'APPROVED_FOR_PAYMENT',
+                          'PAID_AND_ORDERED',
+                          'PAID',
+                          'IN_PRODUCTION',
+                          'ON_ORDER',
+                          'POA_ISSUED',
+                          'IN_TRANSIT',
+                          'PARTIALLY_DELIVERED',
+                          'DELIVERED',
+                          'COMPLETED',
+                        ].includes(p.status);
+                        const isAwaitingPoa =
+                          !p.isService &&
+                          !hasPoa &&
+                          ['APPROVED_FOR_PAYMENT', 'PAID_AND_ORDERED', 'PAID', 'IN_PRODUCTION', 'ON_ORDER', 'IN_TRANSIT', 'PARTIALLY_DELIVERED', 'DELIVERED'].includes(p.status);
+
+                        if (canManagePoa && isPoaStage) {
+                          return (
+                            <button
+                              type="button"
+                              onClick={() => openPoaModal(p)}
+                              className="inline-btn"
+                              style={{
+                                background: hasPoa ? 'rgba(139, 92, 246, 0.18)' : '#8b5cf6',
+                                color: hasPoa ? '#c4b5fd' : '#fff',
+                                fontWeight: 600,
+                                border: hasPoa ? '1px solid rgba(139, 92, 246, 0.4)' : undefined,
+                              }}
+                              title="Прикрепить или заменить доверенность формы Д-1"
+                            >
+                              {hasPoa ? '📜 Доверенность Д-1 (заменить)' : '📜 Прикрепить Д-1'}
+                            </button>
+                          );
+                        }
+                        if (isAwaitingPoa) {
+                          return (
+                            <span style={{ fontSize: '0.72rem', color: '#c4b5fd', padding: '4px 6px' }}>
+                              ⏳ Ожидает оформления доверенности бухгалтерией
+                            </span>
+                          );
+                        }
+                        return null;
+                      })()}
+
+                      {/* 5. EXPENSE APPROVAL & PAYMENT */}
+                      {p.status === 'PENDING_EXPENSE' && role === 'ADMIN' && (
+                        <>
+                          {(() => {
+                            const k = `pur_${p.id}_APPROVED_EXPENSE`;
+                            const isL = loadingKey === k;
+                            const isC = confirmedKey === k;
+                            return (
+                              <button
+                                disabled={isL}
+                                onClick={() => updatePurchaseStatus(p.id, 'APPROVED_EXPENSE', {}, k)}
+                                className="inline-btn"
+                                style={{ background: '#10b981', color: '#fff', opacity: isL ? 0.7 : 1 }}
+                                title="Одобрить чек подотчета"
+                              >
+                                {isL ? '⏳ Сохранение...' : isC ? '✅ Подтверждено' : '✅ Одобрить подотчет'}
+                              </button>
+                            );
+                          })()}
+                          <button
+                            disabled={loadingKey === `pur_${p.id}_REJECTED`}
+                            onClick={() => updatePurchaseStatus(p.id, 'REJECTED', {}, `pur_${p.id}_REJECTED`)}
+                            className="inline-btn"
+                            style={{ background: '#ef4444', color: '#fff' }}
+                          >
+                            {loadingKey === `pur_${p.id}_REJECTED` ? '⏳...' : '❌'}
+                          </button>
+                        </>
+                      )}
+
+                      {p.status === 'APPROVED_EXPENSE' && isChiefAccountant && (() => {
+                        const k = `pur_${p.id}_PAID_EXPENSE`;
+                        const isL = loadingKey === k;
+                        const isC = confirmedKey === k;
+                        return (
+                          <button
+                            disabled={isL}
+                            onClick={() => updatePurchaseStatus(p.id, 'PAID_EXPENSE', {}, k)}
+                            className="inline-btn"
+                            style={{ background: '#10b981', color: '#fff', fontWeight: 600, opacity: isL ? 0.7 : 1 }}
+                            title="Главный бухгалтер: выплатить подотчет"
+                          >
+                            {isL ? '⏳ Сохранение...' : isC ? '✅ Подтверждено' : '💳 Выплатить'}
+                          </button>
+                        );
+                      })()}
+
+                      {/* 6. IN TRANSIT (MANAGER if direct by manager, else SUPPLY; + ADMIN) */}
+                      {(p.status === 'POA_ISSUED' || p.status === 'PAID_AND_ORDERED' || p.status === 'PAID' || p.status === 'IN_PRODUCTION' || p.status === 'ON_ORDER') &&
+                        (p.isDirectByManager ? (role === 'MANAGER' || role === 'ADMIN') : (role === 'SUPPLY' || role === 'ADMIN')) && (
+                          <button
+                            onClick={() => {
+                              setInTransitModalPurchase(p);
+                              setExpectedDeliveryDate(
+                                p.expectedDeliveryDate
+                                  ? new Date(p.expectedDeliveryDate).toISOString().split('T')[0]
+                                  : (p.plannedDeliveryDate ? new Date(p.plannedDeliveryDate).toISOString().split('T')[0] : '')
+                              );
+                            }}
+                            className="inline-btn"
+                            style={{ background: '#3b82f6', color: '#fff', fontWeight: 600 }}
+                            title="Отметить «В пути» и указать предполагаемую дату доставки"
+                          >
+                            🚚 В пути
+                          </button>
+                        )}
+
+                      {/* 7. WAREHOUSE / SUPPLY / POA EMPLOYEE / REQUESTER: CONFIRM PHYSICAL RECEIPT WITHOUT MANDATORY WAYBILL */}
+                      {!p.isService &&
+                        ['IN_TRANSIT', 'PARTIALLY_DELIVERED', 'PAID', 'PAID_AND_ORDERED', 'READY_FOR_PICKUP'].includes(p.status) &&
+                        (isWarehouse || isSupply || role === 'ADMIN' || (p.poaEmployeeId && currentUser?.id === p.poaEmployeeId) || (p.requesterId && currentUser?.id === p.requesterId)) && (
+                        <button
+                          onClick={() => openDeliveryModal(p)}
+                          className="inline-btn"
+                          style={{ background: '#14b8a6', color: '#fff', fontWeight: 600 }}
+                          title="Подтвердить фактическое получение товара (накладная не обязательна)"
+                        >
+                          📦 Подтвердить приёмку ТМЦ
+                        </button>
+                      )}
+
+                      {/* 7.2. ACCOUNTING: CONFIRM CLOSING DOCS ON RECEIVED_PENDING_DOCS */}
+                      {p.status === 'RECEIVED_PENDING_DOCS' && ['ACCOUNTANT', 'CHIEF_ACCOUNTANT', 'ADMIN'].includes(role) && (
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', padding: '8px', borderRadius: '8px', background: 'rgba(245, 158, 11, 0.08)', border: '1px solid rgba(245, 158, 11, 0.35)', width: '100%' }}>
+                          <div style={{ fontSize: '0.74rem', color: '#fde68a', fontWeight: 600 }}>
+                            📑 Закрытие первичных документов (Бухгалтерия):
+                          </div>
+                          <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', alignItems: 'center' }}>
+                            <button
+                              type="button"
+                              disabled={loadingKey === `pur_${p.id}_CLOSE_EDO`}
+                              onClick={() => handleConfirmClosingDocs(p.id, 'EDO')}
+                              className="inline-btn"
+                              style={{ background: '#0ea5e9', color: '#fff', fontSize: '0.74rem', fontWeight: 600 }}
+                            >
+                              {loadingKey === `pur_${p.id}_CLOSE_EDO` ? '⏳...' : '🌐 Накладная получена по ЭДО'}
+                            </button>
+                            <button
+                              type="button"
+                              disabled={loadingKey === `pur_${p.id}_CLOSE_PAPER_FROM_WAREHOUSE`}
+                              onClick={() => handleConfirmClosingDocs(p.id, 'PAPER_FROM_WAREHOUSE')}
+                              className="inline-btn"
+                              style={{ background: '#10b981', color: '#fff', fontSize: '0.74rem', fontWeight: 600 }}
+                            >
+                              {loadingKey === `pur_${p.id}_CLOSE_PAPER_FROM_WAREHOUSE` ? '⏳...' : '📄 Бумажная накладная сдана (принёс складовщик)'}
+                            </button>
+                            <label style={{ fontSize: '0.72rem', color: '#cbd5e1', cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: '4px', padding: '3px 8px', borderRadius: '6px', background: 'rgba(255,255,255,0.06)', border: '1px solid rgba(255,255,255,0.14)' }}>
+                              {isUploadingClosingDocId === p.id ? '⏳ Загрузка...' : closingDocFiles[p.id] ? '✅ Скан подшит' : '📎 Подшить скан (опц.)'}
+                              <input
+                                type="file"
+                                accept=".pdf,image/jpeg,image/png,image/webp"
+                                style={{ display: 'none' }}
+                                onChange={async (e) => {
+                                  const f = e.target.files?.[0];
+                                  if (!f) return;
+                                  setIsUploadingClosingDocId(p.id);
+                                  try {
+                                    const url = await uploadFileCompressed(f, 'waybills', getAuthHeaders());
+                                    setClosingDocFiles((prev) => ({ ...prev, [p.id]: url }));
+                                    showToast('📎 Скан накладной прикреплён', 'success');
+                                  } catch {
+                                    showToast('Ошибка загрузки скана', 'error');
+                                  } finally {
+                                    setIsUploadingClosingDocId(null);
+                                  }
+                                }}
+                              />
+                            </label>
+                          </div>
+                        </div>
+                      )}
+
+                      {p.status === 'COMPLETED' && p.closingDocType && (
+                        <span style={{ fontSize: '0.74rem', fontWeight: 600, padding: '4px 8px', borderRadius: '6px', background: 'rgba(16, 185, 129, 0.16)', color: '#6ee7b7', border: '1px solid rgba(16, 185, 129, 0.35)' }}>
+                          {p.closingDocType === 'EDO'
+                            ? '🌐 Закрыто по ЭДО (подтвердила бухгалтерия)'
+                            : '📄 Бумажная накладная сдана в бухгалтерию'}
+                        </span>
+                      )}
+
+                      {/* 7.5. SERVICE AVR ACCEPTANCE (Strictly requester or ADMIN) */}
+                      {p.status === 'AWAITING_ACT' && (
+                        (currentUser?.id === p.requesterId || role === 'ADMIN') ? (
+                          <button
+                            onClick={() => openActModal(p)}
+                            className="inline-btn"
+                            style={{ background: '#10b981', color: '#fff', fontWeight: 600 }}
+                            title="Прикрепить Акт выполненных работ (АВР) или отметить подписание по ЭДО"
+                          >
+                            📄 Принять услугу (Прикрепить АВР)
+                          </button>
+                        ) : (
+                          <span style={{ fontSize: '0.76rem', color: '#fbbf24', padding: '4px 8px', borderRadius: '6px', background: 'rgba(245, 158, 11, 0.1)', border: '1px solid rgba(245, 158, 11, 0.25)' }}>
+                            ⏳ Ожидает подписания АВР заявителем ({p.requester?.name || 'сотрудником'})
+                          </span>
+                        )
+                      )}
+
+                      {/* 8. ADMIN, MANAGER, SUPPLY & REQUESTER CONTROLS */}
+                      {(role === 'ADMIN' ||
+                        isSupply ||
+                        (role === 'MANAGER' && !['COMPLETED', 'REJECTED'].includes(p.status)) ||
+                        (currentUser?.id && currentUser.id === p.requesterId && ['NEW', 'PENDING_APPROVAL', 'PENDING', 'IN_SUPPLY', 'IN_PROCUREMENT'].includes(p.status))) && (
+                        <button onClick={() => setEditingPurchase(p)} className="inline-flex items-center justify-center px-2 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-slate-200 border border-slate-200 dark:border-slate-700 hover:bg-slate-200 text-xs font-semibold cursor-pointer" title="Редактировать заявку">
+                          ✏️
+                        </button>
+                      )}
+                      {(['ADMIN', 'DIRECTOR'].includes(role) ||
+                        (currentUser?.id &&
+                          currentUser.id === p.requesterId &&
+                          ['NEW', 'PENDING_DEPARTMENT_HEAD', 'PENDING_APPROVAL', 'PENDING', 'IN_SUPPLY', 'IN_PROCUREMENT', 'PENDING_PAYMENT_APPROVAL', 'REJECTED'].includes(p.status) &&
+                          !(p.invoices || []).some((inv: any) => inv.status === 'PAID' || inv.paidAt) &&
+                          !p.paidAt)) && (
+                        <button onClick={() => handleDeletePurchase(p.id)} className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white dark:bg-slate-800 text-rose-600 border border-rose-200 dark:border-rose-800 hover:bg-rose-50 text-xs font-semibold cursor-pointer" title="Отменить и удалить заявку">
+                          🗑️ Удалить
+                        </button>
+                      )}
+
+                    </div>
+  );
+
   const normalizedSearch = searchQuery.trim().toLowerCase();
   const filteredPurchases = purchases.filter(p => {
     if (['ENGINEER', 'ASSEMBLER'].includes(currentUser?.role || '')) {
@@ -2650,6 +3218,22 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
                     {p.discipline === 'KIP' ? '🎛️ КИПиА' : p.discipline === 'ELECTRO' ? '⚡ Электрика' : '📦 Общее'}
                   </span>
                 </div>
+                {p.approvedByName && p.approvedAt && (
+                  <div className="text-[11px] font-semibold text-emerald-600">
+                    ✅ Утверждено: {formatDirectorSignature(p.approvedByName)} ({formatShortDateTime(p.approvedAt)})
+                  </div>
+                )}
+                <div
+                  className="mobile-card-actions border-t border-slate-100 dark:border-slate-700 pt-3 mt-1 flex flex-col gap-2.5"
+                  onClick={(e) => e.stopPropagation()}
+                >
+                  <div className="flex flex-wrap gap-2 items-center">
+                    {renderPurchaseDocs(p)}
+                  </div>
+                  <div className="flex flex-wrap gap-2 items-center">
+                    {renderPurchaseActions(p)}
+                  </div>
+                </div>
               </div>
             );
           })}
@@ -3150,572 +3734,12 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
 
                   {/* FILES & PDF */}
                   <td style={{ padding: '12px 10px', textAlign: 'center', verticalAlign: 'top', whiteSpace: 'nowrap' }}>
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: '5px', alignItems: 'center' }}>
-                      <button onClick={() => generatePurchasePDF(p)} className="inline-btn" style={{ background: '#3b82f6', color: '#fff', fontSize: '0.75rem', padding: '4px 8px' }}>
-                        📄 Заявка PDF
-                      </button>
-
-                      {p.fileUrl && (
-                        <button
-                          type="button"
-                          onClick={() => setPreviewFile({ url: formatTelegramOrFileUrl(p.fileUrl), title: `📎 Чек / Спецификация (Заявка #${p.id})` })}
-                          className="inline-btn"
-                          style={{ background: 'rgba(56, 189, 248, 0.14)', color: '#38bdf8', fontSize: '0.73rem', padding: '3px 8px' }}
-                        >
-                          📎 Чек / Спецификация
-                        </button>
-                      )}
-                      {p.receiptFileUrl && parseReceiptFileUrls(p.receiptFileUrl).map((recUrl, rIdx, arr) => (
-                        <button
-                          key={rIdx}
-                          type="button"
-                          onClick={() => setPreviewFile({ url: formatTelegramOrFileUrl(recUrl), title: `🧾 Чек о покупке${arr.length > 1 ? ` #${rIdx + 1}` : ''} (Заявка #${p.id})` })}
-                          className="inline-btn"
-                          style={{ background: 'rgba(16, 185, 129, 0.16)', color: '#34d399', fontSize: '0.73rem', padding: '3px 8px' }}
-                        >
-                          🧾 Чек о покупке{arr.length > 1 ? ` #${rIdx + 1}` : ''}
-                        </button>
-                      ))}
-
-                      {p.invoiceFileUrl && (() => {
-                        const isDirectorApproved = ['APPROVED_FOR_PAYMENT', 'PAID_AND_ORDERED', 'PAID', 'IN_PRODUCTION', 'ON_ORDER', 'POA_ISSUED', 'AWAITING_ACT', 'IN_TRANSIT', 'PARTIALLY_DELIVERED', 'DELIVERED', 'COMPLETED'].includes(p.status);
-                        return (
-                          <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
-                            <div style={{ display: 'flex', gap: '6px', alignItems: 'center', flexWrap: 'wrap' }}>
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  const rawInvUrl = p.invoiceFileUrl.startsWith('data:')
-                                    ? `/api/purchases/invoice-file?id=${p.id}`
-                                    : formatTelegramOrFileUrl(p.invoiceFileUrl);
-                                  const cachedStamped = isDirectorApproved && p.stampedFileUrl ? p.stampedFileUrl : null;
-                                  setPreviewFile({
-                                    url: cachedStamped || (isDirectorApproved ? `/api/purchases/invoice-stamped/${p.id}` : rawInvUrl),
-                                    downloadUrl: cachedStamped || (isDirectorApproved ? `/api/purchases/invoice-stamped/${p.id}` : undefined),
-                                    fallbackUrl: rawInvUrl,
-                                    title: `📄 Счет поставщика (Заявка #${p.id})`,
-                                  approvalStamp: isDirectorApproved && !cachedStamped
-                                    ? {
-                                        approvedBy: p.approvedByName || 'Быкаев К.Ж.',
-                                        date: formatDate(p.approvedAt || p.paidAt || p.updatedAt || p.createdAt),
-                                        projectName: p.project?.name || undefined,
-                                        poaEmployeeName: p.isService ? null : (p.poaEmployeeName || null),
-                                        poaDeliveryMethod: p.isService ? null : (p.poaDeliveryMethod || null),
-                                        supplierEdoAddress: p.isService ? null : (p.supplierEdoAddress || null),
-                                      }
-                                    : null,
-                                });
-                                }}
-                                className="inline-btn"
-                                style={{ background: 'rgba(139, 92, 246, 0.16)', color: '#c4b5fd', fontSize: '0.73rem', padding: '3px 8px' }}
-                              >
-                                📄 Счет поставщика {isDirectorApproved ? '✅' : ''}
-                              </button>
-                              {canCommentInvoice && (
-                                <button
-                                  type="button"
-                                  onClick={() => handleEditMainInvoiceComment(p)}
-                                  className="inline-btn"
-                                  style={{ background: 'rgba(245, 158, 11, 0.14)', color: '#fbbf24', fontSize: '0.71rem', padding: '3px 7px' }}
-                                >
-                                  💬 Комментарий к счету
-                                </button>
-                              )}
-                              {['SUPPLY', 'ADMIN'].includes(role) &&
-                                !['PAID', 'PAID_AND_ORDERED', 'IN_TRANSIT', 'PARTIALLY_DELIVERED', 'DELIVERED', 'AWAITING_ACT', 'COMPLETED'].includes(p.status) && (
-                                <>
-                                  <button
-                                    type="button"
-                                    onClick={() =>
-                                      setReplaceInvModal({
-                                        kind: 'main',
-                                        purchaseId: p.id,
-                                        fileUrl: p.invoiceFileUrl || '',
-                                        amount: String(p.amount ?? ''),
-                                        supplierName: p.supplierName || '',
-                                        invoiceNumber: p.invoiceNumber || '',
-                                        comment: p.invoiceComment || '',
-                                        wasApproved: p.status === 'APPROVED_FOR_PAYMENT',
-                                      })
-                                    }
-                                    className="inline-btn"
-                                    style={{ background: 'rgba(56, 189, 248, 0.14)', color: '#38bdf8', fontSize: '0.71rem', padding: '3px 7px' }}
-                                  >
-                                    🔄 Заменить счёт
-                                  </button>
-                                  <button
-                                    type="button"
-                                    onClick={() => handleDeleteInvoice('main', p.id)}
-                                    className="inline-btn"
-                                    style={{ background: 'rgba(239, 68, 68, 0.14)', color: '#f87171', fontSize: '0.71rem', padding: '3px 7px' }}
-                                  >
-                                    🗑️ Удалить
-                                  </button>
-                                </>
-                              )}
-                              {role === 'ADMIN' && isOfficeInvoiceUrl(p.invoiceFileUrl) && (
-                                <button
-                                  type="button"
-                                  disabled={loadingKey === `replace_pdf_main_${p.id}`}
-                                  onClick={() => {
-                                    setReplaceOfficeTarget({ kind: 'main', id: p.id });
-                                    setTimeout(() => replaceOfficeInputRef.current?.click(), 0);
-                                  }}
-                                  className="inline-btn"
-                                  style={{ background: 'rgba(16, 185, 129, 0.18)', color: '#34d399', border: '1px solid rgba(16, 185, 129, 0.4)', fontSize: '0.71rem', padding: '3px 7px', fontWeight: 600 }}
-                                  title="Заменить Excel/Word файл на PDF без сброса статуса и печатей"
-                                >
-                                  {loadingKey === `replace_pdf_main_${p.id}` ? '⏳ Загрузка PDF...' : '📄 Заменить файл на PDF'}
-                                </button>
-                              )}
-                            </div>
-                            {p.invoiceComment && (
-                              <div style={{ fontSize: '0.74rem', color: '#fde68a', background: 'rgba(245, 158, 11, 0.1)', border: '1px solid rgba(245, 158, 11, 0.25)', borderRadius: '5px', padding: '3px 7px' }}>
-                                💬 {p.invoiceComment}
-                              </div>
-                            )}
-                          </div>
-                        );
-                      })()}
-
-                      {!p.isService && p.poaFileUrl && (
-                        <button
-                          type="button"
-                          onClick={() => setPreviewFile({ url: formatTelegramOrFileUrl(p.poaFileUrl), title: `📜 Доверенность Д-1 (Заявка #${p.id})` })}
-                          className="inline-btn"
-                          style={{ background: 'rgba(167, 139, 250, 0.16)', color: '#a78bfa', fontSize: '0.73rem', padding: '3px 8px' }}
-                        >
-                          📄 Скачать Д-1
-                        </button>
-                      )}
-                      {!p.isService &&
-                        !p.poaFileUrl &&
-                        ['ACCOUNTANT', 'CHIEF_ACCOUNTANT', 'ADMIN'].includes(role) &&
-                        (role === 'ADMIN' || currentUser?.id !== p.requesterId) &&
-                        ['APPROVED_FOR_PAYMENT', 'PAID_AND_ORDERED', 'PAID', 'IN_PRODUCTION', 'ON_ORDER', 'POA_ISSUED', 'IN_TRANSIT', 'PARTIALLY_DELIVERED', 'DELIVERED', 'COMPLETED'].includes(p.status) && (
-                        <button
-                          type="button"
-                          onClick={() => openPoaModal(p)}
-                          className="inline-btn"
-                          style={{ background: 'rgba(139, 92, 246, 0.2)', color: '#c4b5fd', border: '1px solid rgba(139, 92, 246, 0.4)', fontSize: '0.73rem', padding: '3px 8px' }}
-                          title="Прикрепить доверенность формы Д-1"
-                        >
-                          📜 {p.poaNumber ? `Доверенность Д-1 №${p.poaNumber}` : 'Прикрепить Д-1'}
-                        </button>
-                      )}
-
-                      {(p.waybills && p.waybills.length > 0) ? (
-                        p.waybills.map((wb: any, idx: number) => (
-                          <button
-                            key={wb.id}
-                            type="button"
-                            onClick={() => setPreviewFile({ url: formatTelegramOrFileUrl(wb.fileUrl), title: `🚚 Накладная ${wb.waybillNumber ? `№${wb.waybillNumber}` : `#${idx + 1}`} (Заявка #${p.id})` })}
-                            className="inline-btn"
-                            style={{ background: 'rgba(20, 184, 166, 0.16)', color: '#2dd4bf', fontSize: '0.73rem', padding: '3px 8px' }}
-                          >
-                            🚚 Накладная {wb.waybillNumber ? `№${wb.waybillNumber}` : `#${idx + 1}`}
-                          </button>
-                        ))
-                      ) : p.deliveryNoteUrl ? (
-                        <button
-                          type="button"
-                          onClick={() => setPreviewFile({ url: formatTelegramOrFileUrl(p.deliveryNoteUrl), title: `🚚 Накладная (Заявка #${p.id})` })}
-                          className="inline-btn"
-                          style={{ background: 'rgba(20, 184, 166, 0.16)', color: '#2dd4bf', fontSize: '0.73rem', padding: '3px 8px' }}
-                        >
-                          🚚 Накладная
-                        </button>
-                      ) : null}
-                      {p.actFileUrl ? (
-                        <button
-                          type="button"
-                          onClick={() => setPreviewFile({ url: formatTelegramOrFileUrl(p.actFileUrl), title: `📄 АВР (Услуга #${p.id})${p.actNumber ? ` №${p.actNumber}` : ''}` })}
-                          className="inline-btn"
-                          style={{ background: 'rgba(16, 185, 129, 0.16)', color: '#34d399', fontSize: '0.73rem', padding: '3px 8px' }}
-                        >
-                          📄 АВР {p.actNumber ? `№${p.actNumber}` : ''}
-                        </button>
-                      ) : p.actIsEdo ? (
-                        <span style={{ fontSize: '0.72rem', color: '#34d399', background: 'rgba(16, 185, 129, 0.12)', padding: '3px 8px', borderRadius: '6px', border: '1px solid rgba(16, 185, 129, 0.3)' }}>
-                          📡 АВР (ЭДО{p.actNumber ? ` №${p.actNumber}` : ''})
-                        </span>
-                      ) : null}
-                    </div>
+                    {renderPurchaseDocs(p)}
                   </td>
 
                   {/* ACTION BUTTONS ACCORDING TO ROLE & STATUS */}
                   <td style={{ padding: '12px 10px', verticalAlign: 'top' }}>
-                    <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
-                      {p.type !== 'EXPENSE' &&
-                        !p.isReimbursement &&
-                        ['NEW', 'IN_SUPPLY', 'IN_PROCUREMENT'].includes(p.status) &&
-                        !p.paidAt &&
-                        ((currentUser?.id && p.requesterId === currentUser.id) || ['SUPPLY', 'ADMIN'].includes(role)) && (
-                          <button
-                            type="button"
-                            onClick={() => openConvertToCashModal(p)}
-                            className="inline-btn"
-                            style={{ background: 'rgba(245, 158, 11, 0.16)', color: '#fbbf24', border: '1px solid rgba(245, 158, 11, 0.4)', fontSize: '0.73rem', fontWeight: 600 }}
-                            title="Переключить заявку с безнала на наличные / подотчёт по чеку"
-                          >
-                            🔄 Перевести на наличные (по чеку)
-                          </button>
-                      )}
-                      
-                      {/* 0. DEPARTMENT HEAD APPROVAL (KIPIA / ELECTRIC) */}
-                      {p.status === 'PENDING_DEPARTMENT_HEAD' && canApproveTripDepartment(currentUser, p.department) && (
-                        <>
-                          {(() => {
-                            const nextDeptStatus = p.isReimbursement ? 'PENDING_PAYMENT_APPROVAL' : 'IN_SUPPLY';
-                            const k = `pur_${p.id}_DEPT_APPROVE`;
-                            const isL = loadingKey === k;
-                            const dLabel = p.department === 'KIPIA' ? 'КИПиА' : 'Электрика';
-                            return (
-                              <button
-                                disabled={isL}
-                                onClick={() => updatePurchaseStatus(p.id, nextDeptStatus, {}, k)}
-                                className="inline-btn"
-                                style={{ background: '#10b981', color: '#fff', fontWeight: 600 }}
-                              >
-                                {isL ? '⏳...' : `✅ Согласовать (${dLabel})`}
-                              </button>
-                            );
-                          })()}
-                          <button
-                            disabled={loadingKey === `pur_${p.id}_REJECTED`}
-                            onClick={() => updatePurchaseStatus(p.id, 'REJECTED', {}, `pur_${p.id}_REJECTED`)}
-                            className="inline-btn"
-                            style={{ background: '#ef4444', color: '#fff' }}
-                          >
-                            {loadingKey === `pur_${p.id}_REJECTED` ? '⏳...' : '❌ Отклонить'}
-                          </button>
-                        </>
-                      )}
-
-                      {/* 1. SUPPLY: TAKE NEW PURCHASE INTO WORK */}
-                      {(['NEW', 'PENDING_APPROVAL', 'PENDING'].includes(p.status)) && isSupply && (() => {
-                        const k = `pur_${p.id}_IN_SUPPLY`;
-                        const isL = loadingKey === k;
-                        const isC = confirmedKey === k;
-                        return (
-                          <button
-                            disabled={isL}
-                            onClick={() => updatePurchaseStatus(p.id, 'IN_SUPPLY', {}, k)}
-                            className="inline-btn"
-                            style={{ background: '#10b981', color: '#fff', opacity: isL ? 0.7 : 1 }}
-                            title="Взять заявку в работу снабжения"
-                          >
-                            {isL ? '⏳ Сохранение...' : isC ? '✅ Подтверждено' : '⚙️ Взять в работу'}
-                          </button>
-                        );
-                      })()}
-
-                      {/* 2. SUPPLY ACTION: PROCESS INVOICE & MULTI-INVOICE (ONLY IN_SUPPLY / IN_PROCUREMENT) */}
-                      {(p.status === 'IN_SUPPLY' || p.status === 'IN_PROCUREMENT') && isSupply && (
-                        <>
-                          <button 
-                            onClick={() => openSupplyModal(p)} 
-                            className="inline-btn" 
-                            style={{ background: '#3b82f6', color: '#fff' }}
-                            title="Внести данные поставщика, счет и сумму"
-                          >
-                            📝 Внести счет
-                          </button>
-                          {p.items && p.items.length > 0 && (
-                            <button
-                              onClick={() => openMultiInvoiceModal(p)}
-                              className="inline-btn"
-                              style={{ background: '#0ea5e9', color: '#fff' }}
-                              title="Добавить отдельный счет и привязать позиции"
-                            >
-                              + Добавить счет на оплату
-                            </button>
-                          )}
-                        </>
-                      )}
-
-                      {/* 3. DIRECTOR (ADMIN ONLY, EXCLUDING ASIYA) APPROVAL OF INVOICE */}
-                      {p.status === 'PENDING_PAYMENT_APPROVAL' && role === 'ADMIN' && !Boolean(currentUser && (String(currentUser.login || '').toLowerCase() === 'as.bykayeva' || currentUser.id === 17 || String(currentUser.name || '').toLowerCase().includes('асия'))) && (
-                        <>
-                          {(() => {
-                            const k = `pur_${p.id}_APPROVED_FOR_PAYMENT`;
-                            const isL = loadingKey === k;
-                            const isC = confirmedKey === k;
-                            return (
-                              <button
-                                disabled={isL}
-                                onClick={() => handleApproveInvoice(p)}
-                                className="inline-btn"
-                                style={{ background: '#10b981', color: '#fff', opacity: isL ? 0.7 : 1 }}
-                                title="Утвердить сумму счета и передать на оплату в бухгалтерию"
-                              >
-                                {isL ? '⏳ Сохранение...' : isC ? '✅ Подтверждено' : '✅ Утвердить счет'}
-                              </button>
-                            );
-                          })()}
-                          <button
-                            disabled={loadingKey === `pur_${p.id}_REJECTED`}
-                            onClick={() => updatePurchaseStatus(p.id, 'REJECTED', {}, `pur_${p.id}_REJECTED`)}
-                            className="inline-btn"
-                            style={{ background: '#ef4444', color: '#fff' }}
-                            title="Отклонить счет"
-                          >
-                            {loadingKey === `pur_${p.id}_REJECTED` ? '⏳...' : '❌ Отклонить'}
-                          </button>
-                        </>
-                      )}
-
-                      {/* 4. CHIEF ACCOUNTANT PAYMENT ACTION (STRICTLY AFTER DIRECTOR APPROVAL) */}
-                      {p.status === 'APPROVED_FOR_PAYMENT' && (
-                        isChiefAccountant ? (() => {
-                          const k = `pur_${p.id}_PAID_AND_ORDERED`;
-                          const isL = loadingKey === k;
-                          const isC = confirmedKey === k;
-                          return (
-                            <button
-                              disabled={isL}
-                              onClick={() => updatePurchaseStatus(p.id, 'PAID_AND_ORDERED', {}, k)}
-                              className="inline-btn"
-                              style={{ background: '#10b981', color: '#fff', fontWeight: 600, opacity: isL ? 0.7 : 1 }}
-                              title={p.isReimbursement ? 'Главный бухгалтер: подтвердить перечисление возмещения сотруднику' : 'Главный бухгалтер: подтвердить оплату счета'}
-                            >
-                              {isL ? '⏳ Сохранение...' : isC ? '✅ Подтверждено' : (p.isReimbursement ? '💳 Возместить / Перечислено сотруднику' : '💳 Подтвердить оплату')}
-                            </button>
-                          );
-                        })() : null
-                      )}
-
-                      {/* 4.5 ACCOUNTANT / ADMIN: ISSUE OR ATTACH POA (ДОВЕРЕННОСТЬ Д-1) ONLY AFTER PAYMENT, NOT SERVICE */}
-                      {(() => {
-                        const canManagePoa =
-                          !p.isService &&
-                          ['ACCOUNTANT', 'CHIEF_ACCOUNTANT', 'ADMIN'].includes(role) &&
-                          (role === 'ADMIN' || currentUser?.id !== p.requesterId);
-                        const hasPoa = Boolean(p.poaFileUrl || p.poaNumber);
-                        const isPoaStage = [
-                          'APPROVED_FOR_PAYMENT',
-                          'PAID_AND_ORDERED',
-                          'PAID',
-                          'IN_PRODUCTION',
-                          'ON_ORDER',
-                          'POA_ISSUED',
-                          'IN_TRANSIT',
-                          'PARTIALLY_DELIVERED',
-                          'DELIVERED',
-                          'COMPLETED',
-                        ].includes(p.status);
-                        const isAwaitingPoa =
-                          !p.isService &&
-                          !hasPoa &&
-                          ['APPROVED_FOR_PAYMENT', 'PAID_AND_ORDERED', 'PAID', 'IN_PRODUCTION', 'ON_ORDER', 'IN_TRANSIT', 'PARTIALLY_DELIVERED', 'DELIVERED'].includes(p.status);
-
-                        if (canManagePoa && isPoaStage) {
-                          return (
-                            <button
-                              type="button"
-                              onClick={() => openPoaModal(p)}
-                              className="inline-btn"
-                              style={{
-                                background: hasPoa ? 'rgba(139, 92, 246, 0.18)' : '#8b5cf6',
-                                color: hasPoa ? '#c4b5fd' : '#fff',
-                                fontWeight: 600,
-                                border: hasPoa ? '1px solid rgba(139, 92, 246, 0.4)' : undefined,
-                              }}
-                              title="Прикрепить или заменить доверенность формы Д-1"
-                            >
-                              {hasPoa ? '📜 Доверенность Д-1 (заменить)' : '📜 Прикрепить Д-1'}
-                            </button>
-                          );
-                        }
-                        if (isAwaitingPoa) {
-                          return (
-                            <span style={{ fontSize: '0.72rem', color: '#c4b5fd', padding: '4px 6px' }}>
-                              ⏳ Ожидает оформления доверенности бухгалтерией
-                            </span>
-                          );
-                        }
-                        return null;
-                      })()}
-
-                      {/* 5. EXPENSE APPROVAL & PAYMENT */}
-                      {p.status === 'PENDING_EXPENSE' && role === 'ADMIN' && (
-                        <>
-                          {(() => {
-                            const k = `pur_${p.id}_APPROVED_EXPENSE`;
-                            const isL = loadingKey === k;
-                            const isC = confirmedKey === k;
-                            return (
-                              <button
-                                disabled={isL}
-                                onClick={() => updatePurchaseStatus(p.id, 'APPROVED_EXPENSE', {}, k)}
-                                className="inline-btn"
-                                style={{ background: '#10b981', color: '#fff', opacity: isL ? 0.7 : 1 }}
-                                title="Одобрить чек подотчета"
-                              >
-                                {isL ? '⏳ Сохранение...' : isC ? '✅ Подтверждено' : '✅ Одобрить подотчет'}
-                              </button>
-                            );
-                          })()}
-                          <button
-                            disabled={loadingKey === `pur_${p.id}_REJECTED`}
-                            onClick={() => updatePurchaseStatus(p.id, 'REJECTED', {}, `pur_${p.id}_REJECTED`)}
-                            className="inline-btn"
-                            style={{ background: '#ef4444', color: '#fff' }}
-                          >
-                            {loadingKey === `pur_${p.id}_REJECTED` ? '⏳...' : '❌'}
-                          </button>
-                        </>
-                      )}
-
-                      {p.status === 'APPROVED_EXPENSE' && isChiefAccountant && (() => {
-                        const k = `pur_${p.id}_PAID_EXPENSE`;
-                        const isL = loadingKey === k;
-                        const isC = confirmedKey === k;
-                        return (
-                          <button
-                            disabled={isL}
-                            onClick={() => updatePurchaseStatus(p.id, 'PAID_EXPENSE', {}, k)}
-                            className="inline-btn"
-                            style={{ background: '#10b981', color: '#fff', fontWeight: 600, opacity: isL ? 0.7 : 1 }}
-                            title="Главный бухгалтер: выплатить подотчет"
-                          >
-                            {isL ? '⏳ Сохранение...' : isC ? '✅ Подтверждено' : '💳 Выплатить'}
-                          </button>
-                        );
-                      })()}
-
-                      {/* 6. IN TRANSIT (MANAGER if direct by manager, else SUPPLY; + ADMIN) */}
-                      {(p.status === 'POA_ISSUED' || p.status === 'PAID_AND_ORDERED' || p.status === 'PAID' || p.status === 'IN_PRODUCTION' || p.status === 'ON_ORDER') &&
-                        (p.isDirectByManager ? (role === 'MANAGER' || role === 'ADMIN') : (role === 'SUPPLY' || role === 'ADMIN')) && (
-                          <button
-                            onClick={() => {
-                              setInTransitModalPurchase(p);
-                              setExpectedDeliveryDate(
-                                p.expectedDeliveryDate
-                                  ? new Date(p.expectedDeliveryDate).toISOString().split('T')[0]
-                                  : (p.plannedDeliveryDate ? new Date(p.plannedDeliveryDate).toISOString().split('T')[0] : '')
-                              );
-                            }}
-                            className="inline-btn"
-                            style={{ background: '#3b82f6', color: '#fff', fontWeight: 600 }}
-                            title="Отметить «В пути» и указать предполагаемую дату доставки"
-                          >
-                            🚚 В пути
-                          </button>
-                        )}
-
-                      {/* 7. WAREHOUSE / SUPPLY / POA EMPLOYEE / REQUESTER: CONFIRM PHYSICAL RECEIPT WITHOUT MANDATORY WAYBILL */}
-                      {!p.isService &&
-                        ['IN_TRANSIT', 'PARTIALLY_DELIVERED', 'PAID', 'PAID_AND_ORDERED', 'READY_FOR_PICKUP'].includes(p.status) &&
-                        (isWarehouse || isSupply || role === 'ADMIN' || (p.poaEmployeeId && currentUser?.id === p.poaEmployeeId) || (p.requesterId && currentUser?.id === p.requesterId)) && (
-                        <button
-                          onClick={() => openDeliveryModal(p)}
-                          className="inline-btn"
-                          style={{ background: '#14b8a6', color: '#fff', fontWeight: 600 }}
-                          title="Подтвердить фактическое получение товара (накладная не обязательна)"
-                        >
-                          📦 Подтвердить приёмку ТМЦ
-                        </button>
-                      )}
-
-                      {/* 7.2. ACCOUNTING: CONFIRM CLOSING DOCS ON RECEIVED_PENDING_DOCS */}
-                      {p.status === 'RECEIVED_PENDING_DOCS' && ['ACCOUNTANT', 'CHIEF_ACCOUNTANT', 'ADMIN'].includes(role) && (
-                        <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', padding: '8px', borderRadius: '8px', background: 'rgba(245, 158, 11, 0.08)', border: '1px solid rgba(245, 158, 11, 0.35)', width: '100%' }}>
-                          <div style={{ fontSize: '0.74rem', color: '#fde68a', fontWeight: 600 }}>
-                            📑 Закрытие первичных документов (Бухгалтерия):
-                          </div>
-                          <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', alignItems: 'center' }}>
-                            <button
-                              type="button"
-                              disabled={loadingKey === `pur_${p.id}_CLOSE_EDO`}
-                              onClick={() => handleConfirmClosingDocs(p.id, 'EDO')}
-                              className="inline-btn"
-                              style={{ background: '#0ea5e9', color: '#fff', fontSize: '0.74rem', fontWeight: 600 }}
-                            >
-                              {loadingKey === `pur_${p.id}_CLOSE_EDO` ? '⏳...' : '🌐 Накладная получена по ЭДО'}
-                            </button>
-                            <button
-                              type="button"
-                              disabled={loadingKey === `pur_${p.id}_CLOSE_PAPER_FROM_WAREHOUSE`}
-                              onClick={() => handleConfirmClosingDocs(p.id, 'PAPER_FROM_WAREHOUSE')}
-                              className="inline-btn"
-                              style={{ background: '#10b981', color: '#fff', fontSize: '0.74rem', fontWeight: 600 }}
-                            >
-                              {loadingKey === `pur_${p.id}_CLOSE_PAPER_FROM_WAREHOUSE` ? '⏳...' : '📄 Бумажная накладная сдана (принёс складовщик)'}
-                            </button>
-                            <label style={{ fontSize: '0.72rem', color: '#cbd5e1', cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: '4px', padding: '3px 8px', borderRadius: '6px', background: 'rgba(255,255,255,0.06)', border: '1px solid rgba(255,255,255,0.14)' }}>
-                              {isUploadingClosingDocId === p.id ? '⏳ Загрузка...' : closingDocFiles[p.id] ? '✅ Скан подшит' : '📎 Подшить скан (опц.)'}
-                              <input
-                                type="file"
-                                accept=".pdf,image/jpeg,image/png,image/webp"
-                                style={{ display: 'none' }}
-                                onChange={async (e) => {
-                                  const f = e.target.files?.[0];
-                                  if (!f) return;
-                                  setIsUploadingClosingDocId(p.id);
-                                  try {
-                                    const url = await uploadFileCompressed(f, 'waybills', getAuthHeaders());
-                                    setClosingDocFiles((prev) => ({ ...prev, [p.id]: url }));
-                                    showToast('📎 Скан накладной прикреплён', 'success');
-                                  } catch {
-                                    showToast('Ошибка загрузки скана', 'error');
-                                  } finally {
-                                    setIsUploadingClosingDocId(null);
-                                  }
-                                }}
-                              />
-                            </label>
-                          </div>
-                        </div>
-                      )}
-
-                      {p.status === 'COMPLETED' && p.closingDocType && (
-                        <span style={{ fontSize: '0.74rem', fontWeight: 600, padding: '4px 8px', borderRadius: '6px', background: 'rgba(16, 185, 129, 0.16)', color: '#6ee7b7', border: '1px solid rgba(16, 185, 129, 0.35)' }}>
-                          {p.closingDocType === 'EDO'
-                            ? '🌐 Закрыто по ЭДО (подтвердила бухгалтерия)'
-                            : '📄 Бумажная накладная сдана в бухгалтерию'}
-                        </span>
-                      )}
-
-                      {/* 7.5. SERVICE AVR ACCEPTANCE (Strictly requester or ADMIN) */}
-                      {p.status === 'AWAITING_ACT' && (
-                        (currentUser?.id === p.requesterId || role === 'ADMIN') ? (
-                          <button
-                            onClick={() => openActModal(p)}
-                            className="inline-btn"
-                            style={{ background: '#10b981', color: '#fff', fontWeight: 600 }}
-                            title="Прикрепить Акт выполненных работ (АВР) или отметить подписание по ЭДО"
-                          >
-                            📄 Принять услугу (Прикрепить АВР)
-                          </button>
-                        ) : (
-                          <span style={{ fontSize: '0.76rem', color: '#fbbf24', padding: '4px 8px', borderRadius: '6px', background: 'rgba(245, 158, 11, 0.1)', border: '1px solid rgba(245, 158, 11, 0.25)' }}>
-                            ⏳ Ожидает подписания АВР заявителем ({p.requester?.name || 'сотрудником'})
-                          </span>
-                        )
-                      )}
-
-                      {/* 8. ADMIN, MANAGER, SUPPLY & REQUESTER CONTROLS */}
-                      {(role === 'ADMIN' ||
-                        isSupply ||
-                        (role === 'MANAGER' && !['COMPLETED', 'REJECTED'].includes(p.status)) ||
-                        (currentUser?.id && currentUser.id === p.requesterId && ['NEW', 'PENDING_APPROVAL', 'PENDING', 'IN_SUPPLY', 'IN_PROCUREMENT'].includes(p.status))) && (
-                        <button onClick={() => setEditingPurchase(p)} className="inline-flex items-center justify-center px-2 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-slate-200 border border-slate-200 dark:border-slate-700 hover:bg-slate-200 text-xs font-semibold cursor-pointer" title="Редактировать заявку">
-                          ✏️
-                        </button>
-                      )}
-                      {(['ADMIN', 'DIRECTOR'].includes(role) ||
-                        (currentUser?.id &&
-                          currentUser.id === p.requesterId &&
-                          ['NEW', 'PENDING_DEPARTMENT_HEAD', 'PENDING_APPROVAL', 'PENDING', 'IN_SUPPLY', 'IN_PROCUREMENT', 'PENDING_PAYMENT_APPROVAL', 'REJECTED'].includes(p.status) &&
-                          !(p.invoices || []).some((inv: any) => inv.status === 'PAID' || inv.paidAt) &&
-                          !p.paidAt)) && (
-                        <button onClick={() => handleDeletePurchase(p.id)} className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white dark:bg-slate-800 text-rose-600 border border-rose-200 dark:border-rose-800 hover:bg-rose-50 text-xs font-semibold cursor-pointer" title="Отменить и удалить заявку">
-                          🗑️ Удалить
-                        </button>
-                      )}
-
-                    </div>
+                    {renderPurchaseActions(p)}
                   </td>
 
                 </tr>

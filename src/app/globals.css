@@ -911,6 +911,19 @@ body {
     font-size: 0.8rem !important;
   }
 
+  .mobile-card-actions > div > div {
+    flex-direction: row !important;
+    flex-wrap: wrap !important;
+    align-items: center !important;
+    gap: 8px !important;
+  }
+
+  .mobile-card-actions button,
+  .mobile-card-actions label,
+  .mobile-card-actions a {
+    min-height: 40px !important;
+  }
+
   .btn-submit {
     min-height: 44px;
     font-size: 0.95rem !important;
