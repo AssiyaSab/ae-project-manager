@@ -288,6 +288,19 @@ export default function TripsTab({ currentUser, projects, users }: any) {
   const [filterProjectId, setFilterProjectId] = useState<string>('ALL');
   const [filterEmployeeId, setFilterEmployeeId] = useState<string>('ALL');
   const [filterApprovedById, setFilterApprovedById] = useState<string>('ALL');
+  const [searchQuery, setSearchQuery] = useState<string>('');
+  const [statusFilter, setStatusFilter] = useState<string>('ALL');
+  const [statusCounts, setStatusCounts] = useState<Record<string, number>>({});
+  const [showMobileExtraFilters, setShowMobileExtraFilters] = useState<boolean>(false);
+  const tripsListRef = useRef<HTMLDivElement>(null);
+
+  const scrollToTripsOnMobile = () => {
+    if (typeof window !== 'undefined' && window.innerWidth < 768) {
+      setTimeout(() => {
+        tripsListRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }, 60);
+    }
+  };
 
   const fetchData = async (silent = false) => {
     if (!pass && currentUser?.role !== 'ENGINEER' && currentUser?.role !== 'ASSEMBLER') { setIsLoading(false); return; }
@@ -301,6 +314,12 @@ export default function TripsTab({ currentUser, projects, users }: any) {
       if (filterEmployeeId !== 'ALL') params.set('employeeId', filterEmployeeId);
       if (['ADMIN', 'CHIEF_ACCOUNTANT'].includes(currentUser?.role) && filterApprovedById !== 'ALL') {
         params.set('approvedById', filterApprovedById);
+      }
+      if (statusFilter && statusFilter !== 'ALL') {
+        params.set('status', statusFilter);
+      }
+      if (searchQuery.trim()) {
+        params.set('search', searchQuery.trim());
       }
       if (showFullArchive) params.set('includeArchive', '1');
       const [tripsRes, settingsRes] = await Promise.all([
@@ -316,6 +335,9 @@ export default function TripsTab({ currentUser, projects, users }: any) {
         setTrips(tRes.items);
         setTotalCount(Number(tRes.totalCount) || 0);
         setTotalPages(Number(tRes.totalPages) || 1);
+        if (tRes.statusCounts && typeof tRes.statusCounts === 'object') {
+          setStatusCounts(tRes.statusCounts);
+        }
       }
 
       if (settingsRes && settingsRes.ok) {
@@ -356,7 +378,7 @@ export default function TripsTab({ currentUser, projects, users }: any) {
       window.addEventListener('focus', onFocus);
       return () => window.removeEventListener('focus', onFocus);
     }
-  }, [pass, page, limit, filterProjectId, filterEmployeeId, filterApprovedById, showFullArchive]);
+  }, [pass, page, limit, filterProjectId, filterEmployeeId, filterApprovedById, statusFilter, searchQuery, showFullArchive]);
 
   useEffect(() => {
     if (currentUser?.id && currentUser.id > 0 && currentUser.id !== 999 && !tripEmployee) {
@@ -972,15 +994,6 @@ export default function TripsTab({ currentUser, projects, users }: any) {
             >
               🔄 Обновить
             </button>
-            <button
-              type="button"
-              onClick={() => { setShowFullArchive((v) => !v); setPage(1); }}
-              className="inline-btn"
-              style={{ fontSize: '0.8rem', padding: '6px 12px', background: showFullArchive ? '#111827' : 'var(--bg-input)', color: showFullArchive ? '#fff' : 'var(--text-primary)', border: '1px solid var(--border-color)', borderRadius: '10px', fontWeight: 600 }}
-              title="По умолчанию загружаются активные командировки и закрытые за последние 30 дней"
-            >
-              {showFullArchive ? '📦 Скрыть архив' : '📦 Весь архив'}
-            </button>
             {isAccountingOrAdmin && (
               <button
                 type="button"
@@ -1418,7 +1431,104 @@ export default function TripsTab({ currentUser, projects, users }: any) {
         </div>
         ) : null}
 
+        {/* ПОИСК И БЫСТРЫЕ ФИЛЬТРЫ ПО ЭТАПАМ */}
+        <div className="flex flex-col gap-2 mb-3">
+          <div className="relative">
+            <span className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none text-sm">
+              🔍
+            </span>
+            <input
+              type="text"
+              className="form-input !pl-9 !pr-8 !h-9 !text-sm w-full"
+              placeholder="Поиск командировки: ФИО сотрудника, город, проект, #ID..."
+              value={searchQuery}
+              onChange={(e) => {
+                setSearchQuery(e.target.value);
+                setPage(1);
+                scrollToTripsOnMobile();
+              }}
+            />
+            {searchQuery && (
+              <button
+                type="button"
+                onClick={() => { setSearchQuery(''); setPage(1); }}
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 text-sm cursor-pointer bg-transparent border-0"
+                title="Очистить поиск"
+              >
+                ✕
+              </button>
+            )}
+          </div>
+
+          {(() => {
+            const hasCounts = Object.keys(statusCounts).length > 0;
+            const cAll = hasCounts ? (statusCounts.ALL ?? 0) : trips.length;
+            const cPendingDir = hasCounts ? (statusCounts.PENDING_DIRECTOR ?? 0) : 0;
+            const cAccounting = hasCounts ? (statusCounts.ACCOUNTING ?? 0) : 0;
+            const cToPay = hasCounts ? (statusCounts.TO_PAY ?? 0) : 0;
+            const cPaid = hasCounts ? (statusCounts.PAID ?? 0) : 0;
+            const cArchive = hasCounts ? (statusCounts.ARCHIVE ?? 0) : 0;
+
+            const selectStatus = (next: string) => {
+              setStatusFilter(next);
+              if (next === 'ARCHIVE') {
+                setShowFullArchive(true);
+              } else if (showFullArchive) {
+                setShowFullArchive(false);
+              }
+              setPage(1);
+              scrollToTripsOnMobile();
+            };
+
+            const pillCls = (isActive: boolean) =>
+              `shrink-0 whitespace-nowrap px-3 py-1.5 rounded-xl text-xs font-semibold border cursor-pointer transition ${
+                isActive
+                  ? 'bg-slate-900 text-white border-slate-900'
+                  : 'bg-white hover:bg-slate-50 dark:bg-slate-800 text-slate-800 dark:text-slate-100 border-slate-200 dark:border-slate-700'
+              }`;
+
+            return (
+              <div className="flex overflow-x-auto no-scrollbar gap-2 py-1 md:flex-wrap items-center">
+                <button type="button" onClick={() => selectStatus('ALL')} className={pillCls(statusFilter === 'ALL')}>
+                  Все ({cAll})
+                </button>
+                <button type="button" onClick={() => selectStatus('PENDING_DIRECTOR')} className={pillCls(statusFilter === 'PENDING_DIRECTOR')}>
+                  ⏳ Ждут Директора ({cPendingDir})
+                </button>
+                <button type="button" onClick={() => selectStatus('ACCOUNTING')} className={pillCls(statusFilter === 'ACCOUNTING')}>
+                  📋 Ждут бухгалтерию ({cAccounting})
+                </button>
+                <button type="button" onClick={() => selectStatus('TO_PAY')} className={pillCls(statusFilter === 'TO_PAY')}>
+                  💳 К оплате ({cToPay})
+                </button>
+                <button type="button" onClick={() => selectStatus('PAID')} className={pillCls(statusFilter === 'PAID')}>
+                  ✈️ Оплачено / В работе ({cPaid})
+                </button>
+                <button type="button" onClick={() => selectStatus('ARCHIVE')} className={pillCls(statusFilter === 'ARCHIVE')}>
+                  📦 Весь архив ({cArchive})
+                </button>
+              </div>
+            );
+          })()}
+
+          <div className="md:hidden flex items-center justify-between gap-2">
+            <button
+              type="button"
+              onClick={() => setShowMobileExtraFilters((v) => !v)}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-slate-100 border border-slate-200 dark:border-slate-700 text-xs font-semibold cursor-pointer"
+            >
+              <span>⚙️ Ещё фильтры</span>
+              {(filterProjectId !== 'ALL' || filterEmployeeId !== 'ALL' || filterApprovedById !== 'ALL') && (
+                <span className="w-2 h-2 rounded-full bg-slate-900 dark:bg-white inline-block" />
+              )}
+              <span className="text-[10px] opacity-70">{showMobileExtraFilters ? '▲' : '▼'}</span>
+            </button>
+            <span className="text-xs text-slate-500">Найдено: {totalCount}</span>
+          </div>
+        </div>
+
         {/* GMAIL PAGINATION & PROJECT/EMPLOYEE FILTERS (TOP) */}
+        <div className={showMobileExtraFilters ? 'block' : 'hidden md:block'}>
         <GmailPaginationBar
           projects={projects}
           users={users}
@@ -1440,11 +1550,14 @@ export default function TripsTab({ currentUser, projects, users }: any) {
             setPage(1);
           }}
           currentUserRole={currentUser?.role}
-          hasActiveFilters={filterProjectId !== 'ALL' || filterEmployeeId !== 'ALL' || filterApprovedById !== 'ALL'}
+          hasActiveFilters={filterProjectId !== 'ALL' || filterEmployeeId !== 'ALL' || filterApprovedById !== 'ALL' || statusFilter !== 'ALL' || searchQuery.trim() !== ''}
           onResetFilters={() => {
             setFilterProjectId('ALL');
             setFilterEmployeeId('ALL');
             setFilterApprovedById('ALL');
+            setStatusFilter('ALL');
+            setSearchQuery('');
+            setShowFullArchive(false);
             setPage(1);
           }}
           page={page}
@@ -1459,11 +1572,12 @@ export default function TripsTab({ currentUser, projects, users }: any) {
           onPageChange={(nextPage) => setPage(nextPage)}
           showFilters={true}
         />
+        </div>
 
         {isLoading && <DbLoadingIndicator compact={trips.length > 0} />}
 
         {/* УНИФИЦИРОВАННЫЕ КАРТОЧКИ КОМАНДИРОВОК (как в разделе Закупки ТМЦ) */}
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+        <div ref={tripsListRef} className="scroll-mt-4" style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
           {trips.map((t) => {
             const displayBudget = t.totalBudget > 0 ? t.totalBudget : t.budget || 0;
             const breakdown = formatBreakdown(t);

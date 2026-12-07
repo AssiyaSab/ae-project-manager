@@ -50,14 +50,14 @@ export async function GET(request: Request) {
       }
     }
 
-    const extraFilters: any[] = [];
+    const baseFilters: any[] = [];
     if (projectIdParam && projectIdParam !== 'ALL' && !isNaN(Number(projectIdParam))) {
-      extraFilters.push({ projectId: Number(projectIdParam) });
+      baseFilters.push({ projectId: Number(projectIdParam) });
     }
     const canFilterByEmployee = ['ADMIN', 'CHIEF_ACCOUNTANT', 'ACCOUNTANT', 'MANAGER'].includes(user.role);
     if (canFilterByEmployee && employeeIdParam && employeeIdParam !== 'ALL' && !isNaN(Number(employeeIdParam))) {
       const empIdNum = Number(employeeIdParam);
-      extraFilters.push({
+      baseFilters.push({
         OR: [
           { employeeId: empIdNum },
           { participants: { some: { employeeId: empIdNum } } },
@@ -66,45 +66,104 @@ export async function GET(request: Request) {
     }
     if (['ADMIN', 'CHIEF_ACCOUNTANT'].includes(user.role) && approvedByIdParam && approvedByIdParam !== 'ALL') {
       if (approvedByIdParam === 'ME' && user.id > 0 && user.id !== 999) {
-        extraFilters.push({ approvedById: user.id });
+        baseFilters.push({ approvedById: user.id });
       } else if (!isNaN(Number(approvedByIdParam))) {
-        extraFilters.push({ approvedById: Number(approvedByIdParam) });
+        baseFilters.push({ approvedById: Number(approvedByIdParam) });
       }
     }
-    if (statusParam && statusParam !== 'ALL') {
-      extraFilters.push({ status: statusParam });
-    }
     if (searchParam) {
-      extraFilters.push({
+      const cleanId = searchParam.replace(/^#/, '').trim();
+      const idNum = /^\d+$/.test(cleanId) ? Number(cleanId) : null;
+      baseFilters.push({
         OR: [
+          ...(idNum ? [{ id: idNum }] : []),
           { destination: { contains: searchParam, mode: 'insensitive' } },
           { purpose: { contains: searchParam, mode: 'insensitive' } },
           { employee: { name: { contains: searchParam, mode: 'insensitive' } } },
+          { participants: { some: { employee: { name: { contains: searchParam, mode: 'insensitive' } } } } },
           { project: { name: { contains: searchParam, mode: 'insensitive' } } },
         ],
       });
     }
 
-    if (!includeArchive && (!statusParam || statusParam === 'ALL') && !searchParam) {
-      const thirtyDaysAgo = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
+    const buildWhere = (filters: any[]) =>
+      accessWhere && filters.length > 0
+        ? { AND: [accessWhere, ...filters] }
+        : accessWhere
+          ? accessWhere
+          : filters.length > 0
+            ? { AND: filters }
+            : undefined;
+
+    const waitingDirectorWhere = {
+      OR: [
+        { status: { in: ['PENDING_DEPARTMENT_HEAD', 'PENDING_APPROVAL', 'PENDING_BUDGET', 'PENDING'] } },
+        { weeklyTranches: { some: { status: { in: ['PENDING_DIRECTOR', 'PENDING'] } } } },
+        { accommodationRequests: { some: { status: { in: ['PENDING_DIRECTOR', 'PENDING'] } } } },
+      ],
+    };
+
+    const extraFilters: any[] = [...baseFilters];
+    if (statusParam && statusParam !== 'ALL') {
+      if (statusParam === 'PENDING_DIRECTOR') {
+        extraFilters.push(waitingDirectorWhere);
+      } else if (statusParam === 'ACCOUNTING') {
+        extraFilters.push({ status: 'APPROVED_BY_DIRECTOR' });
+      } else if (statusParam === 'TO_PAY') {
+        extraFilters.push({ status: { in: ['DOCS_READY', 'APPROVED_FOR_PAYMENT', 'APPROVED'] } });
+      } else if (statusParam === 'PAID') {
+        extraFilters.push({ status: 'PAID' });
+      } else if (statusParam === 'ARCHIVE') {
+        extraFilters.push({ status: { in: ['DOCS_SUBMITTED', 'COMPLETED', 'REJECTED'] } });
+      } else {
+        extraFilters.push({ status: statusParam });
+      }
+    } else if (!includeArchive && !searchParam) {
       extraFilters.push({
-        OR: [
-          { status: { notIn: ['COMPLETED', 'REJECTED', 'DOCS_SUBMITTED'] } },
-          { updatedAt: { gte: thirtyDaysAgo } },
-        ],
+        status: { notIn: ['COMPLETED', 'REJECTED', 'DOCS_SUBMITTED'] },
       });
     }
 
-    const whereClause =
-      accessWhere && extraFilters.length > 0
-        ? { AND: [accessWhere, ...extraFilters] }
-        : accessWhere
-          ? accessWhere
-          : extraFilters.length > 0
-            ? { AND: extraFilters }
-            : undefined;
+    const whereClause = buildWhere(extraFilters);
 
-    const totalCount = await prisma.businessTrip.count({ where: whereClause });
+    const activeBaseWhere = buildWhere([
+      ...baseFilters,
+      { status: { notIn: ['COMPLETED', 'REJECTED', 'DOCS_SUBMITTED'] } },
+    ]);
+
+    const [
+      totalCount,
+      allActiveCount,
+      pendingDirectorCount,
+      accountingCount,
+      toPayCount,
+      paidCount,
+      archiveCount,
+    ] = await Promise.all([
+      prisma.businessTrip.count({ where: whereClause }),
+      prisma.businessTrip.count({ where: activeBaseWhere }),
+      prisma.businessTrip.count({
+        where: buildWhere([
+          ...baseFilters,
+          { status: { notIn: ['COMPLETED', 'REJECTED', 'DOCS_SUBMITTED'] } },
+          waitingDirectorWhere,
+        ]),
+      }),
+      prisma.businessTrip.count({ where: buildWhere([...baseFilters, { status: 'APPROVED_BY_DIRECTOR' }]) }),
+      prisma.businessTrip.count({ where: buildWhere([...baseFilters, { status: { in: ['DOCS_READY', 'APPROVED_FOR_PAYMENT', 'APPROVED'] } }]) }),
+      prisma.businessTrip.count({ where: buildWhere([...baseFilters, { status: 'PAID' }]) }),
+      prisma.businessTrip.count({ where: buildWhere([...baseFilters, { status: { in: ['DOCS_SUBMITTED', 'COMPLETED', 'REJECTED'] } }]) }),
+    ]);
+
+    const statusCounts = {
+      ALL: allActiveCount,
+      PENDING_DIRECTOR: pendingDirectorCount,
+      ACCOUNTING: accountingCount,
+      TO_PAY: toPayCount,
+      PAID: paidCount,
+      ARCHIVE: archiveCount,
+    };
+
     const totalPages = Math.max(1, Math.ceil(totalCount / limit));
     const safePage = Math.min(page, totalPages);
 
@@ -165,6 +224,7 @@ export async function GET(request: Request) {
       page: safePage,
       limit,
       totalPages,
+      statusCounts,
     });
   } catch (error) {
     console.error('GET /api/trips error:', error);
