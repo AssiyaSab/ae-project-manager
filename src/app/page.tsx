@@ -1627,9 +1627,9 @@ export default function Home() {
                 <div className="hidden md:flex w-full items-center justify-between gap-2">
                   <div className="flex items-center gap-2 shrink-0">
                     <img
-                      src="/logo.png"
+                      src="/logo-512.png"
                       alt="АзияЭнергоАвтоматика"
-                      className="h-7 w-auto object-contain"
+                      className="w-9 h-9 object-contain shrink-0"
                     />
                   </div>
 
@@ -1712,9 +1712,9 @@ export default function Home() {
                 <div className="flex md:hidden w-full items-center justify-between px-4 py-3">
                   <div className="flex items-center gap-2.5 min-w-0">
                     <img
-                      src="/logo.png"
+                      src="/logo-512.png"
                       alt="АЭА"
-                      className="h-7 w-auto object-contain shrink-0"
+                      className="w-9 h-9 object-contain shrink-0"
                     />
                     <div className="min-w-0">
                       <div className="text-xs text-slate-500 leading-tight">Добрый день,</div>
@@ -3620,15 +3620,11 @@ export default function Home() {
             textAlign: 'center'
           }}>
             <div style={{ marginBottom: '30px' }}>
-              <div style={{ display: 'flex', justifyContent: 'center', height: '60px', marginBottom: '20px' }}>
-                <img 
-                  src="/logo.png" 
-                  alt="АзияЭнергоАвтоматика" 
-                  style={{ 
-                    maxHeight: '100%', 
-                    width: 'auto', 
-                    objectFit: 'contain'
-                  }} 
+              <div style={{ display: 'flex', justifyContent: 'center', marginBottom: '18px' }}>
+                <img
+                  src="/logo-512.png"
+                  alt="АзияЭнергоАвтоматика"
+                  className="w-16 h-16 object-contain"
                 />
               </div>
               <h2 style={{ fontSize: '1.4rem', color: '#fff', fontWeight: 600, margin: '0 0 8px 0' }}>AE Project Manager</h2>

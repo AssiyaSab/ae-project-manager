@@ -14,6 +14,15 @@ export const metadata: Metadata = {
   title: 'AE Project Manager | АзияЭнергоАвтоматика',
   description: 'Система управления инженерными проектами ТОО «АзияЭнергоАвтоматика» с Telegram и ИИ интеграцией.',
   manifest: '/manifest.json',
+  icons: {
+    icon: [
+      { url: '/logo-512.png', sizes: '512x512', type: 'image/png' },
+      { url: '/logo-512.png', sizes: '192x192', type: 'image/png' },
+    ],
+    apple: [
+      { url: '/logo-512.png', sizes: '512x512', type: 'image/png' },
+    ],
+  },
 };
 
 export default function RootLayout({
