@@ -19,7 +19,7 @@ export async function GET(request: Request) {
   try {
     const { searchParams } = new URL(request.url);
     const page = Math.max(1, Number(searchParams.get('page')) || 1);
-    const limit = Math.min(500, Math.max(1, Number(searchParams.get('limit')) || 25));
+    const limit = Math.min(500, Math.max(1, Number(searchParams.get('limit')) || 15));
     const projectIdParam = searchParams.get('projectId');
     const employeeIdParam = searchParams.get('employeeId');
     const approvedByIdParam = searchParams.get('approvedById');

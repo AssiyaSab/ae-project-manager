@@ -505,11 +505,31 @@ export default function Home() {
   const [isAddingUser, setIsAddingUser] = useState(false);
 
   // Fetch initial data
-  const refreshData = async () => {
+  const refreshData = async (forceRefReload = false) => {
     const pass = adminPassword || localStorage.getItem('ae_admin_password') || '';
     const login = loginUserId || localStorage.getItem('ae_auth_login') || '';
     if (!pass) return;
-    if (projects.length === 0) setIsInitialLoading(true);
+
+    const REF_CACHE_KEY = 'ae_ref_cache_v1';
+    const REF_TTL_MS = 5 * 60 * 1000;
+    let usedRefCache = false;
+    if (!forceRefReload && typeof window !== 'undefined') {
+      try {
+        const raw = sessionStorage.getItem(REF_CACHE_KEY);
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (parsed && Date.now() - Number(parsed.ts || 0) < REF_TTL_MS && Array.isArray(parsed.projects) && Array.isArray(parsed.users)) {
+            if (projects.length === 0) setProjects(parsed.projects);
+            if (users.length === 0) setUsers(parsed.users);
+            usedRefCache = true;
+          }
+        }
+      } catch {
+        // ignore invalid cache
+      }
+    }
+
+    if (projects.length === 0 && !usedRefCache) setIsInitialLoading(true);
     try {
       const headers = { 
         'x-auth-login': login,
@@ -519,10 +539,15 @@ export default function Home() {
       const expectedAdmin = process.env.NEXT_PUBLIC_ADMIN_PASSWORD || 'AE_ADMIN_2026';
       const isAdmin = pass === expectedAdmin;
 
+      const fetchProjectsAndUsers = !usedRefReloadNeeded(usedRefCache);
+      function usedRefReloadNeeded(cached: boolean) {
+        return cached;
+      }
+
       const requests: Promise<any>[] = [
-        fetch('/api/projects', { headers, cache: 'no-store' }).then(r => r.json()),
-        fetch('/api/users', { headers, cache: 'no-store' }).then(r => r.json()),
-        fetch('/api/purchases?limit=50', { headers, cache: 'no-store' }).then(r => r.json()).catch(() => [])
+        fetchProjectsAndUsers ? fetch('/api/projects', { headers, cache: 'no-store' }).then(r => r.json()) : Promise.resolve(null),
+        fetchProjectsAndUsers ? fetch('/api/users', { headers, cache: 'no-store' }).then(r => r.json()) : Promise.resolve(null),
+        fetch('/api/purchases?limit=15', { headers, cache: 'no-store' }).then(r => r.json()).catch(() => [])
       ];
 
       if (isAdmin) {
@@ -537,6 +562,13 @@ export default function Home() {
 
       if (Array.isArray(pRes)) setProjects(pRes);
       if (Array.isArray(uRes)) setUsers(uRes);
+      if (Array.isArray(pRes) && Array.isArray(uRes) && typeof window !== 'undefined') {
+        try {
+          sessionStorage.setItem(REF_CACHE_KEY, JSON.stringify({ ts: Date.now(), projects: pRes, users: uRes }));
+        } catch {
+          // ignore storage quota errors
+        }
+      }
       const purList = Array.isArray(purRes) ? purRes : (Array.isArray(purRes?.items) ? purRes.items : null);
       if (purList) setSupplyPurchases(purList);
       if (isAdmin) {

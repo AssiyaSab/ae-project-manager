@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
 import DatePicker from 'react-datepicker';
 import 'react-datepicker/dist/react-datepicker.css';
 import { ru } from 'date-fns/locale';
@@ -11,6 +11,7 @@ import { uploadFileCompressed, compressImageIfNeeded } from '@/lib/imageCompress
 import FilePreviewModal, { formatTelegramOrFileUrl } from './FilePreviewModal';
 import WarehousePurchasesView from './WarehousePurchasesView';
 import GmailPaginationBar from './GmailPaginationBar';
+import CreatePurchaseModal from './CreatePurchaseModal';
 import { canApproveTripDepartment, isAccountingRole, isChiefAccountingRole, isWarehouseRole, isEligibleForPoa } from '@/lib/tripRules';
 import DbLoadingIndicator, { InlineClockSpinner } from './DbLoadingIndicator';
 
@@ -338,9 +339,8 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
     if (typeof window !== 'undefined') {
       const saved = Number(localStorage.getItem('ae_purchases_limit'));
       if ([15, 25, 50, 100].includes(saved)) return saved;
-      return window.innerWidth < 768 ? 15 : 25;
     }
-    return 25;
+    return 15;
   });
   const [totalCount, setTotalCount] = useState<number>(0);
   const [totalPages, setTotalPages] = useState<number>(1);
@@ -694,6 +694,43 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
     }
   };
 
+  const applyOptimisticPurchaseUpdate = useCallback((updated: any) => {
+    if (!updated || !updated.id) return;
+    setPurchases((prev) => {
+      const existing = prev.find((p) => p.id === updated.id);
+      if (existing && existing.status !== updated.status) {
+        setStatusCounts((counts) => ({
+          ...counts,
+          [existing.status]: Math.max(0, (counts[existing.status] || 0) - 1),
+          [updated.status]: (counts[updated.status] || 0) + 1,
+        }));
+      }
+      return prev.map((p) => (p.id === updated.id ? { ...p, ...updated } : p));
+    });
+  }, []);
+
+  const applyOptimisticPurchaseCreate = useCallback((created: any) => {
+    if (!created || !created.id) return;
+    setPurchases((prev) => [created, ...prev.filter((p) => p.id !== created.id)]);
+    setTotalCount((c) => c + 1);
+    if (created.status) {
+      setStatusCounts((counts) => ({
+        ...counts,
+        [created.status]: (counts[created.status] || 0) + 1,
+      }));
+    }
+  }, []);
+
+  const supplierSuggestions = useMemo(
+    () => Array.from(new Set(purchases.map((p: any) => p.supplierName).filter(Boolean))) as string[],
+    [purchases]
+  );
+
+  const getStableAuthHeaders = useCallback(() => ({
+    'x-auth-password': pass || '',
+    'x-auth-login': typeof window !== 'undefined' ? (localStorage.getItem('ae_auth_login') || currentUser?.login || '') : '',
+  }), [pass, currentUser?.login]);
+
   const updatePurchaseStatus = async (id: number, status: string, extraData: any = {}, actionKey?: string) => {
     const key = actionKey || `pur_${id}_${status}`;
     if (loadingKey === key) return;
@@ -743,7 +780,7 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
       setConfirmedKey(key);
       showToast('✅ Статус заявки обновлен', 'success');
       setTimeout(() => setConfirmedKey((prev) => (prev === key ? null : prev)), 1800);
-      fetchData();
+      applyOptimisticPurchaseUpdate(data);
     } catch (e) {
       console.error(e);
       showToast('Ошибка сети при обновлении статуса', 'error');
@@ -1302,7 +1339,7 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
       setDeliveryModalPurchase(null);
       setDeliveryNoteUrl('');
       setDeliveryComment('');
-      fetchData();
+      applyOptimisticPurchaseUpdate(data);
     } catch (err) {
       console.error(err);
     } finally {
@@ -1341,7 +1378,7 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
         delete next[purchaseId];
         return next;
       });
-      fetchData();
+      applyOptimisticPurchaseUpdate(data);
     } catch (err) {
       console.error(err);
       showToast('Ошибка сети при закрытии документов', 'error');
@@ -2258,854 +2295,19 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
           <div style={{ padding: '10px 14px', borderRadius: '10px', background: 'var(--bg-input)', border: '1px solid var(--border-color)', fontSize: '0.83rem', color: 'var(--text-secondary)', marginBottom: '8px' }}>
             ℹ️ Подача новых заявок для сборщиков выполняется через <strong>Telegram-бот</strong>. Здесь вы можете отслеживать статусы своих заявок, принимать ТМЦ по доверенности Д-1 и закрывать услуги по АВР.
           </div>
-        ) : showCreateModal ? (
-          <div
-            onClick={(e) => { if (e.target === e.currentTarget) setShowCreateModal(false); }}
-            className="fixed inset-0 z-[1000] bg-black/60 backdrop-blur-xs flex items-end md:items-center justify-center p-0 md:p-4"
-          >
-            <div
-              className="form-card bottom-sheet-modal w-full md:max-w-3xl max-h-[92dvh] rounded-t-3xl md:rounded-2xl flex flex-col overflow-hidden !p-0"
-              style={{
-                background: 'var(--bg-card)',
-                border: '1px solid var(--border-color)',
-              }}
-            >
-              <div className="flex items-center justify-between gap-3 px-5 py-4 border-b border-slate-200 dark:border-slate-800 shrink-0">
-                <h3 className="m-0 text-base md:text-lg font-bold">➕ Новая заявка на закупку ТМЦ / Услуги</h3>
-                <button
-                  type="button"
-                  onClick={() => setShowCreateModal(false)}
-                  className="inline-btn"
-                  style={{ background: 'var(--bg-input)', color: 'var(--text-primary)', border: '1px solid var(--border-color)', padding: '6px 12px', fontSize: '0.82rem', borderRadius: '10px' }}
-                >
-                  ✕ Закрыть
-                </button>
-              </div>
-
-              <div className="flex-1 overflow-y-auto px-5 py-4">
-              {/* UNIFIED SEGMENTED CONTROL */}
-              <div className="grid grid-cols-3 gap-1.5 p-1 rounded-xl bg-slate-100 dark:bg-slate-800 mb-4">
-                <button
-                  type="button"
-                  onClick={() => { setPurchaseType('INVOICE'); setIsReimbursement(false); }}
-                  className={`py-2 px-2.5 rounded-lg text-xs font-semibold transition ${
-                    purchaseType === 'INVOICE' && !isReimbursement
-                      ? 'bg-slate-900 text-white shadow-xs'
-                      : 'text-slate-600 dark:text-slate-300'
-                  }`}
-                >
-                  🏢 Безнал (Счет)
-                </button>
-                <button
-                  type="button"
-                  onClick={() => { setPurchaseType('EXPENSE'); setIsReimbursement(false); }}
-                  className={`py-2 px-2.5 rounded-lg text-xs font-semibold transition ${
-                    purchaseType === 'EXPENSE' && !isReimbursement
-                      ? 'bg-slate-900 text-white shadow-xs'
-                      : 'text-slate-600 dark:text-slate-300'
-                  }`}
-                >
-                  🧾 Подотчет
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setIsReimbursement(true);
-                    setPurchaseType('INVOICE');
-                    setDirectToDirector(false);
-                  }}
-                  className={`py-2 px-2.5 rounded-lg text-xs font-semibold transition ${
-                    isReimbursement
-                      ? 'bg-slate-900 text-white shadow-xs'
-                      : 'text-slate-600 dark:text-slate-300'
-                  }`}
-                >
-                  💳 За свой счет
-                </button>
-              </div>
-
-        <form
-          onSubmit={handlePurchaseSubmit}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter' && isSubmittingRef.current) e.preventDefault();
-          }}
-          style={{ display: 'flex', gap: '12px', flexWrap: 'wrap' }}
-        >
-          {['MANAGER', 'SUPPLY', 'ADMIN'].includes(role) && purchaseType === 'INVOICE' && !isReimbursement && (
-            <div className="w-full p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-300 dark:border-slate-700 flex flex-col gap-3">
-              <label className="flex items-center gap-2.5 cursor-pointer font-bold text-xs sm:text-sm text-slate-900 dark:text-white select-none">
-                <input
-                  type="checkbox"
-                  checked={directToDirector}
-                  onChange={(e) => setDirectToDirector(e.target.checked)}
-                  className="w-4 h-4 accent-slate-900 cursor-pointer"
-                />
-                <span>
-                  {role === 'ADMIN'
-                    ? '⚡ Счёт уже на руках — прикрепить сразу (в оплату / утверждение)'
-                    : '⚡ Счёт уже на руках — прикрепить сразу (напрямую Директору, минуя снабжение)'}
-                </span>
-              </label>
-
-              {directToDirector && (
-                <div className="flex flex-col gap-3 pt-2 border-t border-slate-200 dark:border-slate-700">
-                  {/* ШАГ 1: Загрузка счёта в самом верху */}
-                  <div className="p-3 rounded-xl bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-600 flex flex-col gap-2">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <span className="text-xs font-bold text-slate-900 dark:text-white">
-                        1. Загрузите счёт поставщика (PDF, JPG, PNG) — поля заполнятся автоматически
-                      </span>
-                      {isParsingDirectInvoice && (
-                        <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-900 dark:bg-white text-white dark:text-slate-900 text-xs font-semibold">
-                          <InlineClockSpinner /> Распознаю данные из счёта...
-                        </span>
-                      )}
-                    </div>
-                    <div className="flex flex-col sm:flex-row gap-2 items-stretch sm:items-center">
-                      <input
-                        type="file"
-                        accept=".pdf,image/jpeg,image/png,image/webp"
-                        disabled={isParsingDirectInvoice}
-                        onChange={async (e) => {
-                          const f = e.target.files?.[0];
-                          if (!f) return;
-                          await handleDirectInvoiceFileUpload(f);
-                        }}
-                        className="text-xs text-slate-900 dark:text-slate-100 file:mr-2 file:py-2 file:px-3 file:rounded-lg file:border file:border-slate-300 dark:file:border-slate-600 file:bg-slate-100 dark:file:bg-slate-800 file:text-slate-900 dark:file:text-white file:text-xs file:font-semibold file:cursor-pointer"
-                      />
-                      <input
-                        className="form-input flex-1 text-xs"
-                        placeholder="Или вставьте ссылку https://..."
-                        value={directInvoiceFileUrl}
-                        onChange={(e) => setDirectInvoiceFileUrl(e.target.value)}
-                      />
-                    </div>
-                    <div className="text-[11px] font-medium text-slate-600 dark:text-slate-400">
-                      ⚠️ Только PDF или фото (Excel/1С сохраните как PDF).
-                    </div>
-                  </div>
-
-                  {/* Автозаполняемые реквизиты */}
-                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
-                    <div>
-                      <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-400 mb-1">Поставщик</label>
-                      <input
-                        className="form-input"
-                        list="direct-suppliers-list"
-                        placeholder="ТОО / ИП поставщика"
-                        value={directSupplierName}
-                        onChange={(e) => setDirectSupplierName(e.target.value)}
-                      />
-                      <datalist id="direct-suppliers-list">
-                        {Array.from(new Set(purchases.map((p: any) => p.supplierName).filter(Boolean))).map((sup: any) => (
-                          <option key={sup} value={sup} />
-                        ))}
-                      </datalist>
-                    </div>
-                    <div>
-                      <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-400 mb-1">БИН / ИИН поставщика</label>
-                      <input
-                        className="form-input"
-                        placeholder="12 цифр (опц.)"
-                        value={directSupplierBin}
-                        onChange={(e) => setDirectSupplierBin(e.target.value)}
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-400 mb-1">Номер счёта</label>
-                      <input
-                        className="form-input"
-                        placeholder="Например: 3565"
-                        value={directInvoiceNumber}
-                        onChange={(e) => setDirectInvoiceNumber(e.target.value)}
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-400 mb-1">Дата счёта</label>
-                      <input
-                        className="form-input"
-                        type="date"
-                        value={directInvoiceDate}
-                        onChange={(e) => setDirectInvoiceDate(e.target.value)}
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-400 mb-1">Сумма счёта (₸) *</label>
-                      <input
-                        className="form-input"
-                        type="number"
-                        step="0.01"
-                        min="0.01"
-                        placeholder="Итого к оплате"
-                        value={purchaseAmount}
-                        onChange={(e) => setPurchaseAmount(e.target.value)}
-                        required
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-400 mb-1">Срок поставки</label>
-                      <input
-                        className="form-input"
-                        type="date"
-                        value={directDeliveryDate}
-                        onChange={(e) => setDirectDeliveryDate(e.target.value)}
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-400 mb-1">Наличие товара</label>
-                      <select
-                        className="form-select"
-                        value={directReadinessType}
-                        onChange={(e) => setDirectReadinessType(e.target.value as any)}
-                      >
-                        <option value="IN_STOCK">В наличии</option>
-                        <option value="IN_PRODUCTION">На изготовлении</option>
-                        <option value="ON_ORDER">Под заказ</option>
-                      </select>
-                    </div>
-                  </div>
-
-                  {/* Характер заявки */}
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="text-xs font-semibold text-slate-700 dark:text-slate-300">Характер заявки:</span>
-                    <button
-                      type="button"
-                      onClick={() => setIsService(false)}
-                      className={`px-3 py-1.5 rounded-lg text-xs font-semibold border cursor-pointer ${
-                        !isService
-                          ? 'bg-slate-900 dark:bg-white text-white dark:text-slate-900 border-slate-900 dark:border-white'
-                          : 'bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-200 border-slate-300 dark:border-slate-600'
-                      }`}
-                    >
-                      📦 ТМЦ (Товар)
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setIsService(true);
-                        setPoaEmployeeName('');
-                        setPoaDeliveryMethod('STANDARD');
-                        setSupplierEdoAddress('');
-                        setEdoEmail('');
-                        setIsFirstTimeSupplier(false);
-                      }}
-                      className={`px-3 py-1.5 rounded-lg text-xs font-semibold border cursor-pointer ${
-                        isService
-                          ? 'bg-slate-900 dark:bg-white text-white dark:text-slate-900 border-slate-900 dark:border-white'
-                          : 'bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-200 border-slate-300 dark:border-slate-600'
-                      }`}
-                    >
-                      🛠️ Услуга
-                    </button>
-                  </div>
-
-                  {!isService && (
-                    <div className="flex flex-wrap gap-2.5 pt-2 border-t border-dashed border-slate-300 dark:border-slate-700 items-center">
-                      <label className="flex items-center gap-1.5 text-xs font-medium text-slate-800 dark:text-slate-200 cursor-pointer">
-                        <input type="checkbox" checked={isFirstTimeSupplier} onChange={(e) => setIsFirstTimeSupplier(e.target.checked)} />
-                        Покупка у этого поставщика первый раз
-                      </label>
-                      {(isFirstTimeSupplier || poaDeliveryMethod === 'EDO') && (
-                        <input
-                          className="form-input flex-1 min-w-[180px]"
-                          placeholder="Адрес ЭДО поставщика"
-                          value={supplierEdoAddress}
-                          onChange={(e) => setSupplierEdoAddress(e.target.value)}
-                        />
-                      )}
-                      {poaDeliveryMethod === 'EDO' && (
-                        <input
-                          className="form-input flex-1 min-w-[200px]"
-                          type="email"
-                          placeholder="📧 Почта ЭДО (например: edo@company.kz)"
-                          value={edoEmail}
-                          onChange={(e) => setEdoEmail(e.target.value)}
-                        />
-                      )}
-                      <select className="form-select flex-1 min-w-[180px]" value={poaEmployeeName} onChange={(e) => setPoaEmployeeName(e.target.value)}>
-                        <option value="">-- На кого выписывать доверенность --</option>
-                        {users.map((u: any) => (
-                          <option key={u.id} value={u.name}>{u.name}</option>
-                        ))}
-                      </select>
-                      <div className="flex gap-1.5 items-center">
-                        <button
-                          type="button"
-                          onClick={() => setPoaDeliveryMethod('STANDARD')}
-                          className={`px-2.5 py-1.5 rounded-lg text-xs font-semibold border cursor-pointer ${
-                            poaDeliveryMethod === 'STANDARD'
-                              ? 'bg-slate-900 dark:bg-white text-white dark:text-slate-900 border-slate-900 dark:border-white'
-                              : 'bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-200 border-slate-300 dark:border-slate-600'
-                          }`}
-                        >
-                          Бумажная Д-1
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setPoaDeliveryMethod('EDO')}
-                          className={`px-2.5 py-1.5 rounded-lg text-xs font-semibold border cursor-pointer ${
-                            poaDeliveryMethod === 'EDO'
-                              ? 'bg-slate-900 dark:bg-white text-white dark:text-slate-900 border-slate-900 dark:border-white'
-                              : 'bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-200 border-slate-300 dark:border-slate-600'
-                          }`}
-                        >
-                          По ЭДО
-                        </button>
-                      </div>
-                    </div>
-                  )}
-                </div>
-              )}
-            </div>
-          )}
-          <div style={{ flex: '2 1 300px' }}>
-            <label style={{ display: 'block', fontSize: '0.8rem', color: 'var(--text-muted)', marginBottom: '5px' }}>
-              {purchaseType === 'INVOICE' ? 'Потребность / Спецификация оборудования' : 'Назначение платежа / Купленные расходники'} *
-            </label>
-            <input 
-              className="form-input" 
-              placeholder={purchaseType === 'INVOICE' ? 'Например: Реле Finder 24V - 10 шт, автоматы IEK 16A - 4 шт для шкафа ШУ-1' : 'Например: Крепеж, сверла 6мм на объект'} 
-              value={purchaseTitle} 
-              onChange={e => setPurchaseTitle(e.target.value)} 
-              required 
-            />
-          </div>
-
-          <div style={{ flex: '1 1 180px' }}>
-            <label style={{ display: 'block', fontSize: '0.8rem', color: 'var(--text-muted)', marginBottom: '5px' }}>
-              Проект ТОО *
-            </label>
-            <select className="form-select" value={purchaseProject} onChange={e => setPurchaseProject(e.target.value)} required>
-              <option value="">-- Выберите проект --</option>
-              {projects.map((p: any) => <option key={p.id} value={p.id}>{p.name}</option>)}
-            </select>
-          </div>
-
-          <div style={{ flex: '1 1 220px' }}>
-            <label style={{ display: 'block', fontSize: '0.8rem', color: 'var(--text-muted)', marginBottom: '5px' }}>
-              Направление (для аналитики)
-            </label>
-            <div style={{ display: 'flex', gap: '4px', background: 'rgba(255,255,255,0.04)', padding: '3px', borderRadius: '8px', border: '1px solid rgba(255,255,255,0.08)', height: '42px', alignItems: 'center' }}>
-              {[
-                { key: 'KIP', label: '🎛️ КИПиА', color: '#0ea5e9' },
-                { key: 'ELECTRO', label: '⚡ Электрика', color: '#f59e0b' },
-                { key: 'GENERAL', label: '📦 Общее', color: '#64748b' },
-              ].map(opt => (
-                <button
-                  key={opt.key}
-                  type="button"
-                  onClick={() => setPurchaseDiscipline(opt.key as any)}
-                  style={{
-                    flex: 1,
-                    height: '100%',
-                    border: 'none',
-                    borderRadius: '6px',
-                    cursor: 'pointer',
-                    fontSize: '0.75rem',
-                    fontWeight: 600,
-                    background: purchaseDiscipline === opt.key ? opt.color : 'transparent',
-                    color: purchaseDiscipline === opt.key ? '#fff' : 'var(--text-muted)',
-                    transition: 'all 0.15s',
-                    whiteSpace: 'nowrap',
-                    padding: '0 6px'
-                  }}
-                >
-                  {opt.label}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          <div style={{ flex: '0 1 200px' }}>
-            <label style={{ display: 'block', fontSize: '0.8rem', color: 'var(--text-muted)', marginBottom: '5px' }}>
-              Раздел согласования *
-            </label>
-            <select
-              className="form-select"
-              value={purchaseDepartment}
-              onChange={(e) => setPurchaseDepartment(e.target.value as any)}
-              required
-            >
-              <option value="GENERAL">🏢 Общие</option>
-              <option value="KIPIA">🔧 КИПиА</option>
-              <option value="ELECTRIC">⚡ Электрика</option>
-            </select>
-          </div>
-
-          {!isReimbursement && (
-          <div style={{ flex: '0 1 220px' }}>
-            <label style={{ display: 'block', fontSize: '0.8rem', color: 'var(--text-muted)', marginBottom: '5px' }}>
-              Тип заявки
-            </label>
-            <div style={{ display: 'flex', gap: '4px', background: 'rgba(255,255,255,0.04)', padding: '3px', borderRadius: '8px', border: '1px solid rgba(255,255,255,0.08)', height: '42px', alignItems: 'center' }}>
-              <button
-                type="button"
-                onClick={() => setIsService(false)}
-                style={{
-                  flex: 1,
-                  height: '100%',
-                  border: 'none',
-                  borderRadius: '6px',
-                  cursor: 'pointer',
-                  fontSize: '0.75rem',
-                  fontWeight: 600,
-                  background: !isService ? '#3b82f6' : 'transparent',
-                  color: !isService ? '#fff' : 'var(--text-muted)',
-                  whiteSpace: 'nowrap',
-                  padding: '0 8px'
-                }}
-              >
-                📦 ТМЦ
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setIsService(true);
-                  setPoaEmployeeName('');
-                  setPoaDeliveryMethod('STANDARD');
-                  setSupplierEdoAddress('');
-                  setEdoEmail('');
-                  setIsFirstTimeSupplier(false);
-                }}
-                style={{
-                  flex: 1,
-                  height: '100%',
-                  border: 'none',
-                  borderRadius: '6px',
-                  cursor: 'pointer',
-                  fontSize: '0.75rem',
-                  fontWeight: 600,
-                  background: isService ? '#f59e0b' : 'transparent',
-                  color: isService ? '#fff' : 'var(--text-muted)',
-                  whiteSpace: 'nowrap',
-                  padding: '0 8px'
-                }}
-              >
-                🛠️ Услуга
-              </button>
-            </div>
-          </div>
-          )}
-
-          <div style={{ flex: '1 1 150px' }}>
-            <label style={{ display: 'block', fontSize: '0.8rem', color: 'var(--text-muted)', marginBottom: '5px' }}>
-              {isReimbursement ? 'Сумма по чеку (возмещение) ₸ *' : (purchaseType === 'INVOICE' ? 'Ориент. сумма ₸ (опц.)' : 'Сумма по чеку ₸ *')}
-            </label>
-            <input 
-              className="form-input" 
-              type="number" 
-              step="0.01"
-              min={isReimbursement ? '0.01' : undefined}
-              placeholder={isReimbursement ? 'Точная сумма по чеку' : (purchaseType === 'INVOICE' ? 'Определит снабженец' : 'Сумма (KZT)')} 
-              value={purchaseAmount} 
-              onChange={e => setPurchaseAmount(e.target.value)} 
-              required={purchaseType === 'EXPENSE' || isReimbursement} 
-            />
-          </div>
-
-          {isReimbursement && (
-            <div style={{ flex: '2 1 320px', padding: '10px 12px', borderRadius: '8px', background: 'rgba(16, 185, 129, 0.08)', border: '1px solid rgba(16, 185, 129, 0.3)' }}>
-              <label style={{ display: 'block', fontSize: '0.8rem', color: '#34d399', fontWeight: 600, marginBottom: '6px' }}>
-                📎 Фото или PDF чека о покупке * (автопроверка ИИ, можно несколько чеков)
-              </label>
-              <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
-                <input
-                  type="file"
-                  accept=".pdf,image/*"
-                  disabled={isUploadingReceipt}
-                  onChange={async (e) => {
-                    const f = e.target.files?.[0];
-                    if (!f) return;
-                    setIsUploadingReceipt(true);
-                    setReceiptVerifyError('');
-                    try {
-                      const fd = new FormData();
-                      fd.append('file', f);
-                      const verifyRes = await fetch('/api/receipts/verify', {
-                        method: 'POST',
-                        headers: {
-                          'x-auth-password': pass || '',
-                          'x-auth-login': localStorage.getItem('ae_auth_login') || currentUser?.login || '',
-                        },
-                        body: fd,
-                      });
-                      const verifyData = await verifyRes.json().catch(() => ({}));
-                      if (!verifyRes.ok || !verifyData.isValidReceipt) {
-                        const reason = verifyData.rejectionReason || verifyData.error || 'Файл не распознан как действительный чек об оплате';
-                        setReceiptVerifyError(reason);
-                        showToast(`❌ Чек отклонен: ${reason}`, 'error');
-                        e.target.value = '';
-                        return;
-                      }
-
-                      const url = await uploadFileCompressed(f, 'receipts', getAuthHeaders());
-                      const recAmount = typeof verifyData.amount === 'number' && verifyData.amount > 0 ? verifyData.amount : null;
-                      setReceiptFiles((prev) => [...prev, { url, amount: recAmount, merchant: verifyData.merchant || null, documentType: verifyData.documentType || null }]);
-                      setReceiptFileUrl((prev) => prev || url);
-                      if (recAmount) {
-                        setPurchaseAmount((prev) => {
-                          const currentVal = Number(prev) || 0;
-                          const nextVal = receiptFiles.length === 0 ? recAmount : Math.round((currentVal + recAmount) * 100) / 100;
-                          return String(nextVal);
-                        });
-                      }
-                      showToast(
-                        recAmount
-                          ? `✅ Чек подтвержден (${verifyData.documentType || 'чек'}): ${formatMoney(recAmount)}`
-                          : `✅ Чек подтвержден (${verifyData.documentType || 'чек'}), проверьте сумму`,
-                        'success'
-                      );
-                      e.target.value = '';
-                    } catch {
-                      setReceiptVerifyError('Ошибка при проверке или загрузке чека');
-                      showToast('Ошибка проверки или загрузки чека', 'error');
-                    } finally {
-                      setIsUploadingReceipt(false);
-                    }
-                  }}
-                />
-              </div>
-              {isUploadingReceipt && <div style={{ fontSize: '0.75rem', color: '#38bdf8', marginTop: '6px' }}>🤖 Проверка чека через Gemini ИИ и загрузка...</div>}
-              {receiptVerifyError && (
-                <div style={{ marginTop: '6px', padding: '8px 10px', borderRadius: '6px', background: 'rgba(239, 68, 68, 0.14)', border: '1px solid rgba(239, 68, 68, 0.45)', color: '#fca5a5', fontSize: '0.78rem' }}>
-                  ❌ <strong>Файл отклонен:</strong> {receiptVerifyError}. Пожалуйста, загрузите четкое фото фискального чека или квитанции об оплате.
-                </div>
-              )}
-              {receiptFiles.length > 0 && (
-                <div style={{ marginTop: '8px', display: 'flex', flexDirection: 'column', gap: '4px' }}>
-                  {receiptFiles.map((rf, idx) => (
-                    <div key={idx} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', fontSize: '0.76rem', color: '#34d399', background: 'rgba(16, 185, 129, 0.1)', padding: '4px 8px', borderRadius: '6px' }}>
-                      <span>
-                        ✅ Чек #{idx + 1}{rf.documentType ? ` (${rf.documentType})` : ''}{rf.merchant ? ` • ${rf.merchant}` : ''}{rf.amount ? ` — ${formatMoney(rf.amount)}` : ''}
-                      </span>
-                      <div style={{ display: 'flex', gap: '6px' }}>
-                        <button
-                          type="button"
-                          className="inline-btn"
-                          style={{ fontSize: '0.7rem', padding: '2px 6px' }}
-                          onClick={() => setPreviewFile({ url: formatTelegramOrFileUrl(rf.url), title: `Чек #${idx + 1}` })}
-                        >
-                          👁️
-                        </button>
-                        <button
-                          type="button"
-                          className="inline-btn"
-                          style={{ fontSize: '0.7rem', padding: '2px 6px', color: '#f87171' }}
-                          onClick={() => {
-                            const remaining = receiptFiles.filter((_, i) => i !== idx);
-                            setReceiptFiles(remaining);
-                            setReceiptFileUrl(remaining[0]?.url || '');
-                          }}
-                        >
-                          ✕
-                        </button>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              )}
-              {receiptFiles.length === 0 && !isUploadingReceipt && !receiptVerifyError && (
-                <div style={{ fontSize: '0.74rem', color: '#fbbf24', marginTop: '6px' }}>
-                  ⚠️ Без проверенного чека кнопка отправки заявки заблокирована.
-                </div>
-              )}
-            </div>
-          )}
-
-          <div style={{ flex: '2 1 320px' }}>
-            <label style={{ display: 'block', fontSize: '0.8rem', color: 'var(--text-muted)', marginBottom: '5px' }}>
-              {purchaseType === 'INVOICE' ? 'Ссылка на спецификацию / Google Диск (опц.)' : 'Ссылка на скан/чек (опц.)'}
-            </label>
-            <input 
-              className="form-input" 
-              placeholder={purchaseType === 'INVOICE' ? 'https://drive.google.com/... или docs.google.com/...' : 'Google Drive / ссылка'} 
-              value={purchaseFileUrl} 
-              onChange={e => setPurchaseFileUrl(e.target.value)} 
-            />
-            {purchaseType === 'INVOICE' && (
-              <div style={{ marginTop: '8px' }}>
-                <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
-                  <input 
-                    type="file" 
-                    multiple
-                    ref={fileInputRef} 
-                    style={{ display: 'none' }} 
-                    accept=".xlsx,.xls,.csv,.docx,.doc,.pdf,image/*,.jpg,.jpeg,.png,.webp,.bmp" 
-                    onChange={handleFileChange} 
-                  />
-                  <button
-                    type="button"
-                    onClick={() => fileInputRef.current?.click()}
-                    className="inline-btn"
-                    style={{ 
-                      fontSize: '0.75rem', 
-                      padding: '5px 10px', 
-                      background: uploadedFiles.length > 0 ? 'rgba(16, 185, 129, 0.2)' : 'rgba(255,255,255,0.08)', 
-                      color: uploadedFiles.length > 0 ? '#34d399' : '#e2e8f0', 
-                      border: uploadedFiles.length > 0 ? '1px solid #10b981' : '1px solid rgba(255,255,255,0.15)',
-                      borderRadius: '6px'
-                    }}
-                    title="Выбрать один или несколько файлов (Excel, Word, PDF или фото) с компьютера/смартфона"
-                  >
-                    {uploadedFiles.length > 0 ? `📎 Добавить ещё файлы (${uploadedFiles.length})` : '📎 Загрузить файлы (Excel / Word / PDF / Фото)'}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handleParseSpec}
-                    disabled={isParsingSpec || (uploadedFiles.length === 0 && !purchaseFileUrl.trim())}
-                    className="inline-btn"
-                    style={{ 
-                      fontSize: '0.75rem', 
-                      padding: '5px 12px', 
-                      background: isParsingSpec ? '#475569' : 'linear-gradient(135deg, #7c3aed, #2563eb)', 
-                      color: '#fff', 
-                      fontWeight: 600,
-                      borderRadius: '6px',
-                      opacity: (uploadedFiles.length === 0 && !purchaseFileUrl.trim()) ? 0.45 : 1,
-                      cursor: (isParsingSpec || (uploadedFiles.length === 0 && !purchaseFileUrl.trim())) ? 'not-allowed' : 'pointer',
-                      boxShadow: (uploadedFiles.length === 0 && !purchaseFileUrl.trim()) ? 'none' : '0 2px 8px rgba(124, 58, 237, 0.3)'
-                    }}
-                    title="Распознать позиции спецификации с помощью ИИ (Gemini)"
-                  >
-                    {isParsingSpec ? (parseProgress || '⏳ Распознавание ИИ...') : '✨ Заполнить список из файлов'}
-                  </button>
-                </div>
-
-                {uploadedFiles.length > 0 && (
-                  <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', marginTop: '8px' }}>
-                    {uploadedFiles.map((file, idx) => (
-                      <span
-                        key={`${file.name}_${file.size}_${idx}`}
-                        style={{
-                          display: 'inline-flex',
-                          alignItems: 'center',
-                          gap: '6px',
-                          fontSize: '0.72rem',
-                          padding: '3px 8px',
-                          borderRadius: '12px',
-                          background: 'rgba(16, 185, 129, 0.14)',
-                          border: '1px solid rgba(16, 185, 129, 0.35)',
-                          color: '#6ee7b7',
-                        }}
-                      >
-                        <span title={file.name}>
-                          {file.name.length > 25 ? file.name.slice(0, 22) + '...' : file.name}
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => handleRemoveUploadedFile(idx)}
-                          style={{ background: 'transparent', border: 'none', color: '#f87171', cursor: 'pointer', fontSize: '0.8rem', padding: 0, lineHeight: 1 }}
-                          title="Удалить файл"
-                        >
-                          ✕
-                        </button>
-                      </span>
-                    ))}
-                  </div>
-                )}
-              </div>
-            )}
-          </div>
-
-          {!isReimbursement && !isService && (
-            <div style={{ flex: '1 1 280px', padding: '8px 12px', borderRadius: '8px', background: 'rgba(139, 92, 246, 0.08)', border: '1px solid rgba(139, 92, 246, 0.25)', display: 'flex', flexDirection: 'column', gap: '6px' }}>
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', flexWrap: 'wrap' }}>
-                <span style={{ fontSize: '0.78rem', color: 'var(--text-primary)', fontWeight: 600 }}>📄 Формат закрытия (ЭДО / Бумага):</span>
-                <div style={{ display: 'flex', gap: '6px' }}>
-                  <button
-                    type="button"
-                    onClick={() => setPoaDeliveryMethod('STANDARD')}
-                    className="inline-btn"
-                    style={{ background: poaDeliveryMethod === 'STANDARD' ? '#111827' : 'var(--bg-input)', color: poaDeliveryMethod === 'STANDARD' ? '#fff' : 'var(--text-primary)', border: '1px solid var(--border-color)', fontSize: '0.73rem', padding: '4px 8px' }}
-                  >
-                    Общепринятый вариант
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setPoaDeliveryMethod('EDO')}
-                    className="inline-btn"
-                    style={{ background: poaDeliveryMethod === 'EDO' ? '#111827' : 'var(--bg-input)', color: poaDeliveryMethod === 'EDO' ? '#fff' : 'var(--text-primary)', border: '1px solid var(--border-color)', fontSize: '0.73rem', padding: '4px 8px' }}
-                  >
-                    📡 ЭДО
-                  </button>
-                </div>
-              </div>
-              {poaDeliveryMethod === 'EDO' && (
-                <div>
-                  <label style={{ display: 'block', fontSize: '0.74rem', color: '#7dd3fc', marginBottom: '3px', fontWeight: 600 }}>
-                    📧 Адрес почты ЭДО
-                  </label>
-                  <input
-                    className="form-input"
-                    type="email"
-                    placeholder="Например: edo@company.kz"
-                    value={edoEmail}
-                    onChange={(e) => setEdoEmail(e.target.value)}
-                    style={{ width: '100%', fontSize: '0.8rem', padding: '6px 10px' }}
-                  />
-                </div>
-              )}
-            </div>
-          )}
-
-
-
-          {/* Interactive table of PurchaseItem */}
-          {purchaseType === 'INVOICE' && (
-            <div style={{ 
-              flex: '1 1 100%', 
-              marginTop: '15px', 
-              padding: '16px', 
-              background: 'rgba(15, 23, 42, 0.65)', 
-              border: '1px solid rgba(148, 163, 184, 0.15)', 
-              borderRadius: '8px' 
-            }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px' }}>
-                <div style={{ fontWeight: 600, fontSize: '0.9rem', color: 'var(--text-primary)', display: 'flex', alignItems: 'center', gap: '8px' }}>
-                  <span>📋 Спецификация позиций ТМЦ</span>
-                  <span style={{ fontSize: '0.75rem', background: '#3b82f6', color: '#fff', padding: '2px 8px', borderRadius: '12px', fontWeight: 700 }}>
-                    {purchaseItems.length} поз.
-                  </span>
-                </div>
-                <div style={{ display: 'flex', gap: '8px' }}>
-                  <button
-                    type="button"
-                    onClick={handleAddItemRow}
-                    className="inline-btn"
-                    style={{ fontSize: '0.75rem', padding: '4px 10px', background: '#2563eb', color: '#fff', borderRadius: '6px' }}
-                  >
-                    ➕ Добавить позицию
-                  </button>
-                  {purchaseItems.length > 0 && (
-                    <button
-                      type="button"
-                      onClick={handleClearItems}
-                      className="inline-btn"
-                      style={{ fontSize: '0.75rem', padding: '4px 10px', background: 'rgba(239, 68, 68, 0.15)', color: '#f87171', border: '1px solid rgba(239, 68, 68, 0.3)', borderRadius: '6px' }}
-                    >
-                      Очистить
-                    </button>
-                  )}
-                </div>
-              </div>
-
-              {purchaseItems.length === 0 ? (
-                <div style={{ fontSize: '0.8rem', color: 'var(--text-muted)', textAlign: 'center', padding: '16px', border: '1px dashed rgba(255,255,255,0.1)', borderRadius: '6px' }}>
-                  Список позиций пока пуст. Загрузите файл Excel, Word, PDF или фото документа/чека (либо вставьте ссылку на Google Диск / Таблицу) и нажмите <strong>«✨ Заполнить список из файла»</strong>, либо добавьте позиции кнопкой <strong>«➕ Добавить позицию»</strong>.
-                </div>
-              ) : (
-                <div style={{ overflowX: 'auto', maxHeight: '350px' }}>
-                  <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.85rem' }}>
-                    <thead>
-                      <tr style={{ borderBottom: '1px solid rgba(255, 255, 255, 0.12)', color: 'var(--text-muted)', textAlign: 'left' }}>
-                        <th style={{ padding: '8px 6px', width: '35px', textAlign: 'center' }}>№</th>
-                        <th style={{ padding: '8px 6px' }}>Наименование и характеристики *</th>
-                        <th style={{ padding: '8px 6px', width: '100px', textAlign: 'center' }}>Кол-во *</th>
-                        <th style={{ padding: '8px 6px', width: '90px', textAlign: 'center' }}>Ед. изм.</th>
-                        <th style={{ padding: '8px 6px', width: '40px', textAlign: 'center' }}></th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {purchaseItems.map((item, idx) => (
-                        <tr key={idx} style={{ borderBottom: '1px solid rgba(255, 255, 255, 0.05)' }}>
-                          <td style={{ padding: '6px', textAlign: 'center', color: 'var(--text-muted)' }}>{idx + 1}</td>
-                          <td style={{ padding: '4px 6px' }}>
-                            <input
-                              className="form-input"
-                              style={{ width: '100%', fontSize: '0.85rem', padding: '5px 8px' }}
-                              value={item.name}
-                              onChange={e => handleUpdateItemRow(idx, 'name', e.target.value)}
-                              placeholder="Наименование ТМЦ / артикул"
-                              required
-                            />
-                          </td>
-                          <td style={{ padding: '4px 6px' }}>
-                            <input
-                              type="number"
-                              step="any"
-                              min="0.01"
-                              className="form-input"
-                              style={{ width: '100%', fontSize: '0.85rem', padding: '5px 6px', textAlign: 'center' }}
-                              value={item.quantity}
-                              onChange={e => handleUpdateItemRow(idx, 'quantity', parseFloat(e.target.value) || 1)}
-                              required
-                            />
-                          </td>
-                          <td style={{ padding: '4px 6px' }}>
-                            <input
-                              className="form-input"
-                              style={{ width: '100%', fontSize: '0.85rem', padding: '5px 6px', textAlign: 'center' }}
-                              value={item.unit}
-                              onChange={e => handleUpdateItemRow(idx, 'unit', e.target.value)}
-                              placeholder="шт"
-                            />
-                          </td>
-                          <td style={{ padding: '4px 6px', textAlign: 'center' }}>
-                            <button
-                              type="button"
-                              onClick={() => handleRemoveItemRow(idx)}
-                              style={{ background: 'transparent', border: 'none', color: '#ef4444', cursor: 'pointer', fontSize: '1rem' }}
-                              title="Удалить строку"
-                            >
-                              ✕
-                            </button>
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              )}
-            </div>
-          )}
-          {/* Постоянное поле комментария / примечания к заявке (не перезаписывается парсером счёта) */}
-          <div className="w-full">
-            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
-              💬 Комментарий / Примечание к заявке
-            </label>
-            <textarea
-              rows={2}
-              className="form-textarea w-full text-xs sm:text-sm"
-              placeholder="Комментарий к заявке (например: по запросу какого сотрудника/отдела, для какого шкафа или объекта, обоснование срочности)"
-              value={directInvoiceComment}
-              onChange={(e) => setDirectInvoiceComment(e.target.value)}
-            />
-          </div>
-          {/* Sticky Bottom Submit Footer */}
-          <div className="sticky bottom-0 z-10 w-full bg-white dark:bg-slate-900 border-t border-slate-200 dark:border-slate-800 pt-3 pb-1 mt-2 flex items-center justify-end gap-2">
-            <button
-              type="button"
-              onClick={() => setShowCreateModal(false)}
-              className="px-4 py-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 text-sm font-semibold border border-slate-200 dark:border-slate-700"
-            >
-              Отмена
-            </button>
-            <button 
-              className="btn-submit !w-auto px-6 rounded-xl" 
-              type="submit" 
-              disabled={isSubmitting || isUploadingReceipt || isParsingDirectInvoice || (isReimbursement && receiptFiles.length === 0)}
-              style={{ 
-                height: '42px', 
-                background: (isSubmitting || isUploadingReceipt || isParsingDirectInvoice || (isReimbursement && receiptFiles.length === 0))
-                  ? '#94a3b8'
-                  : '#111827', 
-                color: '#fff', 
-                fontWeight: 700,
-                cursor: (isSubmitting || isUploadingReceipt || (isReimbursement && receiptFiles.length === 0)) ? 'not-allowed' : 'pointer'
-              }}
-            >
-              {isSubmitting
-                ? '⏳ Создаём заявку...'
-                : isReimbursement
-                  ? '💳 Отправить на возмещение'
-                  : (purchaseType === 'INVOICE' ? '🚀 В работу' : '💰 На подотчет')}
-            </button>
-          </div>
-        </form>
-              </div>
-            </div>
-          </div>
-        ) : null}
+        ) : (
+          <CreatePurchaseModal
+            isOpen={showCreateModal}
+            onClose={() => setShowCreateModal(false)}
+            currentUser={currentUser}
+            projects={projects}
+            users={users}
+            supplierSuggestions={supplierSuggestions}
+            getAuthHeaders={getStableAuthHeaders}
+            onCreated={applyOptimisticPurchaseCreate}
+            onPreviewFile={setPreviewFile}
+          />
+        )}
 
         {/* СТРОКА 1: АНАЛИТИКА И ФИЛЬТР ПО НАПРАВЛЕНИЯМ (ТОЛЬКО ДЛЯ ADMIN / MANAGER / CHIEF_ACCOUNTANT) */}
         {['ADMIN', 'MANAGER', 'CHIEF_ACCOUNTANT'].includes(role) && (
