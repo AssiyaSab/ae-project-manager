@@ -7,10 +7,10 @@ import mammoth from 'mammoth';
 export const dynamic = 'force-dynamic';
 
 const CANDIDATE_MODELS = [
-  process.env.GEMINI_MODEL || 'gemini-3.5-flash',
-  'gemini-3-flash-preview',
-  'gemini-3.5-flash-lite',
-  'gemini-3.8-flash',
+  process.env.GEMINI_MODEL || 'gemini-2.5-flash',
+  'gemini-2.5-flash',
+  'gemini-2.0-flash',
+  'gemini-1.5-flash',
   'gemini-flash-latest',
 ];
 
@@ -150,13 +150,17 @@ export async function POST(request: Request) {
     }
 
     const genAI = new GoogleGenerativeAI(apiKey);
-    const invoicePrompt = `Извлеки реквизиты из счета на оплату (инвойса / накладной) от поставщика.
+    const invoicePrompt = `Извлеки реквизиты и позиции из счета на оплату (инвойса / накладной) от поставщика.
 Верни строгий JSON-объект со следующими полями:
-- "supplierName": название компании-поставщика/продавца (ТОО / ИП, например: ТОО "ЭлектроСпецСнаб"). Не путай с покупателем ТОО "АзияЭнергоАвтоматика"!
-- "invoiceNumber": номер счета на оплату (без слова "№", например: "142/АЭА" или "45").
+- "supplierName": название компании-поставщика/продавца (ТОО / ИП, например: ТОО "SunWell"). Не путай с покупателем ТОО "АзияЭнергоАвтоматика"!
+- "supplierBin": БИН или ИИН поставщика (ровно 12 цифр, если указан в счете, иначе ""). Не путай с БИН покупателя!
+- "invoiceNumber": номер счета на оплату (без слова "Счёт" и "№", например: "3565" или "142/АЭА").
 - "invoiceDate": дата счета строго в формате "YYYY-MM-DD" (например: "2026-11-16", если дата не найдена — пустая строка "").
-- "amount": итоговая сумма к оплате (число с точкой без пробелов и валюты, например: 150000.5; если не найдена — 0).
-- "comment": краткое содержание счета (1 короткая строка: основные товары/услуги и условия оплаты, если указаны).`;
+- "items": массив позиций (товаров или услуг) из таблицы счета. Каждый элемент массива:
+  { "name": "полное наименование позиции", "unit": "шт/м/усл/кг", "quantity": число, "price": число_за_единицу, "total": итого_по_строке }
+- "totalAmount": итоговая сумма к оплате по счету с учетом НДС (число с точкой без пробелов и валюты, например: 150000.5; если не найдена — 0).
+- "detectedCategory": "SERVICES" если в счете ТОЛЬКО услуги (доставка, перевозка, транспортные услуги, аренда, монтаж, пусконаладка, работы), иначе "GOODS".
+- "comment": краткое содержание счета (1 короткая строка: основные товары/услуги, не перезаписывает комментарий пользователя).`;
 
     let responseText = '';
     const lower = filename.toLowerCase();
@@ -196,16 +200,44 @@ export async function POST(request: Request) {
     const parsed = JSON.parse(clean);
     const data = Array.isArray(parsed) ? (parsed[0] || {}) : parsed;
 
-    const rawAmt = data.amount ?? 0;
+    const rawAmt = data.totalAmount ?? data.amount ?? 0;
     const numAmt = typeof rawAmt === 'number' ? rawAmt : parseFloat(String(rawAmt).replace(/[^\d.,]/g, '').replace(',', '.')) || 0;
+    const rawBin = String(data.supplierBin || '').replace(/\D/g, '');
+    const supplierBin = rawBin.length === 12 ? rawBin : '';
+
+    const normalizedItems = Array.isArray(data.items)
+      ? data.items
+          .map((it: any) => {
+            const name = String(it?.name || '').trim();
+            if (!name) return null;
+            const qty = Number(String(it?.quantity ?? 1).replace(',', '.')) || 1;
+            const price = Number(String(it?.price ?? 0).replace(/[^\d.,]/g, '').replace(',', '.')) || 0;
+            const total = Number(String(it?.total ?? 0).replace(/[^\d.,]/g, '').replace(',', '.')) || Math.round(qty * price * 100) / 100;
+            return {
+              name,
+              unit: String(it?.unit || 'шт').trim() || 'шт',
+              quantity: qty,
+              price,
+              total,
+            };
+          })
+          .filter(Boolean)
+      : [];
+
+    const detectedCategory =
+      String(data.detectedCategory || '').toUpperCase() === 'SERVICES' ? 'SERVICES' : 'GOODS';
 
     return NextResponse.json({
       success: true,
       data: {
         supplierName: String(data.supplierName || '').trim(),
-        invoiceNumber: String(data.invoiceNumber || '').trim(),
+        supplierBin,
+        invoiceNumber: String(data.invoiceNumber || '').replace(/^(сч[её]т\s*№?\s*|№\s*)/i, '').trim(),
         invoiceDate: /^\d{4}-\d{2}-\d{2}$/.test(String(data.invoiceDate || '').trim()) ? String(data.invoiceDate).trim() : '',
+        items: normalizedItems,
+        totalAmount: numAmt > 0 ? numAmt : 0,
         amount: numAmt > 0 ? numAmt : 0,
+        detectedCategory,
         comment: String(data.comment || '').trim(),
       },
     });

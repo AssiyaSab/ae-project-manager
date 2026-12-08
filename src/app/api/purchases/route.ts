@@ -349,7 +349,9 @@ export async function POST(request: Request) {
       items,
       invoiceFileUrl,
       supplierName,
+      supplierBin,
       invoiceNumber,
+      invoiceDate,
       invoiceComment,
       directToDirector,
       isFirstTimeSupplier,
@@ -487,7 +489,11 @@ export async function POST(request: Request) {
         projectId: Number(projectId),
         fileUrl: fileUrl || null,
         invoiceFileUrl: invoiceFileUrl || null,
-        supplierName: supplierName || null,
+        supplierName: supplierName
+          ? (supplierBin && /^\d{12}$/.test(String(supplierBin)) && !String(supplierName).includes(String(supplierBin))
+              ? `${String(supplierName).trim()} (БИН ${supplierBin})`
+              : String(supplierName).trim())
+          : null,
         isFirstTimeSupplier: Boolean(isFirstTimeSupplier),
         supplierEdoAddress: isService ? null : (supplierEdoAddress ? String(supplierEdoAddress).trim() : null),
         edoEmail: isService ? null : (edoEmail ? String(edoEmail).trim() : null),
@@ -506,6 +512,7 @@ export async function POST(request: Request) {
         isDirectByManager: user.role === 'MANAGER' && isDirectInvoiceToDirector,
         supplyUserId: user.role === 'SUPPLY' && user.id > 0 && user.id !== 999 ? user.id : null,
         invoiceNumber: invoiceNumber || null,
+        invoiceDate: invoiceDate ? new Date(invoiceDate) : null,
         invoiceComment: invoiceComment ? String(invoiceComment).trim() : null,
         status: initialStatus,
         ...(isDirectorDirectApproved

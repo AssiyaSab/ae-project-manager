@@ -63,8 +63,11 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
   const [directToDirector, setDirectToDirector] = useState(false);
   const [directInvoiceFileUrl, setDirectInvoiceFileUrl] = useState('');
   const [directSupplierName, setDirectSupplierName] = useState('');
+  const [directSupplierBin, setDirectSupplierBin] = useState('');
   const [directInvoiceNumber, setDirectInvoiceNumber] = useState('');
+  const [directInvoiceDate, setDirectInvoiceDate] = useState('');
   const [directInvoiceComment, setDirectInvoiceComment] = useState('');
+  const [isParsingDirectInvoice, setIsParsingDirectInvoice] = useState(false);
   const [directDeliveryDate, setDirectDeliveryDate] = useState('');
   const [directReadinessType, setDirectReadinessType] = useState<'IN_STOCK' | 'IN_PRODUCTION' | 'ON_ORDER'>('IN_STOCK');
   const [isFirstTimeSupplier, setIsFirstTimeSupplier] = useState(false);
@@ -433,8 +436,10 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
           directToDirector: ['MANAGER', 'SUPPLY', 'ADMIN'].includes(role) && purchaseType === 'INVOICE' && directToDirector,
           invoiceFileUrl: ['MANAGER', 'SUPPLY', 'ADMIN'].includes(role) && purchaseType === 'INVOICE' && directToDirector ? directInvoiceFileUrl : undefined,
           supplierName: ['MANAGER', 'SUPPLY', 'ADMIN'].includes(role) && purchaseType === 'INVOICE' && directToDirector ? (directSupplierName.trim() || undefined) : undefined,
+          supplierBin: ['MANAGER', 'SUPPLY', 'ADMIN'].includes(role) && purchaseType === 'INVOICE' && directToDirector ? (directSupplierBin.trim() || undefined) : undefined,
           invoiceNumber: ['MANAGER', 'SUPPLY', 'ADMIN'].includes(role) && purchaseType === 'INVOICE' && directToDirector ? (directInvoiceNumber.trim() || undefined) : undefined,
-          invoiceComment: ['MANAGER', 'SUPPLY', 'ADMIN'].includes(role) && purchaseType === 'INVOICE' && directToDirector ? (directInvoiceComment.trim() || undefined) : undefined,
+          invoiceDate: ['MANAGER', 'SUPPLY', 'ADMIN'].includes(role) && purchaseType === 'INVOICE' && directToDirector ? (directInvoiceDate || undefined) : undefined,
+          invoiceComment: directInvoiceComment.trim() || undefined,
           expectedDeliveryDate: ['MANAGER', 'SUPPLY', 'ADMIN'].includes(role) && purchaseType === 'INVOICE' && directToDirector ? (directDeliveryDate || undefined) : undefined,
           readinessType: ['MANAGER', 'SUPPLY', 'ADMIN'].includes(role) && purchaseType === 'INVOICE' && directToDirector ? directReadinessType : undefined,
           isFirstTimeSupplier: isService ? false : isFirstTimeSupplier,
@@ -464,7 +469,9 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
       setDirectToDirector(false);
       setDirectInvoiceFileUrl('');
       setDirectSupplierName('');
+      setDirectSupplierBin('');
       setDirectInvoiceNumber('');
+      setDirectInvoiceDate('');
       setDirectInvoiceComment('');
       setDirectDeliveryDate('');
       setDirectReadinessType('IN_STOCK');
@@ -513,6 +520,64 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
 
   const handleRemoveUploadedFile = (idx: number) => {
     setUploadedFiles(prev => prev.filter((_, i) => i !== idx));
+  };
+
+  const handleDirectInvoiceFileUpload = async (f: File) => {
+    setIsParsingDirectInvoice(true);
+    try {
+      const url = await uploadFileCompressed(f, 'invoices', getAuthHeaders());
+      setDirectInvoiceFileUrl(url);
+
+      const formData = new FormData();
+      formData.append('file', f);
+      const res = await fetch('/api/purchases/parse-invoice', {
+        method: 'POST',
+        headers: getAuthHeaders(),
+        body: formData,
+      });
+      const json = await res.json().catch(() => ({}));
+      const d = json?.data;
+      if (res.ok && json?.success && d) {
+        if (d.supplierName) setDirectSupplierName(d.supplierName);
+        if (d.supplierBin) setDirectSupplierBin(d.supplierBin);
+        if (d.invoiceNumber) setDirectInvoiceNumber(d.invoiceNumber);
+        if (d.invoiceDate) setDirectInvoiceDate(d.invoiceDate);
+        const amt = Number(d.totalAmount ?? d.amount ?? 0);
+        if (amt > 0) setPurchaseAmount(String(amt));
+        if (d.detectedCategory === 'SERVICES') {
+          setIsService(true);
+          setPoaEmployeeName('');
+          setPoaDeliveryMethod('STANDARD');
+          setSupplierEdoAddress('');
+          setEdoEmail('');
+          setIsFirstTimeSupplier(false);
+        } else if (d.detectedCategory === 'GOODS') {
+          setIsService(false);
+        }
+        if (Array.isArray(d.items) && d.items.length > 0) {
+          setPurchaseItems(
+            d.items.map((it: any) => ({
+              name: String(it.name || '').trim(),
+              quantity: Number(it.quantity) || 1,
+              unit: String(it.unit || 'шт').trim() || 'шт',
+              price: Number(it.price) || 0,
+            }))
+          );
+          setPurchaseTitle((prev) => {
+            if (prev.trim()) return prev;
+            const first = String(d.items[0]?.name || '').trim();
+            return d.items.length > 1 ? `${first} (+${d.items.length - 1} поз.)` : first;
+          });
+        }
+        showToast('✅ Данные из счёта распознаны и заполнены', 'success');
+      } else {
+        showToast('Не удалось распознать автоматически — заполните поля вручную', 'info');
+      }
+    } catch {
+      showToast('Не удалось распознать автоматически — заполните поля вручную', 'info');
+    } finally {
+      setIsParsingDirectInvoice(false);
+    }
   };
 
   const handleParseSpec = async () => {
@@ -2266,6 +2331,233 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
           }}
           style={{ display: 'flex', gap: '12px', flexWrap: 'wrap' }}
         >
+          {['MANAGER', 'SUPPLY', 'ADMIN'].includes(role) && purchaseType === 'INVOICE' && !isReimbursement && (
+            <div className="w-full p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-300 dark:border-slate-700 flex flex-col gap-3">
+              <label className="flex items-center gap-2.5 cursor-pointer font-bold text-xs sm:text-sm text-slate-900 dark:text-white select-none">
+                <input
+                  type="checkbox"
+                  checked={directToDirector}
+                  onChange={(e) => setDirectToDirector(e.target.checked)}
+                  className="w-4 h-4 accent-slate-900 cursor-pointer"
+                />
+                <span>
+                  {role === 'ADMIN'
+                    ? '⚡ Счёт уже на руках — прикрепить сразу (в оплату / утверждение)'
+                    : '⚡ Счёт уже на руках — прикрепить сразу (напрямую Директору, минуя снабжение)'}
+                </span>
+              </label>
+
+              {directToDirector && (
+                <div className="flex flex-col gap-3 pt-2 border-t border-slate-200 dark:border-slate-700">
+                  {/* ШАГ 1: Загрузка счёта в самом верху */}
+                  <div className="p-3 rounded-xl bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-600 flex flex-col gap-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-xs font-bold text-slate-900 dark:text-white">
+                        1. Загрузите счёт поставщика (PDF, JPG, PNG) — поля заполнятся автоматически
+                      </span>
+                      {isParsingDirectInvoice && (
+                        <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-900 dark:bg-white text-white dark:text-slate-900 text-xs font-semibold">
+                          <InlineClockSpinner /> Распознаю данные из счёта...
+                        </span>
+                      )}
+                    </div>
+                    <div className="flex flex-col sm:flex-row gap-2 items-stretch sm:items-center">
+                      <input
+                        type="file"
+                        accept=".pdf,image/jpeg,image/png,image/webp"
+                        disabled={isParsingDirectInvoice}
+                        onChange={async (e) => {
+                          const f = e.target.files?.[0];
+                          if (!f) return;
+                          await handleDirectInvoiceFileUpload(f);
+                        }}
+                        className="text-xs text-slate-900 dark:text-slate-100 file:mr-2 file:py-2 file:px-3 file:rounded-lg file:border file:border-slate-300 dark:file:border-slate-600 file:bg-slate-100 dark:file:bg-slate-800 file:text-slate-900 dark:file:text-white file:text-xs file:font-semibold file:cursor-pointer"
+                      />
+                      <input
+                        className="form-input flex-1 text-xs"
+                        placeholder="Или вставьте ссылку https://..."
+                        value={directInvoiceFileUrl}
+                        onChange={(e) => setDirectInvoiceFileUrl(e.target.value)}
+                      />
+                    </div>
+                    <div className="text-[11px] font-medium text-slate-600 dark:text-slate-400">
+                      ⚠️ Только PDF или фото (Excel/1С сохраните как PDF).
+                    </div>
+                  </div>
+
+                  {/* Автозаполняемые реквизиты */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-400 mb-1">Поставщик</label>
+                      <input
+                        className="form-input"
+                        list="direct-suppliers-list"
+                        placeholder="ТОО / ИП поставщика"
+                        value={directSupplierName}
+                        onChange={(e) => setDirectSupplierName(e.target.value)}
+                      />
+                      <datalist id="direct-suppliers-list">
+                        {Array.from(new Set(purchases.map((p: any) => p.supplierName).filter(Boolean))).map((sup: any) => (
+                          <option key={sup} value={sup} />
+                        ))}
+                      </datalist>
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-400 mb-1">БИН / ИИН поставщика</label>
+                      <input
+                        className="form-input"
+                        placeholder="12 цифр (опц.)"
+                        value={directSupplierBin}
+                        onChange={(e) => setDirectSupplierBin(e.target.value)}
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-400 mb-1">Номер счёта</label>
+                      <input
+                        className="form-input"
+                        placeholder="Например: 3565"
+                        value={directInvoiceNumber}
+                        onChange={(e) => setDirectInvoiceNumber(e.target.value)}
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-400 mb-1">Дата счёта</label>
+                      <input
+                        className="form-input"
+                        type="date"
+                        value={directInvoiceDate}
+                        onChange={(e) => setDirectInvoiceDate(e.target.value)}
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-400 mb-1">Сумма счёта (₸) *</label>
+                      <input
+                        className="form-input"
+                        type="number"
+                        step="0.01"
+                        min="0.01"
+                        placeholder="Итого к оплате"
+                        value={purchaseAmount}
+                        onChange={(e) => setPurchaseAmount(e.target.value)}
+                        required
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-400 mb-1">Срок поставки</label>
+                      <input
+                        className="form-input"
+                        type="date"
+                        value={directDeliveryDate}
+                        onChange={(e) => setDirectDeliveryDate(e.target.value)}
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-400 mb-1">Наличие товара</label>
+                      <select
+                        className="form-select"
+                        value={directReadinessType}
+                        onChange={(e) => setDirectReadinessType(e.target.value as any)}
+                      >
+                        <option value="IN_STOCK">В наличии</option>
+                        <option value="IN_PRODUCTION">На изготовлении</option>
+                        <option value="ON_ORDER">Под заказ</option>
+                      </select>
+                    </div>
+                  </div>
+
+                  {/* Характер заявки */}
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-xs font-semibold text-slate-700 dark:text-slate-300">Характер заявки:</span>
+                    <button
+                      type="button"
+                      onClick={() => setIsService(false)}
+                      className={`px-3 py-1.5 rounded-lg text-xs font-semibold border cursor-pointer ${
+                        !isService
+                          ? 'bg-slate-900 dark:bg-white text-white dark:text-slate-900 border-slate-900 dark:border-white'
+                          : 'bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-200 border-slate-300 dark:border-slate-600'
+                      }`}
+                    >
+                      📦 ТМЦ (Товар)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIsService(true);
+                        setPoaEmployeeName('');
+                        setPoaDeliveryMethod('STANDARD');
+                        setSupplierEdoAddress('');
+                        setEdoEmail('');
+                        setIsFirstTimeSupplier(false);
+                      }}
+                      className={`px-3 py-1.5 rounded-lg text-xs font-semibold border cursor-pointer ${
+                        isService
+                          ? 'bg-slate-900 dark:bg-white text-white dark:text-slate-900 border-slate-900 dark:border-white'
+                          : 'bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-200 border-slate-300 dark:border-slate-600'
+                      }`}
+                    >
+                      🛠️ Услуга
+                    </button>
+                  </div>
+
+                  {!isService && (
+                    <div className="flex flex-wrap gap-2.5 pt-2 border-t border-dashed border-slate-300 dark:border-slate-700 items-center">
+                      <label className="flex items-center gap-1.5 text-xs font-medium text-slate-800 dark:text-slate-200 cursor-pointer">
+                        <input type="checkbox" checked={isFirstTimeSupplier} onChange={(e) => setIsFirstTimeSupplier(e.target.checked)} />
+                        Покупка у этого поставщика первый раз
+                      </label>
+                      {(isFirstTimeSupplier || poaDeliveryMethod === 'EDO') && (
+                        <input
+                          className="form-input flex-1 min-w-[180px]"
+                          placeholder="Адрес ЭДО поставщика"
+                          value={supplierEdoAddress}
+                          onChange={(e) => setSupplierEdoAddress(e.target.value)}
+                        />
+                      )}
+                      {poaDeliveryMethod === 'EDO' && (
+                        <input
+                          className="form-input flex-1 min-w-[200px]"
+                          type="email"
+                          placeholder="📧 Почта ЭДО (например: edo@company.kz)"
+                          value={edoEmail}
+                          onChange={(e) => setEdoEmail(e.target.value)}
+                        />
+                      )}
+                      <select className="form-select flex-1 min-w-[180px]" value={poaEmployeeName} onChange={(e) => setPoaEmployeeName(e.target.value)}>
+                        <option value="">-- На кого выписывать доверенность --</option>
+                        {users.map((u: any) => (
+                          <option key={u.id} value={u.name}>{u.name}</option>
+                        ))}
+                      </select>
+                      <div className="flex gap-1.5 items-center">
+                        <button
+                          type="button"
+                          onClick={() => setPoaDeliveryMethod('STANDARD')}
+                          className={`px-2.5 py-1.5 rounded-lg text-xs font-semibold border cursor-pointer ${
+                            poaDeliveryMethod === 'STANDARD'
+                              ? 'bg-slate-900 dark:bg-white text-white dark:text-slate-900 border-slate-900 dark:border-white'
+                              : 'bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-200 border-slate-300 dark:border-slate-600'
+                          }`}
+                        >
+                          Бумажная Д-1
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setPoaDeliveryMethod('EDO')}
+                          className={`px-2.5 py-1.5 rounded-lg text-xs font-semibold border cursor-pointer ${
+                            poaDeliveryMethod === 'EDO'
+                              ? 'bg-slate-900 dark:bg-white text-white dark:text-slate-900 border-slate-900 dark:border-white'
+                              : 'bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-200 border-slate-300 dark:border-slate-600'
+                          }`}
+                        >
+                          По ЭДО
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
           <div style={{ flex: '2 1 300px' }}>
             <label style={{ display: 'block', fontSize: '0.8rem', color: 'var(--text-muted)', marginBottom: '5px' }}>
               {purchaseType === 'INVOICE' ? 'Потребность / Спецификация оборудования' : 'Назначение платежа / Купленные расходники'} *
@@ -2766,184 +3058,19 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
               )}
             </div>
           )}
-          {['MANAGER', 'SUPPLY', 'ADMIN'].includes(role) && purchaseType === 'INVOICE' && !isReimbursement && (
-            <div style={{ marginTop: '14px', padding: '12px 14px', background: 'rgba(139, 92, 246, 0.08)', border: '1px solid rgba(139, 92, 246, 0.3)', borderRadius: '8px' }}>
-              <label style={{ display: 'flex', alignItems: 'center', gap: '8px', cursor: 'pointer', fontWeight: 600, fontSize: '0.88rem', color: '#c4b5fd' }}>
-                <input
-                  type="checkbox"
-                  checked={directToDirector}
-                  onChange={(e) => setDirectToDirector(e.target.checked)}
-                />
-                {role === 'ADMIN'
-                  ? '⚡ Прикрепить счет сразу (автоматически в статус «Утверждено к оплате» Главбуху)'
-                  : '⚡ Прикрепить счет сразу (напрямую на утверждение Директору)'}
-              </label>
-              {directToDirector && (
-                <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap', marginTop: '10px' }}>
-                  <div style={{ flex: '1 1 180px' }}>
-                    <label style={{ display: 'block', fontSize: '0.75rem', color: 'var(--text-muted)', marginBottom: '4px' }}>Поставщик</label>
-                    <input
-                      className="form-input"
-                      list="direct-suppliers-list"
-                      placeholder="Выберите или введите нового"
-                      value={directSupplierName}
-                      onChange={(e) => setDirectSupplierName(e.target.value)}
-                    />
-                    <datalist id="direct-suppliers-list">
-                      {Array.from(new Set(purchases.map((p: any) => p.supplierName).filter(Boolean))).map((sup: any) => (
-                        <option key={sup} value={sup} />
-                      ))}
-                    </datalist>
-                  </div>
-                  <div style={{ flex: '1 1 140px' }}>
-                    <label style={{ display: 'block', fontSize: '0.75rem', color: 'var(--text-muted)', marginBottom: '4px' }}>Номер счета</label>
-                    <input
-                      className="form-input"
-                      placeholder="№ счета"
-                      value={directInvoiceNumber}
-                      onChange={(e) => setDirectInvoiceNumber(e.target.value)}
-                    />
-                  </div>
-                  <div style={{ flex: '1 1 150px' }}>
-                    <label style={{ display: 'block', fontSize: '0.75rem', color: 'var(--text-muted)', marginBottom: '4px' }}>Срок поставки</label>
-                    <input
-                      className="form-input"
-                      type="date"
-                      value={directDeliveryDate}
-                      onChange={(e) => setDirectDeliveryDate(e.target.value)}
-                    />
-                  </div>
-                  <div style={{ flex: '1 1 170px' }}>
-                    <label style={{ display: 'block', fontSize: '0.75rem', color: 'var(--text-muted)', marginBottom: '4px' }}>Наличие товара</label>
-                    <select
-                      className="form-select"
-                      value={directReadinessType}
-                      onChange={(e) => setDirectReadinessType(e.target.value as any)}
-                    >
-                      <option value="IN_STOCK">В наличии</option>
-                      <option value="IN_PRODUCTION">На изготовлении</option>
-                      <option value="ON_ORDER">Под заказ</option>
-                    </select>
-                  </div>
-                  <div style={{ flex: '1 1 180px' }}>
-                    <label style={{ display: 'block', fontSize: '0.75rem', color: 'var(--text-muted)', marginBottom: '4px' }}>Сумма счета (₸) *</label>
-                    <input
-                      className="form-input"
-                      type="number"
-                      step="0.01"
-                      min="0.01"
-                      placeholder="Сумма счета"
-                      value={purchaseAmount}
-                      onChange={(e) => setPurchaseAmount(e.target.value)}
-                      required
-                    />
-                  </div>
-                  <div style={{ flex: '2 1 280px' }}>
-                    <label style={{ display: 'block', fontSize: '0.75rem', color: 'var(--text-muted)', marginBottom: '4px' }}>Файл счета (PDF / фото) или ссылка</label>
-                    <div style={{ display: 'flex', gap: '6px', alignItems: 'center' }}>
-                      <input
-                        className="form-input"
-                        placeholder="https://... или загрузите файл"
-                        value={directInvoiceFileUrl}
-                        onChange={(e) => setDirectInvoiceFileUrl(e.target.value)}
-                      />
-                      <input
-                        type="file"
-                        accept=".pdf,image/jpeg,image/png,image/webp"
-                        style={{ maxWidth: '160px', fontSize: '0.75rem' }}
-                        onChange={async (e) => {
-                          const f = e.target.files?.[0];
-                          if (!f) return;
-                          const url = await uploadFileCompressed(f, 'invoices', getAuthHeaders());
-                          setDirectInvoiceFileUrl(url);
-                          showToast('📎 Счет сжат и загружен в облако', 'info');
-                        }}
-                      />
-                    </div>
-                    <div style={{ fontSize: '0.7rem', color: '#fbbf24', marginTop: '3px' }}>
-                      ⚠️ Только PDF или фото! (В Excel/1С нажмите: Файл → Сохранить как PDF)
-                    </div>
-                  </div>
-                  <div style={{ flex: '1 1 260px' }}>
-                    <label style={{ display: 'block', fontSize: '0.75rem', color: 'var(--text-muted)', marginBottom: '4px' }}>Комментарий к счету (опц.)</label>
-                    <input
-                      className="form-input"
-                      placeholder="Условия оплаты, реквизиты, пометка для бухгалтерии..."
-                      value={directInvoiceComment}
-                      onChange={(e) => setDirectInvoiceComment(e.target.value)}
-                    />
-                  </div>
-                  <div style={{ flex: '1 1 100%', display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap', paddingBottom: '6px' }}>
-                    <span style={{ fontSize: '0.78rem', color: 'var(--text-muted)', fontWeight: 600 }}>Характер заявки:</span>
-                    <button
-                      type="button"
-                      onClick={() => setIsService(false)}
-                      className="inline-btn"
-                      style={{ background: !isService ? '#111827' : 'var(--bg-input)', color: !isService ? '#fff' : 'var(--text-primary)', border: '1px solid var(--border-color)', fontSize: '0.76rem' }}
-                    >
-                      📦 ТМЦ (Товар)
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setIsService(true);
-                        setPoaEmployeeName('');
-                        setPoaDeliveryMethod('STANDARD');
-                        setSupplierEdoAddress('');
-                        setEdoEmail('');
-                        setIsFirstTimeSupplier(false);
-                      }}
-                      className="inline-btn"
-                      style={{ background: isService ? '#111827' : 'var(--bg-input)', color: isService ? '#fff' : 'var(--text-primary)', border: '1px solid var(--border-color)', fontSize: '0.76rem' }}
-                    >
-                      🛠️ Услуга
-                    </button>
-                  </div>
-                  {!isService && (
-                  <div style={{ flex: '1 1 100%', display: 'flex', gap: '10px', flexWrap: 'wrap', paddingTop: '6px', borderTop: '1px dashed rgba(139,92,246,0.25)' }}>
-                    <label style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '0.8rem', cursor: 'pointer' }}>
-                      <input type="checkbox" checked={isFirstTimeSupplier} onChange={(e) => setIsFirstTimeSupplier(e.target.checked)} />
-                      Покупка у этого поставщика первый раз
-                    </label>
-                    {(isFirstTimeSupplier || poaDeliveryMethod === 'EDO') && (
-                      <input
-                        className="form-input"
-                        placeholder="Адрес ЭДО поставщика"
-                        value={supplierEdoAddress}
-                        onChange={(e) => setSupplierEdoAddress(e.target.value)}
-                        style={{ flex: '1 1 200px' }}
-                      />
-                    )}
-                    {poaDeliveryMethod === 'EDO' && (
-                      <input
-                        className="form-input"
-                        type="email"
-                        placeholder="📧 Почта ЭДО (например: edo@company.kz)"
-                        value={edoEmail}
-                        onChange={(e) => setEdoEmail(e.target.value)}
-                        style={{ flex: '1 1 220px' }}
-                      />
-                    )}
-                    <select className="form-select" value={poaEmployeeName} onChange={(e) => setPoaEmployeeName(e.target.value)} style={{ flex: '1 1 180px' }}>
-                      <option value="">-- На кого выписывать доверенность --</option>
-                      {users.map((u: any) => (
-                        <option key={u.id} value={u.name}>{u.name}</option>
-                      ))}
-                    </select>
-                    <div style={{ display: 'flex', gap: '6px', alignItems: 'center' }}>
-                      <button type="button" onClick={() => setPoaDeliveryMethod('STANDARD')} className="inline-btn" style={{ background: poaDeliveryMethod === 'STANDARD' ? '#111827' : 'var(--bg-input)', color: poaDeliveryMethod === 'STANDARD' ? '#fff' : 'var(--text-primary)', border: '1px solid var(--border-color)', fontSize: '0.75rem' }}>
-                        Общепринятый вариант
-                      </button>
-                      <button type="button" onClick={() => setPoaDeliveryMethod('EDO')} className="inline-btn" style={{ background: poaDeliveryMethod === 'EDO' ? '#111827' : 'var(--bg-input)', color: poaDeliveryMethod === 'EDO' ? '#fff' : 'var(--text-primary)', border: '1px solid var(--border-color)', fontSize: '0.75rem' }}>
-                        По ЭДО
-                      </button>
-                    </div>
-                  </div>
-                  )}
-                </div>
-              )}
-            </div>
-          )}
+          {/* Постоянное поле комментария / примечания к заявке (не перезаписывается парсером счёта) */}
+          <div className="w-full">
+            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
+              💬 Комментарий / Примечание к заявке
+            </label>
+            <textarea
+              rows={2}
+              className="form-textarea w-full text-xs sm:text-sm"
+              placeholder="Комментарий к заявке (например: по запросу какого сотрудника/отдела, для какого шкафа или объекта, обоснование срочности)"
+              value={directInvoiceComment}
+              onChange={(e) => setDirectInvoiceComment(e.target.value)}
+            />
+          </div>
           {/* Sticky Bottom Submit Footer */}
           <div className="sticky bottom-0 z-10 w-full bg-white dark:bg-slate-900 border-t border-slate-200 dark:border-slate-800 pt-3 pb-1 mt-2 flex items-center justify-end gap-2">
             <button
@@ -2956,10 +3083,10 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
             <button 
               className="btn-submit !w-auto px-6 rounded-xl" 
               type="submit" 
-              disabled={isSubmitting || isUploadingReceipt || (isReimbursement && receiptFiles.length === 0)}
+              disabled={isSubmitting || isUploadingReceipt || isParsingDirectInvoice || (isReimbursement && receiptFiles.length === 0)}
               style={{ 
                 height: '42px', 
-                background: (isSubmitting || isUploadingReceipt || (isReimbursement && receiptFiles.length === 0))
+                background: (isSubmitting || isUploadingReceipt || isParsingDirectInvoice || (isReimbursement && receiptFiles.length === 0))
                   ? '#94a3b8'
                   : '#111827', 
                 color: '#fff', 
