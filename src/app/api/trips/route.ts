@@ -5,7 +5,7 @@ import { formatDate, parseMoney, formatMoney, formatDirectorSignature } from '@/
 export const dynamic = 'force-dynamic';
 
 import { validateAuth, validateApprover, createAuditLog, isChiefAccountantUser } from '@/lib/auth';
-import { calculateTripBudget, canApproveTripDepartment, getWeeklyInitialPeriod, canFinancialApprove } from '@/lib/tripRules';
+import { calculateTripBudget, canApproveTripDepartment, getWeeklyInitialPeriod, canFinancialApprove, isAccountingRole } from '@/lib/tripRules';
 import { getTripRatesFromDb } from '@/lib/tripRulesServer';
 import { generateAndSaveTripRequestPdf } from '@/lib/bakedTripPdfs';
 import { deleteBlobsIfUnused } from '@/lib/blobCleanup';
@@ -782,7 +782,7 @@ export async function PATCH(request: Request) {
       data.budget = data.totalBudget;
     }
 
-    const isAccountingOrAdmin = ['ADMIN', 'CHIEF_ACCOUNTANT', 'ACCOUNTANT'].includes(user.role);
+    const isAccountingOrAdmin = isAccountingRole(user);
     const isMatchingDeptHead = canApproveTripDepartment(user as any, existing.department);
 
     if ((status === 'PENDING_APPROVAL' || status === 'APPROVED_BY_DIRECTOR') && existing.status === 'PENDING_DEPARTMENT_HEAD') {

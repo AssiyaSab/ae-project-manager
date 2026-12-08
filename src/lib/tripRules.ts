@@ -198,3 +198,25 @@ export function canFinancialApprove(user: any): boolean {
     name.includes('быкаев жанат')
   );
 }
+
+export function isAccountingRole(user: any): boolean {
+  if (!user) return false;
+  if (['ADMIN', 'CHIEF_ACCOUNTANT', 'ACCOUNTANT'].includes(user.role)) return true;
+  const title = String(user.title || '').toLowerCase();
+  const position = String(user.position || '').toLowerCase();
+  const dept = String(user.department || '').toLowerCase();
+  return (
+    title.includes('бухгалтер') ||
+    position.includes('бухгалтер') ||
+    dept.includes('бухгалтер')
+  );
+}
+
+export function isChiefAccountingRole(user: any): boolean {
+  if (!user) return false;
+  if (user.role === 'ADMIN' || user.role === 'CHIEF_ACCOUNTANT') return true;
+  if (!isAccountingRole(user)) return false;
+  const title = String(user.title || '').toLowerCase();
+  const position = String(user.position || '').toLowerCase();
+  return title.includes('главн') || position.includes('главн');
+}

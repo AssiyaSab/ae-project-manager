@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/db';
+import { isAccountingRole, isChiefAccountingRole } from '@/lib/tripRules';
 
 export async function validateAuth(request: Request) {
   const rawLogin = request.headers.get('x-auth-login');
@@ -41,16 +42,11 @@ export async function validateManager(request: Request) {
 }
 
 export function isChiefAccountantUser(user: any) {
-  if (!user) return false;
-  if (user.role === 'ADMIN') return true;
-  if (user.role === 'CHIEF_ACCOUNTANT') return true;
-  if (user.role === 'ACCOUNTANT' && user.title && /главн/i.test(user.title)) return true;
-  return false;
+  return isChiefAccountingRole(user);
 }
 
 export function isAccountantUser(user: any) {
-  if (!user) return false;
-  return isChiefAccountantUser(user) || user.role === 'ACCOUNTANT';
+  return isAccountingRole(user);
 }
 
 export async function validateChiefAccountant(request: Request) {

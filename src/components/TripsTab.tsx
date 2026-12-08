@@ -19,6 +19,8 @@ import {
   calculateTripBudget,
   canApproveTripDepartment,
   canFinancialApprove,
+  isAccountingRole,
+  isChiefAccountingRole,
   getWeeklyInitialPeriod,
   getNextMondayTranchePeriod,
 } from '@/lib/tripRules';
@@ -264,14 +266,10 @@ export default function TripsTab({ currentUser, projects, users }: any) {
     'x-auth-login': (typeof window !== 'undefined' ? localStorage.getItem('ae_auth_login') : '') || currentUser?.login || '',
   });
 
-  const isChiefAccountantOrAdmin =
-    currentUser?.role === 'ADMIN' ||
-    currentUser?.role === 'CHIEF_ACCOUNTANT' ||
-    (currentUser?.role === 'ACCOUNTANT' && currentUser?.title?.toLowerCase().includes('главн'));
-
-  const isAccountingOrAdmin = ['ADMIN', 'CHIEF_ACCOUNTANT', 'ACCOUNTANT'].includes(currentUser?.role);
-  const canCreateTripInWeb = ['ADMIN', 'MANAGER', 'ACCOUNTANT', 'CHIEF_ACCOUNTANT', 'ENGINEER'].includes(currentUser?.role);
-  const canManageTrips = ['ADMIN', 'MANAGER', 'CHIEF_ACCOUNTANT', 'ACCOUNTANT'].includes(currentUser?.role);
+  const isChiefAccountantOrAdmin = isChiefAccountingRole(currentUser);
+  const isAccountingOrAdmin = isAccountingRole(currentUser);
+  const canCreateTripInWeb = isAccountingOrAdmin || ['MANAGER', 'ENGINEER'].includes(currentUser?.role);
+  const canManageTrips = isAccountingOrAdmin || currentUser?.role === 'MANAGER';
   const canGroupSelect = ['ADMIN', 'MANAGER'].includes(currentUser?.role || '');
 
   const [page, setPage] = useState<number>(1);
@@ -1906,8 +1904,7 @@ export default function TripsTab({ currentUser, projects, users }: any) {
                             <button
                               disabled={isL}
                               onClick={() => updateTripStatus(t.id, 'APPROVED_BY_DIRECTOR', k)}
-                              className="inline-btn"
-                              style={{ background: isC ? '#10b981' : 'rgba(16, 185, 129, 0.18)', color: isC ? '#fff' : '#10b981', fontWeight: 600 }}
+                              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold cursor-pointer disabled:opacity-60"
                             >
                               {isL ? <span className="inline-flex items-center gap-1.5"><InlineClockSpinner /> Подождите...</span> : isC ? '✅ Подтверждено' : '✅ Одобрить'}
                             </button>
@@ -1923,7 +1920,37 @@ export default function TripsTab({ currentUser, projects, users }: any) {
                       </>
                     )}
 
-                    {/* Per-participant «Принять в работу» buttons are rendered in the participants block above */}
+                    {/* Этап 2: Принятие бухгалтерией (К оплате) */}
+                    {t.status === 'APPROVED_BY_DIRECTOR' && isAccountingOrAdmin && (() => {
+                      const kIntake = `trip_${t.id}_DOCS_READY`;
+                      const isLIntake = loadingKey === kIntake;
+                      const parts = Array.isArray(t.participants) ? t.participants : [];
+                      const allPartsReady = parts.length === 0 || parts.every((pt: any) => pt.status === 'DOCS_READY');
+                      const kPay = `trip_${t.id}_PAID`;
+                      const isLPay = loadingKey === kPay;
+                      return (
+                        <>
+                          <button
+                            type="button"
+                            disabled={isLIntake}
+                            onClick={() => updateTripStatus(t.id, 'DOCS_READY', kIntake)}
+                            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-white dark:bg-slate-800 text-slate-900 dark:text-white border border-slate-300 dark:border-slate-600 hover:bg-slate-50 text-xs font-semibold cursor-pointer disabled:opacity-60"
+                          >
+                            {isLIntake ? <span className="inline-flex items-center gap-1.5"><InlineClockSpinner /> Подождите...</span> : '📥 Принять бухгалтерией (К оплате)'}
+                          </button>
+                          {allPartsReady && isChiefAccountantOrAdmin && (
+                            <button
+                              type="button"
+                              disabled={isLPay}
+                              onClick={() => updateTripStatus(t.id, 'PAID', kPay)}
+                              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold cursor-pointer disabled:opacity-60"
+                            >
+                              {isLPay ? <span className="inline-flex items-center gap-1.5"><InlineClockSpinner /> Подождите...</span> : '💳 Подтвердить оплату'}
+                            </button>
+                          )}
+                        </>
+                      );
+                    })()}
 
                     {(t.status === 'DOCS_READY' || t.status === 'APPROVED_FOR_PAYMENT' || t.status === 'APPROVED') && isChiefAccountantOrAdmin && (() => {
                       const k = `trip_${t.id}_PAID`;
@@ -1952,7 +1979,7 @@ export default function TripsTab({ currentUser, projects, users }: any) {
                         }}
                         className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold cursor-pointer"
                       >
-                        📄 Авансовый отчет / Документы сданы
+                        📁 Документы сданы (Закрыть авансовый отчёт)
                       </button>
                     )}
 
@@ -2146,7 +2173,7 @@ export default function TripsTab({ currentUser, projects, users }: any) {
                                   onClick={() => handleTrancheAction(tr.id, 'APPROVE', tr.totalAmount)}
                                   className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-[11px] font-semibold cursor-pointer"
                                 >
-                                  ✅ Одобрить транш
+                                  {loadingKey === `tranche_${tr.id}_APPROVE` ? <span className="inline-flex items-center gap-1"><InlineClockSpinner /> Подождите...</span> : '✅ Одобрить транш'}
                                 </button>
                                 <button
                                   type="button"
@@ -2155,7 +2182,7 @@ export default function TripsTab({ currentUser, projects, users }: any) {
                                   className="inline-flex items-center justify-center px-2 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 text-rose-600 border border-slate-200 dark:border-slate-700 hover:bg-rose-50 text-[11px] font-semibold cursor-pointer"
                                   title="Отклонить"
                                 >
-                                  ✕
+                                  {loadingKey === `tranche_${tr.id}_REJECT` ? <InlineClockSpinner /> : '✕'}
                                 </button>
                               </>
                             )}
@@ -2164,9 +2191,9 @@ export default function TripsTab({ currentUser, projects, users }: any) {
                                 type="button"
                                 disabled={loadingKey === `tranche_${tr.id}_PAY`}
                                 onClick={() => handleTrancheAction(tr.id, 'PAY', tr.totalAmount)}
-                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-[11px] font-semibold cursor-pointer"
+                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-[11px] font-semibold cursor-pointer disabled:opacity-60"
                               >
-                                💳 Выплатить транш
+                                {loadingKey === `tranche_${tr.id}_PAY` ? <span className="inline-flex items-center gap-1"><InlineClockSpinner /> Подождите...</span> : '💳 Подтвердить оплату'}
                               </button>
                             )}
                             <button
@@ -2323,7 +2350,7 @@ export default function TripsTab({ currentUser, projects, users }: any) {
                                   onClick={() => handleAccommodationAction(ar.id, 'APPROVE', ar.amount)}
                                   className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-[11px] font-semibold cursor-pointer"
                                 >
-                                  ✅ Одобрить проживание
+                                  {loadingKey === `accom_${ar.id}_APPROVE` ? <span className="inline-flex items-center gap-1"><InlineClockSpinner /> Подождите...</span> : '✅ Одобрить проживание'}
                                 </button>
                                 <button
                                   type="button"
@@ -2332,7 +2359,7 @@ export default function TripsTab({ currentUser, projects, users }: any) {
                                   className="inline-flex items-center justify-center px-2 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 text-rose-600 border border-slate-200 dark:border-slate-700 hover:bg-rose-50 text-[11px] font-semibold cursor-pointer"
                                   title="Отклонить"
                                 >
-                                  ✕
+                                  {loadingKey === `accom_${ar.id}_REJECT` ? <InlineClockSpinner /> : '✕'}
                                 </button>
                               </>
                             )}
@@ -2341,9 +2368,15 @@ export default function TripsTab({ currentUser, projects, users }: any) {
                                 type="button"
                                 disabled={loadingKey === `accom_${ar.id}_PAY`}
                                 onClick={() => handleAccommodationAction(ar.id, 'PAY', ar.amount)}
-                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-[11px] font-semibold cursor-pointer"
+                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-[11px] font-semibold cursor-pointer disabled:opacity-60"
                               >
-                                {ar.paymentMode !== 'REIMBURSEMENT' ? '💳 Деньги выданы (Ждем чек/АВР)' : '💳 Возместить и закрыть'}
+                                {loadingKey === `accom_${ar.id}_PAY` ? (
+                                  <span className="inline-flex items-center gap-1"><InlineClockSpinner /> Подождите...</span>
+                                ) : ar.paymentMode !== 'REIMBURSEMENT' ? (
+                                  '💳 Подтвердить оплату (Аванс)'
+                                ) : (
+                                  '💳 Возместить и закрыть'
+                                )}
                               </button>
                             )}
                             {(['ADMIN', 'DIRECTOR'].includes(currentUser?.role || '') ||
