@@ -13,7 +13,7 @@ import { validateAuth, createAuditLog, isChiefAccountantUser } from '@/lib/auth'
 import { sendTelegramMessage, notifyTelegramUsersParallel, archivePdfToTelegram } from '@/lib/telegram';
 import { createOrUpdateSupplyTask, completeSupplyTask, cancelSupplyTask, createOrUpdatePaymentTask, completePaymentTask, createOrUpdateWarehouseTask, completeWarehouseTask } from '@/lib/supply-tasks';
 import { reconcileProjectEstimate } from '@/lib/estimateReconcile';
-import { canApproveTripDepartment } from '@/lib/tripRules';
+import { canApproveTripDepartment, resolveManagerDepartment } from '@/lib/tripRules';
 import { parseMoney, formatMoney, formatDirectorSignature } from '@/lib/formatters';
 import { generateAndSaveStampedInvoice, generateAndSaveBakedReceiptPdf } from '@/lib/stampedInvoice';
 import { sendWebPushByRoles, sendWebPushToUsers } from '@/lib/webPush';
@@ -37,14 +37,26 @@ export async function GET(request: Request) {
     const includeArchive = searchParams.get('includeArchive') === '1';
 
     const canSeeAll = ['ADMIN', 'CHIEF_ACCOUNTANT', 'ACCOUNTANT', 'SUPPLY', 'WAREHOUSE'].includes(user.role);
-    const userDept = (user as any).department;
+    const resolvedDept = resolveManagerDepartment(user);
     let accessWhere: any = undefined;
     if (!canSeeAll) {
       if (user.role === 'MANAGER') {
-        if (userDept === 'KIPIA' || userDept === 'ELECTRIC') {
+        if (resolvedDept === 'KIPIA') {
           accessWhere = {
             OR: [
-              { department: userDept },
+              { department: 'KIPIA' },
+              { discipline: 'KIP' },
+              { project: { managerId: user.id } },
+              { requesterId: user.id },
+              { poaEmployeeId: user.id },
+            ],
+          };
+        } else if (resolvedDept === 'ELECTRIC') {
+          accessWhere = {
+            OR: [
+              { department: 'ELECTRIC' },
+              { discipline: 'ELECTRO' },
+              { project: { managerId: user.id } },
               { requesterId: user.id },
               { poaEmployeeId: user.id },
             ],

@@ -5,7 +5,7 @@ import { formatDate, parseMoney, formatMoney, formatDirectorSignature } from '@/
 export const dynamic = 'force-dynamic';
 
 import { validateAuth, validateApprover, createAuditLog, isChiefAccountantUser } from '@/lib/auth';
-import { calculateTripBudget, canApproveTripDepartment, getWeeklyInitialPeriod, canFinancialApprove, isAccountingRole } from '@/lib/tripRules';
+import { calculateTripBudget, canApproveTripDepartment, getWeeklyInitialPeriod, canFinancialApprove, isAccountingRole, resolveManagerDepartment } from '@/lib/tripRules';
 import { getTripRatesFromDb } from '@/lib/tripRulesServer';
 import { generateAndSaveTripRequestPdf } from '@/lib/bakedTripPdfs';
 import { deleteBlobsIfUnused } from '@/lib/blobCleanup';
@@ -26,15 +26,16 @@ export async function GET(request: Request) {
     const searchParam = searchParams.get('search')?.trim();
     const includeArchive = searchParams.get('includeArchive') === '1';
 
-    const canSeeAll = ['ADMIN', 'CHIEF_ACCOUNTANT', 'ACCOUNTANT'].includes(user.role);
-    const userDept = (user as any).department;
+    const canSeeAll = isAccountingRole(user);
+    const resolvedDept = resolveManagerDepartment(user);
     let accessWhere: any = undefined;
     if (!canSeeAll) {
       if (user.role === 'MANAGER') {
-        if (userDept === 'KIPIA' || userDept === 'ELECTRIC') {
+        if (resolvedDept === 'KIPIA' || resolvedDept === 'ELECTRIC') {
           accessWhere = {
             OR: [
-              { department: userDept },
+              { department: resolvedDept },
+              { project: { managerId: user.id } },
               { employeeId: user.id },
               { participants: { some: { employeeId: user.id } } },
             ],

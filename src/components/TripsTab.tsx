@@ -1481,7 +1481,7 @@ export default function TripsTab({ currentUser, projects, users }: any) {
             const pillCls = (isActive: boolean) =>
               `shrink-0 whitespace-nowrap px-3 py-1.5 rounded-xl text-xs font-semibold border cursor-pointer transition ${
                 isActive
-                  ? 'bg-slate-900 text-white border-slate-900'
+                  ? 'bg-slate-900 dark:bg-white text-white dark:text-slate-900 border-slate-900 dark:border-white'
                   : 'bg-white hover:bg-slate-50 dark:bg-slate-800 text-slate-800 dark:text-slate-100 border-slate-200 dark:border-slate-700'
               }`;
 
