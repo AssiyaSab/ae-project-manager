@@ -328,7 +328,7 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
     try {
       const headers = { 
         'x-auth-password': pass || '',
-        'x-auth-login': localStorage.getItem('ae_auth_login') || ''
+        'x-auth-login': localStorage.getItem('ae_auth_login') || currentUser?.login || ''
       };
       const params = new URLSearchParams();
       params.set('page', String(page));

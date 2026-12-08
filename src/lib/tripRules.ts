@@ -224,10 +224,11 @@ export function isChiefAccountingRole(user: any): boolean {
 export function resolveManagerDepartment(user: any): 'KIPIA' | 'ELECTRIC' | null {
   if (!user) return null;
   const rawDept = String(user.department || '').trim().toUpperCase();
-  if (rawDept === 'KIPIA' || rawDept === 'KIP') return 'KIPIA';
-  if (rawDept === 'ELECTRIC' || rawDept === 'ELECTRO') return 'ELECTRIC';
-  const combined = `${user.department || ''} ${user.title || ''} ${user.position || ''}`.toLowerCase();
-  if (combined.includes('кипиа') || combined.includes('кип')) return 'KIPIA';
-  if (combined.includes('электр')) return 'ELECTRIC';
+  if (rawDept === 'KIPIA' || rawDept === 'KIP' || rawDept.includes('КИП')) return 'KIPIA';
+  if (rawDept === 'ELECTRIC' || rawDept === 'ELECTRO' || rawDept.includes('ЭЛЕКТР')) return 'ELECTRIC';
+  if (rawDept === 'GENERAL') return null;
+  const combined = `${user.title || ''} ${user.position || ''}`.toLowerCase();
+  if (combined.includes('кипиа') || /\bкип\b/.test(combined)) return 'KIPIA';
+  if (combined.includes('электрик') || combined.includes('энергет')) return 'ELECTRIC';
   return null;
 }
