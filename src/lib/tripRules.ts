@@ -221,6 +221,16 @@ export function isChiefAccountingRole(user: any): boolean {
   return title.includes('главн') || position.includes('главн');
 }
 
+export function isWarehouseRole(user: any): boolean {
+  if (!user) return false;
+  if (['WAREHOUSE', 'SUPPLY'].includes(user.role)) return true;
+  const title = String(user.title || '').toLowerCase();
+  const position = String(user.position || '').toLowerCase();
+  const dept = String(user.department || '').toLowerCase();
+  const combined = `${title} ${position} ${dept}`;
+  return combined.includes('склад') || combined.includes('снабжен');
+}
+
 export function resolveManagerDepartment(user: any): 'KIPIA' | 'ELECTRIC' | null {
   if (!user) return null;
   const rawDept = String(user.department || '').trim().toUpperCase();

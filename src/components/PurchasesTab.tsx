@@ -11,10 +11,10 @@ import { uploadFileCompressed, compressImageIfNeeded } from '@/lib/imageCompress
 import FilePreviewModal, { formatTelegramOrFileUrl } from './FilePreviewModal';
 import WarehousePurchasesView from './WarehousePurchasesView';
 import GmailPaginationBar from './GmailPaginationBar';
-import { canApproveTripDepartment } from '@/lib/tripRules';
+import { canApproveTripDepartment, isAccountingRole, isChiefAccountingRole, isWarehouseRole } from '@/lib/tripRules';
 import DbLoadingIndicator, { InlineClockSpinner } from './DbLoadingIndicator';
 
-export default function PurchasesTab({ currentUser, projects, users, highlightPurchaseId }: any) {
+export default function PurchasesTab({ currentUser, projects, users, highlightPurchaseId, initialStatusFilter }: any) {
   const { showToast } = useToast();
   const [purchases, setPurchases] = useState<any[]>([]);
   const [isLoading, setIsLoading] = useState<boolean>(true);
@@ -190,8 +190,15 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
 
   // Filters State
   const [statusFilter, setStatusFilter] = useState<string>(
-    currentUser?.role === 'SUPPLY' ? 'SUPPLY_ALL' : 'ALL'
+    initialStatusFilter || (currentUser?.role === 'SUPPLY' ? 'SUPPLY_ALL' : 'ALL')
   );
+
+  useEffect(() => {
+    if (initialStatusFilter) {
+      setStatusFilter(initialStatusFilter);
+      setPage(1);
+    }
+  }, [initialStatusFilter]);
   const [typeFilter, setTypeFilter] = useState<string>('ALL');
   const [disciplineFilter, setDisciplineFilter] = useState<string>('ALL');
   const [projectFilter, setProjectFilter] = useState<string>('ALL');
@@ -1819,7 +1826,7 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
                       {(() => {
                         const canManagePoa =
                           !p.isService &&
-                          ['ACCOUNTANT', 'CHIEF_ACCOUNTANT', 'ADMIN'].includes(role) &&
+                          isAccountant &&
                           (role === 'ADMIN' || currentUser?.id !== p.requesterId);
                         const hasPoa = Boolean(p.poaFileUrl || p.poaNumber);
                         const isPoaStage = [
@@ -1844,13 +1851,7 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
                             <button
                               type="button"
                               onClick={() => openPoaModal(p)}
-                              className="inline-btn"
-                              style={{
-                                background: hasPoa ? 'rgba(139, 92, 246, 0.18)' : '#8b5cf6',
-                                color: hasPoa ? '#c4b5fd' : '#fff',
-                                fontWeight: 600,
-                                border: hasPoa ? '1px solid rgba(139, 92, 246, 0.4)' : undefined,
-                              }}
+                              className="inline-flex items-center justify-center gap-1.5 min-h-[40px] px-3 py-2 rounded-lg bg-white dark:bg-slate-800 text-slate-900 dark:text-white border border-slate-300 dark:border-slate-600 text-xs font-semibold hover:bg-slate-100 dark:hover:bg-slate-700 cursor-pointer"
                               title="Прикрепить или заменить доверенность формы Д-1"
                             >
                               {hasPoa ? '📜 Доверенность Д-1 (заменить)' : '📜 Прикрепить Д-1'}
@@ -1859,8 +1860,8 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
                         }
                         if (isAwaitingPoa) {
                           return (
-                            <span style={{ fontSize: '0.72rem', color: '#c4b5fd', padding: '4px 6px' }}>
-                              ⏳ Ожидает оформления доверенности бухгалтерией
+                            <span className="inline-flex items-center px-2.5 py-1 rounded-md bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700 text-xs font-medium">
+                              ⏳ Ожидает оформления Д-1 бухгалтерией
                             </span>
                           );
                         }
@@ -1934,47 +1935,45 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
                           </button>
                         )}
 
-                      {/* 7. WAREHOUSE / SUPPLY / POA EMPLOYEE / REQUESTER: CONFIRM PHYSICAL RECEIPT WITHOUT MANDATORY WAYBILL */}
+                      {/* 7. WAREHOUSE / SUPPLY / MANAGER / POA EMPLOYEE / REQUESTER: CONFIRM PHYSICAL RECEIPT WITHOUT MANDATORY WAYBILL */}
                       {!p.isService &&
                         ['IN_TRANSIT', 'PARTIALLY_DELIVERED', 'PAID', 'PAID_AND_ORDERED', 'READY_FOR_PICKUP'].includes(p.status) &&
-                        (isWarehouse || isSupply || role === 'ADMIN' || (p.poaEmployeeId && currentUser?.id === p.poaEmployeeId) || (p.requesterId && currentUser?.id === p.requesterId)) && (
+                        (isWarehouse || isSupply || role === 'ADMIN' || role === 'MANAGER' || (p.poaEmployeeId && currentUser?.id === p.poaEmployeeId) || (p.requesterId && currentUser?.id === p.requesterId)) && (
                         <button
+                          type="button"
                           onClick={() => openDeliveryModal(p)}
-                          className="inline-btn"
-                          style={{ background: '#14b8a6', color: '#fff', fontWeight: 600 }}
-                          title="Подтвердить фактическое получение товара (накладная не обязательна)"
+                          className="inline-flex items-center justify-center gap-1.5 min-h-[40px] px-3 py-2 rounded-lg bg-slate-900 dark:bg-white text-white dark:text-slate-900 border border-slate-900 dark:border-white text-xs font-semibold shadow-sm hover:opacity-90 cursor-pointer transition-opacity"
+                          title="Подтвердить фактическое получение товара на склад (бумажный оригинал необязателен)"
                         >
-                          📦 Подтвердить приёмку ТМЦ
+                          📥 Товар принят на склад
                         </button>
                       )}
 
                       {/* 7.2. ACCOUNTING: CONFIRM CLOSING DOCS ON RECEIVED_PENDING_DOCS */}
-                      {p.status === 'RECEIVED_PENDING_DOCS' && ['ACCOUNTANT', 'CHIEF_ACCOUNTANT', 'ADMIN'].includes(role) && (
-                        <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', padding: '8px', borderRadius: '8px', background: 'rgba(245, 158, 11, 0.08)', border: '1px solid rgba(245, 158, 11, 0.35)', width: '100%' }}>
-                          <div style={{ fontSize: '0.74rem', color: '#fde68a', fontWeight: 600 }}>
+                      {p.status === 'RECEIVED_PENDING_DOCS' && isAccountant && (
+                        <div className="flex flex-col gap-2 p-2.5 rounded-xl bg-slate-50 dark:bg-slate-900/70 border border-slate-300 dark:border-slate-700 w-full">
+                          <div className="text-xs font-semibold text-slate-900 dark:text-white">
                             📑 Закрытие первичных документов (Бухгалтерия):
                           </div>
-                          <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', alignItems: 'center' }}>
+                          <div className="flex flex-wrap items-center gap-2">
                             <button
                               type="button"
                               disabled={loadingKey === `pur_${p.id}_CLOSE_EDO`}
                               onClick={() => handleConfirmClosingDocs(p.id, 'EDO')}
-                              className="inline-btn"
-                              style={{ background: '#0ea5e9', color: '#fff', fontSize: '0.74rem', fontWeight: 600 }}
+                              className="inline-flex items-center justify-center gap-1.5 min-h-[40px] px-3 py-2 rounded-lg bg-slate-900 dark:bg-white text-white dark:text-slate-900 border border-slate-900 dark:border-white text-xs font-semibold shadow-sm hover:opacity-90 cursor-pointer disabled:opacity-60"
                             >
-                              {loadingKey === `pur_${p.id}_CLOSE_EDO` ? <span className="inline-flex items-center gap-1.5"><InlineClockSpinner /> Подождите...</span> : '🌐 Накладная получена по ЭДО'}
+                              {loadingKey === `pur_${p.id}_CLOSE_EDO` ? <span className="inline-flex items-center gap-1.5"><InlineClockSpinner /> Подождите...</span> : '💻 Подтвердить по ЭДО'}
                             </button>
                             <button
                               type="button"
                               disabled={loadingKey === `pur_${p.id}_CLOSE_PAPER_FROM_WAREHOUSE`}
                               onClick={() => handleConfirmClosingDocs(p.id, 'PAPER_FROM_WAREHOUSE')}
-                              className="inline-btn"
-                              style={{ background: '#10b981', color: '#fff', fontSize: '0.74rem', fontWeight: 600 }}
+                              className="inline-flex items-center justify-center gap-1.5 min-h-[40px] px-3 py-2 rounded-lg bg-white dark:bg-slate-800 text-slate-900 dark:text-white border border-slate-300 dark:border-slate-600 text-xs font-semibold hover:bg-slate-100 dark:hover:bg-slate-700 cursor-pointer disabled:opacity-60"
                             >
-                              {loadingKey === `pur_${p.id}_CLOSE_PAPER_FROM_WAREHOUSE` ? <span className="inline-flex items-center gap-1.5"><InlineClockSpinner /> Подождите...</span> : '📄 Бумажная накладная сдана (принёс складовщик)'}
+                              {loadingKey === `pur_${p.id}_CLOSE_PAPER_FROM_WAREHOUSE` ? <span className="inline-flex items-center gap-1.5"><InlineClockSpinner /> Подождите...</span> : '📄 Бумажный оригинал получен'}
                             </button>
-                            <label style={{ fontSize: '0.72rem', color: '#cbd5e1', cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: '4px', padding: '3px 8px', borderRadius: '6px', background: 'rgba(255,255,255,0.06)', border: '1px solid rgba(255,255,255,0.14)' }}>
-                              {isUploadingClosingDocId === p.id ? '⏳ Загрузка...' : closingDocFiles[p.id] ? '✅ Скан подшит' : '📎 Подшить скан (опц.)'}
+                            <label className="inline-flex items-center justify-center gap-1.5 min-h-[40px] px-3 py-2 rounded-lg bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-600 text-xs font-medium hover:bg-slate-100 dark:hover:bg-slate-700 cursor-pointer">
+                              {isUploadingClosingDocId === p.id ? <span className="inline-flex items-center gap-1.5"><InlineClockSpinner /> Загрузка...</span> : closingDocFiles[p.id] ? '✅ Скан подшит' : '📎 Подшить скан (опц.)'}
                               <input
                                 type="file"
                                 accept=".pdf,image/jpeg,image/png,image/webp"
@@ -2119,10 +2118,10 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
 
   const role = currentUser?.role;
   const isGipOrManager = ['ADMIN', 'MANAGER'].includes(role);
-  const isSupply = ['SUPPLY', 'ADMIN'].includes(role);
-  const isChiefAccountant = currentUser?.role === 'ADMIN' || currentUser?.role === 'CHIEF_ACCOUNTANT' || (currentUser?.role === 'ACCOUNTANT' && currentUser?.title?.toLowerCase().includes('главн'));
-  const isAccountant = ['ACCOUNTANT', 'CHIEF_ACCOUNTANT', 'ADMIN'].includes(role);
-  const isWarehouse = ['WAREHOUSE', 'ADMIN'].includes(role);
+  const isWarehouse = isWarehouseRole(currentUser) || role === 'ADMIN';
+  const isSupply = isWarehouseRole(currentUser) || role === 'ADMIN';
+  const isChiefAccountant = isChiefAccountingRole(currentUser);
+  const isAccountant = isAccountingRole(currentUser) || role === 'ADMIN';
 
   if (role === 'WAREHOUSE') {
     return (
@@ -3155,13 +3154,13 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
                 🚚 В пути ({cInTransit})
               </button>
 
-              {['ACCOUNTANT', 'CHIEF_ACCOUNTANT', 'ADMIN'].includes(role) && (
+              {isAccountant && (
                 <button
                   type="button"
                   onClick={() => selectStatusFilter('RECEIVED_PENDING_DOCS')}
                   className={pillCls(statusFilter === 'RECEIVED_PENDING_DOCS')}
                 >
-                  📑 Ожидают накладную ({cPendingDocs})
+                  📄 Ожидают закрытия (ЭДО / Бумага) ({cPendingDocs})
                 </button>
               )}
 

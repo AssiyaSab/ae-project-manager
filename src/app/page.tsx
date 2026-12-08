@@ -81,6 +81,11 @@ export default function Home() {
   const knownPaymentKeysRef = useRef<Set<string> | null>(null);
   const [activeNotificationCount, setActiveNotificationCount] = useState<number>(0);
   const [activeTab, setActiveTab] = useState<'dashboard' | 'forms' | 'alerts' | 'admin' | 'purchases' | 'trips' | 'tools' | 'accounting' | 'my-tasks' | 'sales'>('dashboard');
+  const [purchasesInitialFilter, setPurchasesInitialFilter] = useState<string | undefined>(undefined);
+  const openPurchasesWithFilter = (status?: string) => {
+    setPurchasesInitialFilter(status);
+    setActiveTab('purchases');
+  };
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [highlightPurchaseId, setHighlightPurchaseId] = useState<number | null>(null);
   const [estimateProject, setEstimateProject] = useState<{ id: number; name: string } | null>(null);
@@ -1797,13 +1802,13 @@ export default function Home() {
                 </div>
                 <div className="grid grid-cols-3 gap-2.5">
                   {[
-                    { label: 'На подпись', icon: '✍️', badge: activeNotificationCount > 0 ? activeNotificationCount : null, action: () => setActiveTab('purchases') },
-                    { label: 'Закупки ТМЦ', icon: '🛒', action: () => setActiveTab('purchases') },
+                    { label: 'На подпись', icon: '✍️', badge: activeNotificationCount > 0 ? activeNotificationCount : null, action: () => openPurchasesWithFilter('PENDING_GIP') },
+                    { label: 'Закупки ТМЦ', icon: '🛒', action: () => openPurchasesWithFilter('ALL') },
                     { label: 'Командировки', icon: '✈️', action: () => setActiveTab('trips') },
                     { label: 'Проекты', icon: '📁', action: () => document.getElementById('projects-section')?.scrollIntoView({ behavior: 'smooth' }) },
                     { label: 'Задачи', icon: '📋', action: () => setActiveTab(['ENGINEER', 'ASSEMBLER', 'ACCOUNTANT', 'CHIEF_ACCOUNTANT'].includes(currentUser?.role || '') ? 'my-tasks' : 'dashboard') },
-                    { label: 'Приёмка', icon: '📦', action: () => setActiveTab('purchases') },
-                    { label: 'Накладные ЭДО', icon: '📄', action: () => setActiveTab('purchases') },
+                    { label: 'Приёмка', icon: '📥', action: () => openPurchasesWithFilter('IN_TRANSIT') },
+                    { label: 'Накладные ЭДО', icon: '📄', action: () => openPurchasesWithFilter('RECEIVED_PENDING_DOCS') },
                     { label: 'Бухгалтерия', icon: '💳', action: () => setActiveTab('accounting') },
                     { label: 'Все разделы', icon: '☰', action: () => setMobileMenuOpen(true) },
                   ].map((srv) => (
@@ -3171,7 +3176,7 @@ export default function Home() {
           )}
 
           {activeTab === 'purchases' && (
-            <PurchasesTab currentUser={currentUser} projects={projects} users={users} highlightPurchaseId={highlightPurchaseId} />
+            <PurchasesTab currentUser={currentUser} projects={projects} users={users} highlightPurchaseId={highlightPurchaseId} initialStatusFilter={purchasesInitialFilter} />
           )}
 
           {activeTab === 'trips' && (

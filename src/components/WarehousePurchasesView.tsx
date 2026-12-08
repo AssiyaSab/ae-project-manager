@@ -5,6 +5,7 @@ import { formatDate, buildPurchaseTimelineSteps } from '@/lib/formatters';
 import { uploadFileCompressed } from '@/lib/imageCompression';
 import { useToast } from './ToastProvider';
 import FilePreviewModal, { formatTelegramOrFileUrl } from './FilePreviewModal';
+import { InlineClockSpinner } from './DbLoadingIndicator';
 
 interface WarehousePurchasesViewProps {
   purchases: any[];
@@ -49,10 +50,10 @@ export default function WarehousePurchasesView({
   };
 
   const expectedPurchases = purchases.filter(
-    (p) => ['IN_TRANSIT', 'PARTIALLY_DELIVERED'].includes(p.status) && matchesSearch(p)
+    (p) => !p.isService && ['IN_TRANSIT', 'PARTIALLY_DELIVERED', 'PAID', 'PAID_AND_ORDERED', 'READY_FOR_PICKUP'].includes(p.status) && matchesSearch(p)
   );
   const receivedPurchases = purchases.filter(
-    (p) => p.status === 'DELIVERED' && matchesSearch(p)
+    (p) => ['RECEIVED_PENDING_DOCS', 'DELIVERED', 'COMPLETED'].includes(p.status) && matchesSearch(p)
   );
 
   // Group expected purchases by Project
@@ -95,11 +96,6 @@ export default function WarehousePurchasesView({
   const handleConfirmReceive = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!receivingPurchase || isSubmitting) return;
-    const isEdoPoa = Boolean(receivingPurchase.poaIsEdo || receivingPurchase.poaDeliveryMethod === 'EDO');
-    if (!isEdoPoa && !waybillFileUrl.trim()) {
-      showToast('При бумажной доверенности Д-1 обязательно прикрепите фото или скан накладной', 'error');
-      return;
-    }
     setIsSubmitting(true);
     try {
       const receivedItems = (receivingPurchase.items || []).map((it: any) => ({
@@ -146,32 +142,28 @@ export default function WarehousePurchasesView({
     <div className="card">
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px', marginBottom: '12px' }}>
         <h2 className="card-title" style={{ margin: 0 }}>📦 Склад: Приёмка поставок ТМЦ</h2>
-        <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+        <div className="flex flex-wrap gap-2">
           <button
             type="button"
             onClick={() => setSubTab('EXPECTED')}
-            className="inline-btn"
-            style={{
-              background: subTab === 'EXPECTED' ? '#0ea5e9' : 'rgba(255,255,255,0.06)',
-              color: subTab === 'EXPECTED' ? '#fff' : 'var(--text-muted)',
-              fontWeight: 700,
-              padding: '8px 14px',
-            }}
+            className={`inline-flex items-center justify-center min-h-[40px] px-3.5 py-2 rounded-lg text-xs font-semibold border cursor-pointer transition-colors ${
+              subTab === 'EXPECTED'
+                ? 'bg-slate-900 dark:bg-white text-white dark:text-slate-900 border-slate-900 dark:border-white shadow-sm'
+                : 'bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-200 border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700'
+            }`}
           >
             🚚 Ожидаются к приемке ({expectedPurchases.length})
           </button>
           <button
             type="button"
             onClick={() => setSubTab('RECEIVED')}
-            className="inline-btn"
-            style={{
-              background: subTab === 'RECEIVED' ? '#10b981' : 'rgba(255,255,255,0.06)',
-              color: subTab === 'RECEIVED' ? '#fff' : 'var(--text-muted)',
-              fontWeight: 700,
-              padding: '8px 14px',
-            }}
+            className={`inline-flex items-center justify-center min-h-[40px] px-3.5 py-2 rounded-lg text-xs font-semibold border cursor-pointer transition-colors ${
+              subTab === 'RECEIVED'
+                ? 'bg-slate-900 dark:bg-white text-white dark:text-slate-900 border-slate-900 dark:border-white shadow-sm'
+                : 'bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-200 border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700'
+            }`}
           >
-            📦 Принято на склад ({receivedPurchases.length})
+            📥 Принято на склад ({receivedPurchases.length})
           </button>
         </div>
       </div>
@@ -323,10 +315,9 @@ export default function WarehousePurchasesView({
                           <button
                             type="button"
                             onClick={() => openReceiveModal(p)}
-                            className="inline-btn"
-                            style={{ background: '#14b8a6', color: '#fff', fontWeight: 700, padding: '6px 14px' }}
+                            className="inline-flex items-center justify-center gap-1.5 min-h-[40px] px-3.5 py-2 rounded-lg bg-slate-900 dark:bg-white text-white dark:text-slate-900 border border-slate-900 dark:border-white text-xs font-semibold shadow-sm hover:opacity-90 cursor-pointer"
                           >
-                            📥 Принять поставку
+                            📥 Товар принят на склад
                           </button>
                         </div>
 
@@ -528,10 +519,7 @@ export default function WarehousePurchasesView({
 
               <div>
                 <label style={{ display: 'block', fontSize: '0.78rem', color: 'var(--text-muted)', marginBottom: '4px' }}>
-                  📎 Прикрепить фото / скан накладной{' '}
-                  {receivingPurchase.poaIsEdo || receivingPurchase.poaDeliveryMethod === 'EDO'
-                    ? '(необязательно для ЭДО)'
-                    : '(обязательно для бумажной Д-1) *'}
+                  📎 Прикрепить фото / скан накладной (опционально)
                 </label>
                 <input
                   type="file"
@@ -547,25 +535,16 @@ export default function WarehousePurchasesView({
                 {waybillFileUrl && (
                   <div style={{ fontSize: '0.75rem', color: '#34d399', marginTop: '4px' }}>✅ Файл накладной прикреплен</div>
                 )}
-                {!(receivingPurchase.poaIsEdo || receivingPurchase.poaDeliveryMethod === 'EDO') && !waybillFileUrl.trim() && (
-                  <div style={{ fontSize: '0.75rem', color: '#f59e0b', marginTop: '4px' }}>
-                    ⚠️ При бумажной Д-1 прикрепите фото или скан накладной для подтверждения приёмки
-                  </div>
-                )}
               </div>
 
               <div style={{ display: 'flex', gap: '10px', marginTop: '8px' }}>
-                <button type="button" className="inline-btn" onClick={() => setReceivingPurchase(null)}>Отмена</button>
+                <button type="button" className="inline-btn min-h-[40px]" onClick={() => setReceivingPurchase(null)}>Отмена</button>
                 <button
                   type="submit"
-                  disabled={
-                    isSubmitting ||
-                    (!(receivingPurchase.poaIsEdo || receivingPurchase.poaDeliveryMethod === 'EDO') && !waybillFileUrl.trim())
-                  }
-                  className="btn-submit"
-                  style={{ background: '#14b8a6' }}
+                  disabled={isSubmitting}
+                  className="inline-flex items-center justify-center gap-1.5 min-h-[40px] px-4 py-2 rounded-lg bg-slate-900 dark:bg-white text-white dark:text-slate-900 border border-slate-900 dark:border-white text-xs font-semibold cursor-pointer disabled:opacity-60"
                 >
-                  {isSubmitting ? '⏳ Сохранение...' : '📥 Подтвердить приёмку'}
+                  {isSubmitting ? <span className="inline-flex items-center gap-1.5"><InlineClockSpinner /> Подождите...</span> : '📥 Товар принят на склад'}
                 </button>
               </div>
             </form>

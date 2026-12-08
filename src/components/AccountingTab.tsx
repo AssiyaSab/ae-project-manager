@@ -631,15 +631,7 @@ export default function AccountingTab({ currentUser, projects, users }: any) {
               После оплаты счетов поставщиков бухгалтер оформляет официальную доверенность для снабженца/экспедитора
             </p>
           </div>
-          <span style={{ 
-            padding: '4px 12px', 
-            borderRadius: '12px', 
-            background: purchases.filter(p => p.status === 'PAID_AND_ORDERED').length > 0 ? '#f59e0b20' : '#10b98120', 
-            color: purchases.filter(p => p.status === 'PAID_AND_ORDERED').length > 0 ? '#fbbf24' : '#34d399',
-            fontSize: '0.85rem',
-            fontWeight: 600,
-            border: '1px solid currentColor'
-          }}>
+          <span className="inline-flex items-center px-3 py-1 rounded-full text-xs font-semibold border border-slate-300 dark:border-slate-600 bg-slate-100 dark:bg-slate-800 text-slate-900 dark:text-white">
             {purchases.filter(p => p.status === 'PAID_AND_ORDERED').length} ждут доверенности
           </span>
         </div>
@@ -676,13 +668,13 @@ export default function AccountingTab({ currentUser, projects, users }: any) {
                     {formatMoney(p.amount)}
                   </td>
                   <td style={{ padding: '10px', textAlign: 'center' }}>
-                    {p.status === 'APPROVED_FOR_PAYMENT' && <span style={{ padding: '3px 8px', borderRadius: '4px', fontSize: '11px', background: '#f9731620', color: '#fb923c', border: '1px solid #f9731640' }}>На оплате (ожидает оплаты)</span>}
-                    {p.status === 'PAID_AND_ORDERED' && <span style={{ padding: '3px 8px', borderRadius: '4px', fontSize: '11px', background: '#f59e0b20', color: '#fbbf24', border: '1px solid #f59e0b40' }}>Оплачен (Нужна Д-1)</span>}
-                    {p.status === 'PAID' && <span style={{ padding: '3px 8px', borderRadius: '4px', fontSize: '11px', background: '#f59e0b20', color: '#fbbf24', border: '1px solid #f59e0b40' }}>Оплачен (Нужна Д-1)</span>}
-                    {p.status === 'POA_ISSUED' && <span style={{ padding: '3px 8px', borderRadius: '4px', fontSize: '11px', background: '#8b5cf620', color: '#a78bfa', border: '1px solid #8b5cf640' }}>Доверенность выдана</span>}
-                    {p.status === 'IN_TRANSIT' && <span style={{ padding: '3px 8px', borderRadius: '4px', fontSize: '11px', background: '#3b82f620', color: '#60a5fa', border: '1px solid #3b82f640' }}>В пути</span>}
-                    {p.status === 'PARTIALLY_DELIVERED' && <span style={{ padding: '3px 8px', borderRadius: '4px', fontSize: '11px', background: '#f59e0b20', color: '#fbbf24', border: '1px solid #f59e0b40' }}>Частично на складе</span>}
-                    {p.status === 'DELIVERED' && <span style={{ padding: '3px 8px', borderRadius: '4px', fontSize: '11px', background: '#10b98120', color: '#34d399', border: '1px solid #10b98140' }}>Принято на склад</span>}
+                    {p.status === 'APPROVED_FOR_PAYMENT' && <span className="inline-flex items-center px-2 py-0.5 rounded text-[11px] font-semibold bg-amber-100 dark:bg-amber-950/60 text-amber-950 dark:text-amber-200 border border-amber-300 dark:border-amber-700">На оплате (ожидает оплаты)</span>}
+                    {p.status === 'PAID_AND_ORDERED' && <span className="inline-flex items-center px-2 py-0.5 rounded text-[11px] font-semibold bg-slate-100 dark:bg-slate-800 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-600">Оплачен (Нужна Д-1)</span>}
+                    {p.status === 'PAID' && <span className="inline-flex items-center px-2 py-0.5 rounded text-[11px] font-semibold bg-slate-100 dark:bg-slate-800 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-600">Оплачен (Нужна Д-1)</span>}
+                    {p.status === 'POA_ISSUED' && <span className="inline-flex items-center px-2 py-0.5 rounded text-[11px] font-semibold bg-slate-100 dark:bg-slate-800 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-600">Доверенность выдана</span>}
+                    {p.status === 'IN_TRANSIT' && <span className="inline-flex items-center px-2 py-0.5 rounded text-[11px] font-semibold bg-slate-100 dark:bg-slate-800 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-600">В пути</span>}
+                    {p.status === 'PARTIALLY_DELIVERED' && <span className="inline-flex items-center px-2 py-0.5 rounded text-[11px] font-semibold bg-amber-100 dark:bg-amber-950/60 text-amber-950 dark:text-amber-200 border border-amber-300 dark:border-amber-700">Частично на складе</span>}
+                    {p.status === 'DELIVERED' && <span className="inline-flex items-center px-2 py-0.5 rounded text-[11px] font-semibold bg-emerald-100 dark:bg-emerald-950/60 text-emerald-950 dark:text-emerald-200 border border-emerald-300 dark:border-emerald-700">Принято на склад</span>}
                   </td>
                   <td style={{ padding: '10px' }}>
                     {Boolean(p.poaEmployeeName || p.poaDeliveryMethod) && (

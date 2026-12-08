@@ -13,7 +13,7 @@ import { validateAuth, createAuditLog, isChiefAccountantUser } from '@/lib/auth'
 import { sendTelegramMessage, notifyTelegramUsersParallel, archivePdfToTelegram } from '@/lib/telegram';
 import { createOrUpdateSupplyTask, completeSupplyTask, cancelSupplyTask, createOrUpdatePaymentTask, completePaymentTask, createOrUpdateWarehouseTask, completeWarehouseTask } from '@/lib/supply-tasks';
 import { reconcileProjectEstimate } from '@/lib/estimateReconcile';
-import { canApproveTripDepartment, resolveManagerDepartment } from '@/lib/tripRules';
+import { canApproveTripDepartment, resolveManagerDepartment, isAccountingRole, isWarehouseRole } from '@/lib/tripRules';
 import { parseMoney, formatMoney, formatDirectorSignature } from '@/lib/formatters';
 import { generateAndSaveStampedInvoice, generateAndSaveBakedReceiptPdf } from '@/lib/stampedInvoice';
 import { sendWebPushByRoles, sendWebPushToUsers } from '@/lib/webPush';
@@ -36,7 +36,7 @@ export async function GET(request: Request) {
     const searchParam = searchParams.get('search')?.trim();
     const includeArchive = searchParams.get('includeArchive') === '1';
 
-    const canSeeAll = ['ADMIN', 'CHIEF_ACCOUNTANT', 'ACCOUNTANT', 'SUPPLY', 'WAREHOUSE'].includes(user.role);
+    const canSeeAll = isAccountingRole(user) || isWarehouseRole(user) || user.role === 'ADMIN';
     const resolvedDept = resolveManagerDepartment(user);
     let accessWhere: any = undefined;
     if (!canSeeAll) {
@@ -76,7 +76,7 @@ export async function GET(request: Request) {
     if (projectIdParam && projectIdParam !== 'ALL' && !isNaN(Number(projectIdParam))) {
       baseFilters.push({ projectId: Number(projectIdParam) });
     }
-    const canFilterByEmployee = ['ADMIN', 'CHIEF_ACCOUNTANT', 'ACCOUNTANT', 'SUPPLY', 'WAREHOUSE', 'MANAGER'].includes(user.role);
+    const canFilterByEmployee = isAccountingRole(user) || isWarehouseRole(user) || ['ADMIN', 'MANAGER'].includes(user.role);
     if (canFilterByEmployee && employeeIdParam && employeeIdParam !== 'ALL' && !isNaN(Number(employeeIdParam))) {
       const empIdNum = Number(employeeIdParam);
       baseFilters.push({
@@ -367,7 +367,7 @@ export async function POST(request: Request) {
       receiptFileUrls,
     } = body;
     
-    const isManagement = ['ADMIN', 'MANAGER', 'CHIEF_ACCOUNTANT', 'ACCOUNTANT', 'SUPPLY'].includes(user.role);
+    const isManagement = isAccountingRole(user) || isWarehouseRole(user) || ['ADMIN', 'MANAGER'].includes(user.role);
     if (!isManagement) {
       requesterId = user.id;
     }
@@ -973,7 +973,7 @@ export async function PATCH(request: Request) {
       }
       const isPoaAssignee = Boolean(targetPurchase.poaEmployeeId && user.id === targetPurchase.poaEmployeeId);
       const isRequester = Boolean(targetPurchase.requesterId && user.id === targetPurchase.requesterId);
-      if (!['WAREHOUSE', 'SUPPLY', 'ADMIN'].includes(user.role) && !isPoaAssignee && !isRequester) {
+      if (!isWarehouseRole(user) && !['ADMIN', 'MANAGER'].includes(user.role) && !isPoaAssignee && !isRequester) {
         return NextResponse.json({ error: 'Недостаточно прав для приемки поставки на склад' }, { status: 403 });
       }
 
@@ -1098,7 +1098,7 @@ export async function PATCH(request: Request) {
     }
 
     if (action === 'CONFIRM_CLOSING_DOCS') {
-      if (!['ACCOUNTANT', 'CHIEF_ACCOUNTANT', 'ADMIN'].includes(user.role)) {
+      if (!isAccountingRole(user) && user.role !== 'ADMIN') {
         return NextResponse.json({ error: 'Доступно только для бухгалтерии или директора' }, { status: 403 });
       }
       const purchaseIdNum = Number(id);
@@ -1189,7 +1189,7 @@ export async function PATCH(request: Request) {
     }
 
     if (action === 'MARK_ITEM_FROM_STOCK' && itemId) {
-      if (!['SUPPLY', 'WAREHOUSE', 'ADMIN', 'MANAGER'].includes(user.role)) {
+      if (!isWarehouseRole(user) && !['ADMIN', 'MANAGER'].includes(user.role)) {
         return NextResponse.json({ error: 'Недостаточно прав для списания со склада' }, { status: 403 });
       }
       const updatedItem = await prisma.purchaseItem.update({
@@ -1218,8 +1218,8 @@ export async function PATCH(request: Request) {
     }
 
     if (action === 'REPLACE_MAIN_INVOICE') {
-      if (!['SUPPLY', 'ADMIN'].includes(user.role)) {
-        return NextResponse.json({ error: 'Только Снабженец или Директор может заменить счет' }, { status: 403 });
+      if (!isWarehouseRole(user) && user.role !== 'ADMIN') {
+        return NextResponse.json({ error: 'Только Снабженец, Склад или Директор может заменить счет' }, { status: 403 });
       }
       const paidStatuses = ['PAID', 'PAID_AND_ORDERED', 'IN_TRANSIT', 'PARTIALLY_DELIVERED', 'DELIVERED', 'AWAITING_ACT', 'COMPLETED'];
       if (paidStatuses.includes(currentPurchase.status) || currentPurchase.paidAt !== null) {
@@ -1313,8 +1313,8 @@ export async function PATCH(request: Request) {
     }
 
     if (action === 'DELETE_MAIN_INVOICE') {
-      if (!['SUPPLY', 'ADMIN'].includes(user.role)) {
-        return NextResponse.json({ error: 'Только Снабженец или Директор может удалить счет' }, { status: 403 });
+      if (!isWarehouseRole(user) && user.role !== 'ADMIN') {
+        return NextResponse.json({ error: 'Только Снабженец, Склад или Директор может удалить счет' }, { status: 403 });
       }
       const paidStatuses = ['PAID', 'PAID_AND_ORDERED', 'IN_TRANSIT', 'PARTIALLY_DELIVERED', 'DELIVERED', 'AWAITING_ACT', 'COMPLETED'];
       if (paidStatuses.includes(currentPurchase.status) || currentPurchase.paidAt !== null) {
@@ -1349,8 +1349,8 @@ export async function PATCH(request: Request) {
 
     if (action === 'CONVERT_TO_CASH') {
       const isAuthor = Boolean(currentPurchase.requesterId && currentPurchase.requesterId === user.id);
-      if (!isAuthor && !['SUPPLY', 'ADMIN'].includes(user.role)) {
-        return NextResponse.json({ error: 'Перевести заявку на наличные может автор, снабженец или директор' }, { status: 403 });
+      if (!isAuthor && !isWarehouseRole(user) && user.role !== 'ADMIN') {
+        return NextResponse.json({ error: 'Перевести заявку на наличные может автор, снабженец, склад или директор' }, { status: 403 });
       }
       if (!['NEW', 'IN_SUPPLY', 'IN_PROCUREMENT'].includes(currentPurchase.status) || currentPurchase.paidAt !== null) {
         return NextResponse.json({ error: 'Перевод на наличные доступен только для неоплаченных заявок в статусе Новая или В снабжении' }, { status: 400 });
