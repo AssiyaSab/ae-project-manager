@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server';
 import * as XLSX from 'xlsx';
 import { prisma } from '@/lib/db';
 import { validateAuth, createAuditLog } from '@/lib/auth';
-import { isAccountingRole } from '@/lib/tripRules';
+import { isAccountingRole, isEligibleForPoa } from '@/lib/tripRules';
 
 export const dynamic = 'force-dynamic';
 
@@ -67,6 +67,7 @@ export async function GET(request: Request) {
         include: {
           project: { select: { name: true } },
           items: { select: { name: true, quantity: true, unit: true } },
+          invoices: { select: { id: true } },
         },
         orderBy: { createdAt: 'desc' },
       }),
@@ -188,7 +189,7 @@ export async function GET(request: Request) {
     // Лист 3: Доверенности и отгрузки
     const poaRows = [
       ...purchases
-        .filter((p) => p.poaNumber || p.status === 'POA_ISSUED')
+        .filter((p) => isEligibleForPoa(p) && (p.poaNumber || p.status === 'POA_ISSUED'))
         .map((p) => ({
           'Дата': fmtDate(p.poaDate || p.paidAt || p.createdAt),
           '№ доверенности': p.poaNumber || `Заявка #${p.id}`,

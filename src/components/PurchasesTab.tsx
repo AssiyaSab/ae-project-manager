@@ -11,7 +11,7 @@ import { uploadFileCompressed, compressImageIfNeeded } from '@/lib/imageCompress
 import FilePreviewModal, { formatTelegramOrFileUrl } from './FilePreviewModal';
 import WarehousePurchasesView from './WarehousePurchasesView';
 import GmailPaginationBar from './GmailPaginationBar';
-import { canApproveTripDepartment, isAccountingRole, isChiefAccountingRole, isWarehouseRole } from '@/lib/tripRules';
+import { canApproveTripDepartment, isAccountingRole, isChiefAccountingRole, isWarehouseRole, isEligibleForPoa } from '@/lib/tripRules';
 import DbLoadingIndicator, { InlineClockSpinner } from './DbLoadingIndicator';
 
 export default function PurchasesTab({ currentUser, projects, users, highlightPurchaseId, initialStatusFilter }: any) {
@@ -1839,10 +1839,11 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
                         })() : null
                       )}
 
-                      {/* 4.5 ACCOUNTANT / ADMIN: ISSUE OR ATTACH POA (ДОВЕРЕННОСТЬ Д-1) ONLY AFTER PAYMENT, NOT SERVICE */}
+                      {/* 4.5 ACCOUNTANT / ADMIN: ISSUE OR ATTACH POA (ДОВЕРЕННОСТЬ Д-1) ONLY AFTER PAYMENT, NOT SERVICE/PETTY CASH */}
                       {(() => {
+                        const poaEligible = isEligibleForPoa(p);
                         const canManagePoa =
-                          !p.isService &&
+                          poaEligible &&
                           isAccountant &&
                           (role === 'ADMIN' || currentUser?.id !== p.requesterId);
                         const hasPoa = Boolean(p.poaFileUrl || p.poaNumber);
@@ -1859,7 +1860,7 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
                           'COMPLETED',
                         ].includes(p.status);
                         const isAwaitingPoa =
-                          !p.isService &&
+                          poaEligible &&
                           !hasPoa &&
                           ['APPROVED_FOR_PAYMENT', 'PAID_AND_ORDERED', 'PAID', 'IN_PRODUCTION', 'ON_ORDER', 'IN_TRANSIT', 'PARTIALLY_DELIVERED', 'DELIVERED'].includes(p.status);
 

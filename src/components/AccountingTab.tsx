@@ -12,7 +12,7 @@ import autoTable from 'jspdf-autotable';
 import * as XLSX from 'xlsx';
 import FilePreviewModal, { formatTelegramOrFileUrl } from './FilePreviewModal';
 import DbLoadingIndicator, { InlineClockSpinner } from './DbLoadingIndicator';
-import { isAccountingRole, isChiefAccountingRole } from '@/lib/tripRules';
+import { isAccountingRole, isChiefAccountingRole, isEligibleForPoa } from '@/lib/tripRules';
 import { useToast } from './ToastProvider';
 
 export default function AccountingTab({
@@ -1253,152 +1253,163 @@ export default function AccountingTab({
       )}
 
       {/* 3. Оформление доверенностей формы Д-1 на получение ТМЦ */}
-      <div className="card">
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '15px' }}>
-          <div>
-            <h2 className="card-title" style={{ margin: 0 }}>📜 Доверенности формы Д-1 на получение ТМЦ</h2>
-            <p style={{ color: 'var(--text-muted)', fontSize: '0.85rem', margin: '4px 0 0 0' }}>
-              После оплаты счетов поставщиков бухгалтер оформляет официальную доверенность для снабженца/экспедитора
-            </p>
+      {(() => {
+        const poaEligiblePurchases = purchases.filter(
+          (p) =>
+            isEligibleForPoa(p) &&
+            ['APPROVED_FOR_PAYMENT', 'PAID_AND_ORDERED', 'PAID', 'IN_PRODUCTION', 'ON_ORDER', 'POA_ISSUED', 'IN_TRANSIT', 'PARTIALLY_DELIVERED', 'RECEIVED_PENDING_DOCS', 'DELIVERED'].includes(p.status)
+        );
+        const awaitingPoaCount = poaEligiblePurchases.filter(
+          (p) => !p.poaNumber && ['PAID_AND_ORDERED', 'PAID'].includes(p.status)
+        ).length;
+
+        return (
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-2xl p-4 sm:p-5 shadow-xs">
+            <div className="flex flex-wrap justify-between items-center gap-3 mb-4">
+              <div>
+                <h2 className="text-base font-bold text-slate-900 dark:text-white m-0">
+                  📜 Доверенности формы Д-1 на получение ТМЦ
+                </h2>
+                <p className="text-xs text-slate-600 dark:text-slate-400 mt-1 mb-0">
+                  Только безналичные закупки ТМЦ по счёту поставщика (услуги и подотчёт автоматически исключены)
+                </p>
+              </div>
+              <span className="inline-flex items-center px-3 py-1 rounded-full text-xs font-semibold border border-slate-300 dark:border-slate-600 bg-slate-100 dark:bg-slate-800 text-slate-900 dark:text-white whitespace-nowrap">
+                {awaitingPoaCount} ждут доверенности
+              </span>
+            </div>
+
+            <div className="overflow-x-auto -mx-2 px-2">
+              <table className="w-full border-collapse text-left text-xs min-w-[760px]">
+                <thead>
+                  <tr className="border-b border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-400">
+                    <th className="py-2.5 px-2.5 font-semibold whitespace-nowrap">ID / Дата</th>
+                    <th className="py-2.5 px-2.5 font-semibold">Проект / ТМЦ</th>
+                    <th className="py-2.5 px-2.5 font-semibold">Поставщик / Счёт</th>
+                    <th className="py-2.5 px-2.5 font-semibold text-right whitespace-nowrap">Сумма</th>
+                    <th className="py-2.5 px-2.5 font-semibold text-center whitespace-nowrap">Статус</th>
+                    <th className="py-2.5 px-2.5 font-semibold">Доверенность (Д-1)</th>
+                    <th className="py-2.5 px-2.5 font-semibold text-right whitespace-nowrap">Действие</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {poaEligiblePurchases.map((p) => {
+                    const canManagePoa =
+                      hasAccountingAccess &&
+                      (currentUser?.role === 'ADMIN' || currentUser?.id !== p.requesterId);
+
+                    return (
+                      <tr key={p.id} className="border-b border-slate-200/80 dark:border-slate-800 hover:bg-slate-50/70 dark:hover:bg-slate-800/40">
+                        <td className="py-2.5 px-2.5 whitespace-nowrap align-top">
+                          <div className="font-bold text-slate-900 dark:text-white">#{p.id}</div>
+                          <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                            {p.paidAt ? formatDate(p.paidAt) : formatDate(p.createdAt)}
+                          </div>
+                        </td>
+                        <td className="py-2.5 px-2.5 align-top max-w-[220px]">
+                          <div className="font-semibold text-slate-900 dark:text-white leading-snug">{p.title}</div>
+                          <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">{p.project?.name || 'Без проекта'}</div>
+                        </td>
+                        <td className="py-2.5 px-2.5 align-top max-w-[180px]">
+                          <div className="text-slate-800 dark:text-slate-200">{p.supplierName || 'Поставщик не указан'}</div>
+                          {p.invoiceNumber && (
+                            <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">Счёт №{p.invoiceNumber}</div>
+                          )}
+                        </td>
+                        <td className="py-2.5 px-2.5 text-right font-bold text-slate-900 dark:text-white whitespace-nowrap tabular-nums align-top">
+                          {formatMoney(p.amount)}
+                        </td>
+                        <td className="py-2.5 px-2.5 text-center whitespace-nowrap align-top">
+                          {p.status === 'APPROVED_FOR_PAYMENT' && <span className="inline-flex items-center px-2 py-0.5 rounded text-[11px] font-semibold bg-amber-100 dark:bg-amber-950/60 text-amber-950 dark:text-amber-200 border border-amber-300 dark:border-amber-700">На оплате</span>}
+                          {(p.status === 'PAID_AND_ORDERED' || p.status === 'PAID') && <span className="inline-flex items-center px-2 py-0.5 rounded text-[11px] font-semibold bg-slate-100 dark:bg-slate-800 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-600">Оплачен (Нужна Д-1)</span>}
+                          {p.status === 'POA_ISSUED' && <span className="inline-flex items-center px-2 py-0.5 rounded text-[11px] font-semibold bg-slate-100 dark:bg-slate-800 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-600">Д-1 выдана</span>}
+                          {p.status === 'IN_TRANSIT' && <span className="inline-flex items-center px-2 py-0.5 rounded text-[11px] font-semibold bg-slate-100 dark:bg-slate-800 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-600">В пути</span>}
+                          {p.status === 'PARTIALLY_DELIVERED' && <span className="inline-flex items-center px-2 py-0.5 rounded text-[11px] font-semibold bg-amber-100 dark:bg-amber-950/60 text-amber-950 dark:text-amber-200 border border-amber-300 dark:border-amber-700">Частично на складе</span>}
+                          {(p.status === 'DELIVERED' || p.status === 'RECEIVED_PENDING_DOCS') && <span className="inline-flex items-center px-2 py-0.5 rounded text-[11px] font-semibold bg-emerald-100 dark:bg-emerald-950/60 text-emerald-950 dark:text-emerald-200 border border-emerald-300 dark:border-emerald-700">На складе</span>}
+                        </td>
+                        <td className="py-2.5 px-2.5 align-top min-w-[200px]">
+                          {p.poaNumber ? (
+                            <div className="p-2 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-900 dark:text-white border border-slate-300 dark:border-slate-600 flex flex-col gap-1">
+                              <div className="font-bold text-slate-900 dark:text-white">
+                                {p.poaNumber} {p.poaDate ? `от ${formatDate(p.poaDate)}` : ''}
+                              </div>
+                              {p.poaIssuedTo && (
+                                <div className="text-[11px] text-slate-700 dark:text-slate-300">
+                                  Выдана: {p.poaIssuedTo}
+                                </div>
+                              )}
+                              {Boolean(p.poaDeliveryMethod) && (
+                                <div className="text-[11px] text-slate-600 dark:text-slate-400">
+                                  {p.poaDeliveryMethod === 'EDO'
+                                    ? `По ЭДО (${p.supplierEdoAddress || 'адрес не указан'})`
+                                    : 'Бумажный вариант'}
+                                </div>
+                              )}
+                              {p.poaFileUrl && (
+                                <div>
+                                  <button
+                                    type="button"
+                                    onClick={() => setPreviewFile({ url: formatTelegramOrFileUrl(p.poaFileUrl), title: `📄 Доверенность Д-1 (Заявка #${p.id})` })}
+                                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-white dark:bg-slate-900 text-slate-900 dark:text-white border border-slate-300 dark:border-slate-600 text-[11px] font-semibold hover:bg-slate-50 dark:hover:bg-slate-700 cursor-pointer"
+                                  >
+                                    📄 Скан Д-1
+                                  </button>
+                                </div>
+                              )}
+                            </div>
+                          ) : (
+                            <div className="text-xs font-medium text-slate-800 dark:text-slate-200">
+                              ● Не оформлена ({p.poaDeliveryMethod === 'EDO' ? 'ЭДО' : 'бумажный вариант / ЭДО'})
+                              {p.poaEmployeeName && (
+                                <div className="text-[11px] text-slate-600 dark:text-slate-400 mt-0.5">
+                                  На сотрудника: {p.poaEmployeeName}
+                                </div>
+                              )}
+                            </div>
+                          )}
+                        </td>
+                        <td className="py-2.5 px-2.5 text-right whitespace-nowrap align-top">
+                          {canManagePoa && !p.poaNumber && (
+                            <button
+                              type="button"
+                              onClick={() => openPoaModal(p)}
+                              className="inline-flex items-center justify-center min-h-[36px] px-3 py-1.5 rounded-lg bg-slate-900 dark:bg-white text-white dark:text-slate-900 border border-slate-900 dark:border-white text-xs font-semibold hover:opacity-90 cursor-pointer whitespace-nowrap"
+                            >
+                              📜 Выдать Д-1
+                            </button>
+                          )}
+                          {canManagePoa && Boolean(p.poaNumber) && (
+                            <button
+                              type="button"
+                              onClick={() => openPoaModal(p)}
+                              className="inline-flex items-center justify-center min-h-[36px] px-3 py-1.5 rounded-lg bg-white dark:bg-slate-800 text-slate-900 dark:text-white border border-slate-300 dark:border-slate-600 text-xs font-semibold hover:bg-slate-100 dark:hover:bg-slate-700 cursor-pointer whitespace-nowrap"
+                              title="Редактировать данные доверенности"
+                            >
+                              ✏️ Редакт. Д-1
+                            </button>
+                          )}
+                          {!canManagePoa && (
+                            <span className="text-[11px] text-slate-600 dark:text-slate-400 font-medium">
+                              {p.poaNumber ? 'Оформлена' : 'Только бухгалтер'}
+                            </span>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                  {poaEligiblePurchases.length === 0 && (
+                    <tr>
+                      <td colSpan={7} className="py-6 text-center text-xs text-slate-500 dark:text-slate-400">
+                        Нет безналичных закупок ТМЦ, требующих оформления доверенности Д-1.
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
           </div>
-          <span className="inline-flex items-center px-3 py-1 rounded-full text-xs font-semibold border border-slate-300 dark:border-slate-600 bg-slate-100 dark:bg-slate-800 text-slate-900 dark:text-white">
-            {purchases.filter(p => p.status === 'PAID_AND_ORDERED').length} ждут доверенности
-          </span>
-        </div>
-
-        <div style={{ overflowX: 'auto' }}>
-          <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left', fontSize: '0.85rem' }}>
-            <thead>
-              <tr style={{ borderBottom: '1px solid var(--border-color)', color: 'var(--text-muted)' }}>
-                <th style={{ padding: '10px' }}>ID / Дата оплаты</th>
-                <th style={{ padding: '10px' }}>Проект / ТМЦ</th>
-                <th style={{ padding: '10px' }}>Поставщик / Счет</th>
-                <th style={{ padding: '10px', textAlign: 'right' }}>Сумма</th>
-                <th style={{ padding: '10px', textAlign: 'center' }}>Статус</th>
-                <th style={{ padding: '10px' }}>Доверенность (Д-1)</th>
-                <th style={{ padding: '10px', textAlign: 'right' }}>Действие</th>
-              </tr>
-            </thead>
-            <tbody>
-              {purchases.filter(p => !p.isService && ['APPROVED_FOR_PAYMENT', 'PAID_AND_ORDERED', 'PAID', 'IN_PRODUCTION', 'ON_ORDER', 'POA_ISSUED', 'IN_TRANSIT', 'PARTIALLY_DELIVERED', 'DELIVERED'].includes(p.status)).map(p => (
-                <tr key={p.id} style={{ borderBottom: '1px solid var(--border-color)' }}>
-                  <td style={{ padding: '10px' }}>
-                    <div style={{ fontWeight: 'bold' }}>#{p.id}</div>
-                    <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>{p.paidAt ? formatDate(p.paidAt) : formatDate(p.createdAt)}</div>
-                  </td>
-                  <td style={{ padding: '10px' }}>
-                    <div style={{ fontWeight: 600 }}>{p.title}</div>
-                    <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>{p.project?.name || 'Без проекта'}</div>
-                  </td>
-                  <td style={{ padding: '10px' }}>
-                    <div>{p.supplierName || 'Поставщик не указан'}</div>
-                    {p.invoiceNumber && <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>Счет №{p.invoiceNumber}</div>}
-                  </td>
-                  <td style={{ padding: '10px', textAlign: 'right', fontWeight: 'bold' }}>
-                    {formatMoney(p.amount)}
-                  </td>
-                  <td style={{ padding: '10px', textAlign: 'center' }}>
-                    {p.status === 'APPROVED_FOR_PAYMENT' && <span className="inline-flex items-center px-2 py-0.5 rounded text-[11px] font-semibold bg-amber-100 dark:bg-amber-950/60 text-amber-950 dark:text-amber-200 border border-amber-300 dark:border-amber-700">На оплате (ожидает оплаты)</span>}
-                    {p.status === 'PAID_AND_ORDERED' && <span className="inline-flex items-center px-2 py-0.5 rounded text-[11px] font-semibold bg-slate-100 dark:bg-slate-800 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-600">Оплачен (Нужна Д-1)</span>}
-                    {p.status === 'PAID' && <span className="inline-flex items-center px-2 py-0.5 rounded text-[11px] font-semibold bg-slate-100 dark:bg-slate-800 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-600">Оплачен (Нужна Д-1)</span>}
-                    {p.status === 'POA_ISSUED' && <span className="inline-flex items-center px-2 py-0.5 rounded text-[11px] font-semibold bg-slate-100 dark:bg-slate-800 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-600">Доверенность выдана</span>}
-                    {p.status === 'IN_TRANSIT' && <span className="inline-flex items-center px-2 py-0.5 rounded text-[11px] font-semibold bg-slate-100 dark:bg-slate-800 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-600">В пути</span>}
-                    {p.status === 'PARTIALLY_DELIVERED' && <span className="inline-flex items-center px-2 py-0.5 rounded text-[11px] font-semibold bg-amber-100 dark:bg-amber-950/60 text-amber-950 dark:text-amber-200 border border-amber-300 dark:border-amber-700">Частично на складе</span>}
-                    {p.status === 'DELIVERED' && <span className="inline-flex items-center px-2 py-0.5 rounded text-[11px] font-semibold bg-emerald-100 dark:bg-emerald-950/60 text-emerald-950 dark:text-emerald-200 border border-emerald-300 dark:border-emerald-700">Принято на склад</span>}
-                  </td>
-                  <td style={{ padding: '10px' }}>
-                    {Boolean(p.poaEmployeeName || p.poaDeliveryMethod) && (
-                      <div style={{
-                        marginBottom: '6px',
-                        padding: '6px 9px',
-                        background: '#3b0764',
-                        border: '1px solid #a855f7',
-                        borderRadius: '6px',
-                        fontSize: '0.74rem',
-                        color: '#f3e8ff',
-                        fontWeight: 600,
-                      }}>
-                        🟣 {p.poaEmployeeName ? `Доверенность на: ${p.poaEmployeeName}` : 'Доверенность Д-1'} |{' '}
-                        {p.poaDeliveryMethod === 'EDO'
-                          ? `По ЭДО (${p.supplierEdoAddress || 'адрес ЭДО не указан'})`
-                          : 'Общепринятый вариант (бумажный)'}
-                      </div>
-                    )}
-                    {p.poaNumber ? (
-                      <div>
-                        <div style={{ fontWeight: 600, color: '#a78bfa' }}>{p.poaNumber} {p.poaDate ? `от ${formatDate(p.poaDate)}` : ''}</div>
-                        <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>Выдана: {p.poaIssuedTo}</div>
-                        {p.poaFileUrl && (
-                          <button
-                            type="button"
-                            onClick={() => setPreviewFile({ url: formatTelegramOrFileUrl(p.poaFileUrl), title: `📑 Доверенность Д-1 (Заявка #${p.id})` })}
-                            className="inline-btn"
-                            style={{ fontSize: '0.73rem', padding: '2px 7px', background: 'rgba(56, 189, 248, 0.14)', color: '#38bdf8' }}
-                          >
-                            📑 Скан Д-1
-                          </button>
-                        )}
-                      </div>
-                    ) : (
-                      <span style={{ color: 'var(--text-muted)', fontSize: '0.8rem' }}>Не оформлена</span>
-                    )}
-                  </td>
-                  <td style={{ padding: '10px', textAlign: 'right' }}>
-                    {(() => {
-                      const canIssuePoa =
-                        !p.isService &&
-                        !p.poaNumber &&
-                        ['ACCOUNTANT', 'CHIEF_ACCOUNTANT'].includes(currentUser?.role) &&
-                        currentUser?.id !== p.requesterId;
-                      const canEditPoa =
-                        !p.isService &&
-                        Boolean(p.poaNumber) &&
-                        ['ACCOUNTANT', 'CHIEF_ACCOUNTANT'].includes(currentUser?.role) &&
-                        currentUser?.id !== p.requesterId;
-
-                      if (canIssuePoa) {
-                        return (
-                          <button
-                            onClick={() => openPoaModal(p)}
-                            className="inline-btn"
-                            style={{ background: '#8b5cf6', color: '#fff', fontWeight: 600, padding: '6px 12px' }}
-                          >
-                            📜 Выдать доверенность
-                          </button>
-                        );
-                      }
-                      if (canEditPoa) {
-                        return (
-                          <button
-                            onClick={() => openPoaModal(p)}
-                            className="inline-btn"
-                            style={{ background: 'rgba(255,255,255,0.05)', color: 'var(--text-muted)', padding: '4px 8px', fontSize: '0.75rem' }}
-                            title="Редактировать данные доверенности"
-                          >
-                            Редакт. Д-1
-                          </button>
-                        );
-                      }
-                      return (
-                        <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>
-                          {p.poaNumber ? 'Оформлена' : 'Только бухгалтер (не автор)'}
-                        </span>
-                      );
-                    })()}
-                  </td>
-                </tr>
-              ))}
-              {purchases.filter(p => !p.isService && ['APPROVED_FOR_PAYMENT', 'PAID_AND_ORDERED', 'PAID', 'IN_PRODUCTION', 'ON_ORDER', 'POA_ISSUED', 'IN_TRANSIT', 'PARTIALLY_DELIVERED', 'DELIVERED'].includes(p.status)).length === 0 && (
-                <tr>
-                  <td colSpan={7} style={{ padding: '20px', textAlign: 'center', color: 'var(--text-muted)' }}>
-                    Нет оплаченных счетов, требующих оформления доверенности.
-                  </td>
-                </tr>
-              )}
-            </tbody>
-          </table>
-        </div>
-      </div>
+        );
+      })()}
 
       <div className="card">
         <h2 className="card-title">🖨 Печатные формы (PDF)</h2>
@@ -1482,7 +1493,7 @@ export default function AccountingTab({
               <div>Поставщик: <strong>{selectedPurchaseForPoa.supplierName || 'Поставщик'}</strong> (Счет №{selectedPurchaseForPoa.invoiceNumber || 'б/н'})</div>
               <div>Сумма: <strong className="tabular-nums">{formatMoney(selectedPurchaseForPoa.amount)}</strong></div>
               {Boolean(selectedPurchaseForPoa.poaEmployeeName || selectedPurchaseForPoa.poaDeliveryMethod) && (
-                <div style={{ marginTop: '4px', padding: '6px 9px', borderRadius: '6px', background: '#3b0764', border: '1px solid #a855f7', color: '#f3e8ff', fontWeight: 600 }}>
+                <div className="mt-1.5 px-2.5 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 border border-slate-300 dark:border-slate-600 text-slate-900 dark:text-white font-semibold text-xs">
                   🟣 {selectedPurchaseForPoa.poaEmployeeName ? `Доверенность на: ${selectedPurchaseForPoa.poaEmployeeName}` : 'Доверенность Д-1'} |{' '}
                   {selectedPurchaseForPoa.poaDeliveryMethod === 'EDO'
                     ? `По ЭДО (${selectedPurchaseForPoa.supplierEdoAddress || 'адрес ЭДО не указан'})`

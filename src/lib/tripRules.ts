@@ -231,6 +231,42 @@ export function isWarehouseRole(user: any): boolean {
   return combined.includes('склад') || combined.includes('снабжен');
 }
 
+const POA_EXCLUDED_KEYWORDS = ['услуг', 'перевозк', 'доставк', 'аренд', 'монтаж', 'транспортн'];
+
+export function isEligibleForPoa(p: any): boolean {
+  if (!p) return false;
+  if (p.isService === true) return false;
+  if (p.isReimbursement === true) return false;
+
+  const typeStr = String(p.type || '').toUpperCase();
+  const categoryStr = String(p.category || '').toUpperCase();
+  if (
+    typeStr === 'EXPENSE' ||
+    typeStr.includes('SERVICE') ||
+    typeStr.includes('WORK') ||
+    typeStr.includes('УСЛУГ') ||
+    typeStr.includes('РАБОТ') ||
+    categoryStr.includes('SERVICE') ||
+    categoryStr.includes('WORK') ||
+    categoryStr.includes('УСЛУГ') ||
+    categoryStr.includes('РАБОТ')
+  ) {
+    return false;
+  }
+
+  const titleLower = String(p.title || '').toLowerCase();
+  if (POA_EXCLUDED_KEYWORDS.some((kw) => titleLower.includes(kw))) {
+    return false;
+  }
+
+  return Boolean(
+    p.invoiceFileUrl ||
+    p.stampedFileUrl ||
+    p.invoiceNumber ||
+    (Array.isArray(p.invoices) && p.invoices.length > 0)
+  );
+}
+
 export function resolveManagerDepartment(user: any): 'KIPIA' | 'ELECTRIC' | null {
   if (!user) return null;
   const rawDept = String(user.department || '').trim().toUpperCase();
