@@ -13,6 +13,8 @@ export function isOurBlobUrl(url?: string | null): url is string {
   return /^https?:\/\//i.test(trimmed) && trimmed.toLowerCase().includes('blob.vercel-storage.com');
 }
 
+const BLOB_URL_REGEX = /https?:\/\/[^\s"'<>\\]*blob\.vercel-storage\.com[^\s"'<>\\]*/gi;
+
 function addUrlToSet(set: Set<string>, val?: string | null) {
   if (!val || typeof val !== 'string') return;
   const trimmed = val.trim();
@@ -29,18 +31,23 @@ function addUrlToSet(set: Set<string>, val?: string | null) {
         return;
       }
     } catch {
-      // ignore invalid json
+      // ignore invalid json and fall through to regex extraction
     }
   }
-  if (isOurBlobUrl(trimmed)) {
-    set.add(normalizeBlobUrl(trimmed));
+  const matches = trimmed.match(BLOB_URL_REGEX);
+  if (matches) {
+    for (const m of matches) {
+      if (isOurBlobUrl(m)) {
+        set.add(normalizeBlobUrl(m));
+      }
+    }
   }
 }
 
 export async function collectAllReferencedBlobUrls(): Promise<Set<string>> {
   const urls = new Set<string>();
 
-  const [purchases, waybills, subInvoices, trips, accoms, tranches, sales] = await Promise.all([
+  const [purchases, waybills, subInvoices, trips, accoms, tranches, sales, projects, tasks, tripComments, alerts, settings] = await Promise.all([
     prisma.purchaseRequest.findMany({
       select: {
         fileUrl: true,
@@ -51,6 +58,8 @@ export async function collectAllReferencedBlobUrls(): Promise<Set<string>> {
         receiptFileUrl: true,
         actFileUrl: true,
         deliveryNoteUrl: true,
+        supplyComment: true,
+        invoiceComment: true,
       },
     }),
     prisma.purchaseWaybill.findMany({ select: { fileUrl: true } }),
@@ -60,13 +69,19 @@ export async function collectAllReferencedBlobUrls(): Promise<Set<string>> {
         advanceReportFileUrl: true,
         requestPdfUrl: true,
         ticketFileUrls: true,
+        purpose: true,
       },
     }),
     prisma.tripAccommodationRequest.findMany({
-      select: { receiptFileUrl: true, closingReceiptUrl: true },
+      select: { receiptFileUrl: true, closingReceiptUrl: true, comment: true },
     }),
-    prisma.tripWeeklyTranche.findMany({ select: { pdfUrl: true } }),
-    prisma.saleOrder.findMany({ select: { powerOfAttorneyFileUrl: true } }),
+    prisma.tripWeeklyTranche.findMany({ select: { pdfUrl: true, comment: true } }),
+    prisma.saleOrder.findMany({ select: { powerOfAttorneyFileUrl: true, notes: true } }),
+    prisma.project.findMany({ select: { description: true } }),
+    prisma.task.findMany({ select: { description: true } }),
+    prisma.businessTripComment.findMany({ select: { text: true } }),
+    prisma.alert.findMany({ select: { text: true } }),
+    prisma.systemSetting.findMany({ select: { value: true } }),
   ]);
 
   for (const p of purchases) {
@@ -78,6 +93,8 @@ export async function collectAllReferencedBlobUrls(): Promise<Set<string>> {
     addUrlToSet(urls, p.receiptFileUrl);
     addUrlToSet(urls, p.actFileUrl);
     addUrlToSet(urls, p.deliveryNoteUrl);
+    addUrlToSet(urls, p.supplyComment);
+    addUrlToSet(urls, p.invoiceComment);
   }
   for (const w of waybills) addUrlToSet(urls, w.fileUrl);
   for (const inv of subInvoices) {
@@ -87,6 +104,7 @@ export async function collectAllReferencedBlobUrls(): Promise<Set<string>> {
   for (const t of trips) {
     addUrlToSet(urls, t.advanceReportFileUrl);
     addUrlToSet(urls, t.requestPdfUrl);
+    addUrlToSet(urls, t.purpose);
     if (Array.isArray(t.ticketFileUrls)) {
       for (const u of t.ticketFileUrls) addUrlToSet(urls, u);
     }
@@ -94,9 +112,21 @@ export async function collectAllReferencedBlobUrls(): Promise<Set<string>> {
   for (const a of accoms) {
     addUrlToSet(urls, a.receiptFileUrl);
     addUrlToSet(urls, a.closingReceiptUrl);
+    addUrlToSet(urls, a.comment);
   }
-  for (const tr of tranches) addUrlToSet(urls, tr.pdfUrl);
-  for (const s of sales) addUrlToSet(urls, s.powerOfAttorneyFileUrl);
+  for (const tr of tranches) {
+    addUrlToSet(urls, tr.pdfUrl);
+    addUrlToSet(urls, tr.comment);
+  }
+  for (const s of sales) {
+    addUrlToSet(urls, s.powerOfAttorneyFileUrl);
+    addUrlToSet(urls, s.notes);
+  }
+  for (const proj of projects) addUrlToSet(urls, proj.description);
+  for (const task of tasks) addUrlToSet(urls, task.description);
+  for (const tc of tripComments) addUrlToSet(urls, tc.text);
+  for (const al of alerts) addUrlToSet(urls, al.text);
+  for (const st of settings) addUrlToSet(urls, st.value);
 
   return urls;
 }

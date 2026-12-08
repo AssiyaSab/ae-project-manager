@@ -891,10 +891,55 @@ export default function Home() {
     totalSizeMb: string;
     candidates: { url: string; pathname: string; uploadedAt: string; sizeKb: number; sizeMb: string }[];
   } | null>(null);
+  const [blobBackupConfirmed, setBlobBackupConfirmed] = useState(false);
+  const [isDownloadingBlobZip, setIsDownloadingBlobZip] = useState(false);
+  const [backupLoadingType, setBackupLoadingType] = useState<'excel' | 'zip' | null>(null);
+
+  const handleDownloadFullBackup = async (type: 'excel' | 'zip') => {
+    if (backupLoadingType) return;
+    setBackupLoadingType(type);
+    try {
+      const res = await fetch(`/api/admin/backup?type=${type}`, {
+        headers: {
+          'x-admin-password': adminPassword || '',
+          'x-auth-password': adminPassword || '',
+          'x-auth-login': localStorage.getItem('ae_auth_login') || '',
+        },
+      });
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        showToast(data.error || 'Не удалось сформировать резервную копию', 'error');
+        return;
+      }
+      const blob = await res.blob();
+      const dateStr = new Date().toISOString().slice(0, 10);
+      const filename = type === 'excel'
+        ? `AE_Project_Manager_Backup_${dateStr}.xlsx`
+        : `AE_Project_Manager_Docs_${dateStr}.zip`;
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      showToast(
+        type === 'excel' ? '📊 Excel-бэкап базы данных скачан' : '🗂️ Архив актуальных документов скачан',
+        'success'
+      );
+    } catch (err) {
+      console.error(err);
+      showToast('Ошибка сети при выгрузке резервной копии', 'error');
+    } finally {
+      setBackupLoadingType(null);
+    }
+  };
 
   const handleCheckBlobsDryRun = async () => {
     setIsCleaningBlobs(true);
     setBlobCleanupResult(null);
+    setBlobBackupConfirmed(false);
     try {
       const res = await fetch('/api/admin/cleanup-blobs', {
         method: 'POST',
@@ -920,8 +965,51 @@ export default function Home() {
     }
   };
 
+  const handleDownloadOrphanBlobsZip = async () => {
+    if (!blobPreviewData || blobPreviewData.candidatesCount === 0 || isDownloadingBlobZip) return;
+    setIsDownloadingBlobZip(true);
+    try {
+      const res = await fetch('/api/admin/cleanup-blobs', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-admin-password': adminPassword || '',
+          'x-auth-password': adminPassword || '',
+          'x-auth-login': localStorage.getItem('ae_auth_login') || '',
+        },
+        body: JSON.stringify({ action: 'DOWNLOAD_ZIP' }),
+      });
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        showToast(data.error || 'Не удалось скачать ZIP-архив файлов', 'error');
+        return;
+      }
+      const blob = await res.blob();
+      const dateStr = new Date().toISOString().slice(0, 10);
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `vercel_blob_orphans_${dateStr}.zip`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      setBlobBackupConfirmed(true);
+      showToast('📥 ZIP-страховка найденых файлов скачана', 'success');
+    } catch (err) {
+      console.error(err);
+      showToast('Ошибка сети при скачивании ZIP-архива', 'error');
+    } finally {
+      setIsDownloadingBlobZip(false);
+    }
+  };
+
   const handleConfirmCleanupBlobs = async () => {
     if (!blobPreviewData || blobPreviewData.candidatesCount === 0) return;
+    if (!blobBackupConfirmed) {
+      showToast('Поставьте галочку подтверждения перед удалением файлов', 'error');
+      return;
+    }
     setIsCleaningBlobs(true);
     try {
       const res = await fetch('/api/admin/cleanup-blobs', {
@@ -932,7 +1020,7 @@ export default function Home() {
           'x-auth-password': adminPassword || '',
           'x-auth-login': localStorage.getItem('ae_auth_login') || '',
         },
-        body: JSON.stringify({ dryRun: false }),
+        body: JSON.stringify({ dryRun: false, confirmedBackup: true }),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
@@ -2949,53 +3037,62 @@ export default function Home() {
                 </div>
               </section>
 
+              {/* Full System Backup (Excel + Documents ZIP) */}
+              {currentUser?.role === 'ADMIN' && (
+                <section className="form-card mb-4">
+                  <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-3 mb-3">
+                    <div>
+                      <h2 className="form-title m-0">📦 Полная выгрузка данных (Excel + Документы)</h2>
+                      <p className="text-xs text-slate-600 dark:text-slate-400 mt-1 mb-0">
+                        Резервная копия всех таблиц Neon PostgreSQL и актуальных PDF-документов из Vercel Blob
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap gap-2.5">
+                    <button
+                      type="button"
+                      disabled={backupLoadingType !== null}
+                      onClick={() => handleDownloadFullBackup('excel')}
+                      className="inline-flex items-center justify-center gap-2 min-h-[40px] px-4 py-2 rounded-lg bg-slate-900 dark:bg-white text-white dark:text-slate-900 border border-slate-900 dark:border-white text-xs font-semibold shadow-sm hover:opacity-90 cursor-pointer disabled:opacity-60"
+                    >
+                      {backupLoadingType === 'excel'
+                        ? <span className="inline-flex items-center gap-1.5"><InlineClockSpinner /> Подождите...</span>
+                        : '📊 Скачать всю базу в Excel (.xlsx)'}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={backupLoadingType !== null}
+                      onClick={() => handleDownloadFullBackup('zip')}
+                      className="inline-flex items-center justify-center gap-2 min-h-[40px] px-4 py-2 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-900 dark:text-white border border-slate-300 dark:border-slate-600 text-xs font-semibold hover:bg-slate-200 dark:hover:bg-slate-700 cursor-pointer disabled:opacity-60"
+                    >
+                      {backupLoadingType === 'zip'
+                        ? <span className="inline-flex items-center gap-1.5"><InlineClockSpinner /> Собираем архив...</span>
+                        : '🗂️ Скачать архив всех актуальных документов (.zip)'}
+                    </button>
+                  </div>
+                </section>
+              )}
+
               {/* Audit Logs */}
               <section className="form-card">
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '15px', flexWrap: 'wrap', gap: '10px' }}>
                   <h2 className="form-title" style={{ margin: 0 }}>🔍 Журнал действий (Audit Logs)</h2>
-                  <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center' }}>
+                  <div className="flex flex-wrap items-center gap-2">
                     {currentUser?.role === 'ADMIN' && (
                       <button
                         type="button"
                         disabled={isCleaningBlobs}
                         onClick={handleCheckBlobsDryRun}
-                        className="btn-submit"
-                        style={{
-                          background: isCleaningBlobs ? '#475569' : '#f59e0b',
-                          color: '#000',
-                          padding: '8px 14px',
-                          fontSize: '0.85rem',
-                          display: 'flex',
-                          alignItems: 'center',
-                          gap: '6px',
-                          cursor: isCleaningBlobs ? 'wait' : 'pointer',
-                          borderRadius: '6px',
-                          border: 'none',
-                          fontWeight: 700,
-                          margin: 0
-                        }}
+                        className="inline-flex items-center justify-center gap-1.5 min-h-[40px] px-3.5 py-2 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-900 dark:text-white border border-slate-300 dark:border-slate-600 text-xs font-semibold hover:bg-slate-200 dark:hover:bg-slate-700 cursor-pointer disabled:opacity-60"
                         title="Предпросмотр неиспользуемых файлов в Vercel Blob (старше 48 часов)"
                       >
-                        {isCleaningBlobs ? '⏳ Проверка Blob...' : '🔍 Проверить мусор в хранилище (Blob)'}
+                        {isCleaningBlobs ? <span className="inline-flex items-center gap-1.5"><InlineClockSpinner /> Проверка Blob...</span> : '🔍 Проверить мусор в хранилище (Blob)'}
                       </button>
                     )}
                     <button
+                      type="button"
                       onClick={handleExportAuditLogsTxt}
-                      className="btn-submit"
-                      style={{
-                        background: '#10b981',
-                        color: '#fff',
-                        padding: '8px 16px',
-                        fontSize: '0.85rem',
-                        display: 'flex',
-                        alignItems: 'center',
-                        gap: '8px',
-                        cursor: 'pointer',
-                        borderRadius: '6px',
-                        border: 'none',
-                        fontWeight: 600,
-                        margin: 0
-                      }}
+                      className="inline-flex items-center justify-center gap-1.5 min-h-[40px] px-3.5 py-2 rounded-lg bg-slate-900 dark:bg-white text-white dark:text-slate-900 border border-slate-900 dark:border-white text-xs font-semibold hover:opacity-90 cursor-pointer"
                       title="Выгрузить журнал действий в текстовый файл (.txt для Блокнота)"
                     >
                       📝 Скачать в Блокнот (.txt)
@@ -3003,7 +3100,7 @@ export default function Home() {
                   </div>
                 </div>
                 {blobCleanupResult && (
-                  <div style={{ marginBottom: '12px', padding: '10px 14px', borderRadius: '8px', background: 'rgba(16, 185, 129, 0.12)', border: '1px solid rgba(16, 185, 129, 0.35)', color: '#6ee7b7', fontSize: '0.85rem', fontWeight: 600 }}>
+                  <div className="mb-3 px-3.5 py-2.5 rounded-lg bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-300 dark:border-emerald-700 text-emerald-900 dark:text-emerald-200 text-xs font-semibold">
                     ✅ {blobCleanupResult}
                   </div>
                 )}
@@ -3588,71 +3685,91 @@ export default function Home() {
       )}
       {blobPreviewData && (
         <div
-          onClick={(e) => { if (e.target === e.currentTarget && !isCleaningBlobs) setBlobPreviewData(null); }}
-          style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.78)', display: 'flex', justifyContent: 'center', alignItems: 'center', zIndex: 1100, padding: '16px' }}
+          onClick={(e) => { if (e.target === e.currentTarget && !isCleaningBlobs && !isDownloadingBlobZip) setBlobPreviewData(null); }}
+          style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.75)', display: 'flex', justifyContent: 'center', alignItems: 'center', zIndex: 1100, padding: '16px' }}
         >
-          <div className="form-card" style={{ width: 'min(680px, 100%)', maxHeight: '88vh', display: 'flex', flexDirection: 'column', gap: '12px', background: '#151b26', border: '1px solid rgba(255,255,255,0.12)', borderRadius: '12px', padding: '20px' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <h3 style={{ margin: 0, fontSize: '1.05rem' }}>🔍 Проверка хранилища Vercel Blob (Dry Run)</h3>
+          <div className="w-full max-w-[700px] max-h-[88vh] flex flex-col gap-3 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-2xl p-5 shadow-2xl">
+            <div className="flex justify-between items-center gap-2">
+              <h3 className="m-0 text-base font-bold text-slate-900 dark:text-white">🔍 Проверка хранилища Vercel Blob (Dry Run)</h3>
               <button
                 type="button"
-                disabled={isCleaningBlobs}
+                disabled={isCleaningBlobs || isDownloadingBlobZip}
                 onClick={() => setBlobPreviewData(null)}
-                className="inline-btn"
-                style={{ background: 'rgba(255,255,255,0.08)', color: 'var(--text-primary)', padding: '4px 10px' }}
+                className="inline-flex items-center justify-center w-9 h-9 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-900 dark:text-white border border-slate-300 dark:border-slate-600 font-bold hover:bg-slate-200 dark:hover:bg-slate-700 cursor-pointer"
               >
                 ✕
               </button>
             </div>
-            <div style={{ padding: '10px 12px', borderRadius: '8px', background: 'rgba(56, 189, 248, 0.1)', border: '1px solid rgba(56, 189, 248, 0.3)', fontSize: '0.84rem', color: 'var(--text-primary)' }}>
+            <div className="p-3 rounded-xl bg-slate-100 dark:bg-slate-800/80 border border-slate-300 dark:border-slate-700 text-xs text-slate-900 dark:text-slate-100 leading-relaxed">
               Проверено файлов в Blob: <strong>{blobPreviewData.totalChecked}</strong> · Актуальных ссылок в БД: <strong>{blobPreviewData.referencedCount}</strong><br />
               Найдено «осиротевших» файлов (старше 48 часов): <strong>{blobPreviewData.candidatesCount}</strong> ({blobPreviewData.totalSizeMb} МБ)
             </div>
             {blobPreviewData.candidatesCount === 0 ? (
-              <div style={{ padding: '18px', textAlign: 'center', color: '#6ee7b7', fontSize: '0.9rem', fontWeight: 600 }}>
+              <div className="p-5 text-center text-emerald-700 dark:text-emerald-300 text-sm font-semibold">
                 ✅ Неиспользуемых файлов старше 48 часов не найдено!
               </div>
             ) : (
-              <div style={{ overflowY: 'auto', maxHeight: '45vh', border: '1px solid var(--border-color)', borderRadius: '8px' }}>
-                <table className="data-table" style={{ fontSize: '0.78rem' }}>
-                  <thead>
-                    <tr>
-                      <th>Файл</th>
-                      <th>Загружен</th>
-                      <th>Размер</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {blobPreviewData.candidates.map((c) => (
-                      <tr key={c.url}>
-                        <td style={{ wordBreak: 'break-all' }}>{c.pathname}</td>
-                        <td style={{ whiteSpace: 'nowrap' }}>{new Date(c.uploadedAt).toLocaleString('ru-RU')}</td>
-                        <td style={{ whiteSpace: 'nowrap' }}>{c.sizeKb} КБ</td>
+              <>
+                <div className="overflow-y-auto max-h-[40vh] border border-slate-300 dark:border-slate-700 rounded-xl">
+                  <table className="data-table" style={{ fontSize: '0.78rem' }}>
+                    <thead>
+                      <tr>
+                        <th>Файл</th>
+                        <th>Загружен</th>
+                        <th>Размер</th>
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+                    </thead>
+                    <tbody>
+                      {blobPreviewData.candidates.map((c) => (
+                        <tr key={c.url}>
+                          <td style={{ wordBreak: 'break-all' }}>{c.pathname}</td>
+                          <td style={{ whiteSpace: 'nowrap' }}>{new Date(c.uploadedAt).toLocaleString('ru-RU')}</td>
+                          <td style={{ whiteSpace: 'nowrap' }}>{c.sizeKb} КБ</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+                <label className="flex items-start gap-2.5 p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-300 dark:border-slate-700 text-xs font-medium text-slate-900 dark:text-slate-100 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={blobBackupConfirmed}
+                    onChange={(e) => setBlobBackupConfirmed(e.target.checked)}
+                    className="mt-0.5 w-4 h-4 accent-slate-900 cursor-pointer"
+                  />
+                  <span>Я скачал резервный архив или проверил список файлов перед безвозвратным удалением</span>
+                </label>
+              </>
             )}
-            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px', marginTop: '4px' }}>
+            <div className="flex flex-wrap justify-between items-center gap-2 pt-1">
               <button
                 type="button"
-                disabled={isCleaningBlobs}
+                disabled={isCleaningBlobs || isDownloadingBlobZip}
                 onClick={() => setBlobPreviewData(null)}
-                className="inline-btn"
+                className="inline-flex items-center justify-center min-h-[40px] px-4 py-2 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-900 dark:text-white border border-slate-300 dark:border-slate-600 text-xs font-semibold hover:bg-slate-200 dark:hover:bg-slate-700 cursor-pointer"
               >
                 Закрыть
               </button>
               {blobPreviewData.candidatesCount > 0 && (
-                <button
-                  type="button"
-                  disabled={isCleaningBlobs}
-                  onClick={handleConfirmCleanupBlobs}
-                  className="btn-submit"
-                  style={{ background: '#ef4444', color: '#fff', fontWeight: 700 }}
-                >
-                  {isCleaningBlobs ? '⏳ Удаление...' : '🧹 Удалить найденный мусор'}
-                </button>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={isCleaningBlobs || isDownloadingBlobZip}
+                    onClick={handleDownloadOrphanBlobsZip}
+                    className="inline-flex items-center justify-center gap-1.5 min-h-[40px] px-3.5 py-2 rounded-lg bg-slate-900 dark:bg-white text-white dark:text-slate-900 border border-slate-900 dark:border-white text-xs font-semibold hover:opacity-90 cursor-pointer disabled:opacity-60"
+                  >
+                    {isDownloadingBlobZip ? <span className="inline-flex items-center gap-1.5"><InlineClockSpinner /> Скачивание ZIP...</span> : '📥 Скачать найденные файлы (ZIP)'}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={isCleaningBlobs || isDownloadingBlobZip || !blobBackupConfirmed}
+                    onClick={handleConfirmCleanupBlobs}
+                    className="inline-flex items-center justify-center gap-1.5 min-h-[40px] px-4 py-2 rounded-lg bg-red-600 text-white border border-red-700 text-xs font-bold hover:bg-red-700 cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+                    title={!blobBackupConfirmed ? 'Сначала отметьте чекбокс подтверждения или скачайте ZIP-архив' : 'Удалить неиспользуемые файлы'}
+                  >
+                    {isCleaningBlobs ? <span className="inline-flex items-center gap-1.5"><InlineClockSpinner /> Удаление...</span> : '🧹 Удалить найденный мусор'}
+                  </button>
+                </div>
               )}
             </div>
           </div>
