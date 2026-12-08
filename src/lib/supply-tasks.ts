@@ -204,6 +204,12 @@ export async function completeWarehouseTask(purchaseId: number) {
  * Creates or updates a Project Task for CHIEF_ACCOUNTANT when an invoice is APPROVED_FOR_PAYMENT
  */
 export async function createOrUpdatePaymentTask(purchaseId: number) {
+  // Отключено: задачи бухгалтерии на оплату теперь формируются динамически из PurchaseRequest/BusinessTrip без дублирования в таблице Task.
+  void purchaseId;
+  return null;
+}
+
+async function _legacyCreateOrUpdatePaymentTaskUnused(purchaseId: number) {
   try {
     const purchase = await prisma.purchaseRequest.findUnique({
       where: { id: purchaseId },

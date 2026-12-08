@@ -15,19 +15,37 @@ export async function GET(request: Request) {
     const projectId = searchParams.get('projectId');
     const assigneeId = searchParams.get('assigneeId');
 
-    const where: any = {};
+    const where: any = {
+      AND: [
+        { NOT: { name: { startsWith: '💳 Оплата счета:' } } },
+        { NOT: { name: { startsWith: '💳 Оплатить командировочные:' } } },
+      ],
+    };
     if (projectId) where.projectId = Number(projectId);
     if (assigneeId) where.assignees = { some: { id: Number(assigneeId) } };
 
     if (department === 'accounting') {
-      where.OR = [
-        { assignees: { some: { role: { in: ['ACCOUNTANT', 'CHIEF_ACCOUNTANT'] } } } },
-        { name: { contains: 'Бухгалтер', mode: 'insensitive' } },
-        { name: { contains: 'Оплата', mode: 'insensitive' } },
-        { name: { contains: 'Доверенност', mode: 'insensitive' } },
-        { description: { contains: 'Бухгалтер', mode: 'insensitive' } },
-      ];
+      where.AND.push({
+        OR: [
+          { assignees: { some: { role: { in: ['ACCOUNTANT', 'CHIEF_ACCOUNTANT'] } } } },
+          { name: { contains: 'Бухгалтер', mode: 'insensitive' } },
+          { name: { contains: 'Доверенност', mode: 'insensitive' } },
+          { description: { contains: 'Бухгалтер', mode: 'insensitive' } },
+        ],
+      });
     }
+
+    // Закрываем устаревшие автодубли на оплату, если они ещё остались открытыми в БД
+    prisma.task.updateMany({
+      where: {
+        status: { not: 'DONE' },
+        OR: [
+          { name: { startsWith: '💳 Оплата счета:' } },
+          { name: { startsWith: '💳 Оплатить командировочные:' } },
+        ],
+      },
+      data: { status: 'DONE' },
+    }).catch(() => {});
 
     const tasks = await prisma.task.findMany({
       where,

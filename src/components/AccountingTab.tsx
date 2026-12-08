@@ -11,10 +11,29 @@ import PrintPurchaseRequest from './PrintPurchaseRequest';
 import autoTable from 'jspdf-autotable';
 import * as XLSX from 'xlsx';
 import FilePreviewModal, { formatTelegramOrFileUrl } from './FilePreviewModal';
-import DbLoadingIndicator from './DbLoadingIndicator';
+import DbLoadingIndicator, { InlineClockSpinner } from './DbLoadingIndicator';
+import { isAccountingRole, isChiefAccountingRole } from '@/lib/tripRules';
+import { useToast } from './ToastProvider';
 
-export default function AccountingTab({ currentUser, projects, users }: any) {
+export default function AccountingTab({
+  currentUser,
+  projects,
+  users,
+  onNavigateToPurchase,
+  onNavigateToTrip,
+}: any) {
+  const { showToast } = useToast();
   const [isLoading, setIsLoading] = useState(true);
+  const [accountingSubTab, setAccountingSubTab] = useState<'TASKS' | 'ARCHIVE'>('TASKS');
+  const [exportPeriod, setExportPeriod] = useState<'current_month' | 'prev_month' | 'all'>('current_month');
+  const [isExporting1c, setIsExporting1c] = useState(false);
+  const [actionLoadingKey, setActionLoadingKey] = useState<string | null>(null);
+
+  // Archive filters
+  const [archiveSearch, setArchiveSearch] = useState('');
+  const [archivePeriod, setArchivePeriod] = useState<'all' | 'current_month' | 'prev_month'>('all');
+  const [archiveType, setArchiveType] = useState<'ALL' | 'PURCHASE' | 'TRIP'>('ALL');
+  const [archiveClosing, setArchiveClosing] = useState<'ALL' | 'EDO' | 'PAPER'>('ALL');
   const [previewFile, setPreviewFile] = useState<{ url: string; title: string } | null>(null);
   const [purchases, setPurchases] = useState<any[]>([]);
   const [trips, setTrips] = useState<any[]>([]);
@@ -91,7 +110,8 @@ export default function AccountingTab({ currentUser, projects, users }: any) {
     }
   };
 
-  const isChiefAccountant = currentUser?.role === 'ADMIN' || currentUser?.role === 'CHIEF_ACCOUNTANT' || (currentUser?.role === 'ACCOUNTANT' && /главн/i.test(currentUser?.title || ''));
+  const isChiefAccountant = isChiefAccountingRole(currentUser);
+  const hasAccountingAccess = isAccountingRole(currentUser);
   const accountants = users?.filter((u: any) => u.role === 'ACCOUNTANT' || u.role === 'CHIEF_ACCOUNTANT') || [];
 
   const quickTemplates = [
@@ -225,6 +245,73 @@ export default function AccountingTab({ currentUser, projects, users }: any) {
   useEffect(() => {
     fetchData();
   }, [pass]);
+
+  const getAuthHeaders = () => ({
+    'Content-Type': 'application/json',
+    'x-auth-password': pass || '',
+    'x-admin-password': pass || '',
+    'x-auth-login': typeof window !== 'undefined' ? localStorage.getItem('ae_auth_login') || '' : '',
+  });
+
+  // Серверная выгрузка сводного реестра 1С (3 листа: Закупки, Командировочные, Доверенности)
+  const handleExport1cExcel = async () => {
+    if (isExporting1c) return;
+    setIsExporting1c(true);
+    try {
+      const res = await fetch(`/api/accounting/export-1c?period=${exportPeriod}`, {
+        headers: {
+          'x-auth-password': pass || '',
+          'x-admin-password': pass || '',
+          'x-auth-login': typeof window !== 'undefined' ? localStorage.getItem('ae_auth_login') || '' : '',
+        },
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        showToast(err.error || 'Ошибка выгрузки реестра 1С', 'error');
+        return;
+      }
+      const blob = await res.blob();
+      const dateStr = new Date().toISOString().slice(0, 10);
+      const url = window.URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `Reestr_1C_${exportPeriod}_${dateStr}.xlsx`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      window.URL.revokeObjectURL(url);
+      showToast('📊 Сводный реестр для 1С скачан', 'success');
+    } catch (e) {
+      console.error(e);
+      showToast('Ошибка сети при выгрузке реестра 1С', 'error');
+    } finally {
+      setIsExporting1c(false);
+    }
+  };
+
+  const runQuickAction = async (key: string, url: string, body: any, successMsg: string) => {
+    if (actionLoadingKey) return;
+    setActionLoadingKey(key);
+    try {
+      const res = await fetch(url, {
+        method: 'PATCH',
+        headers: getAuthHeaders(),
+        body: JSON.stringify(body),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        showToast(data.error || 'Не удалось выполнить действие', 'error');
+        return;
+      }
+      showToast(successMsg, 'success');
+      fetchData();
+    } catch (err) {
+      console.error(err);
+      showToast('Ошибка соединения с сервером', 'error');
+    } finally {
+      setActionLoadingKey(null);
+    }
+  };
 
   // Экспорт реестра расходов в Excel (для 1С)
   const exportToExcel = () => {
@@ -415,212 +502,755 @@ export default function AccountingTab({ currentUser, projects, users }: any) {
     doc.save(`Akt_Peredachi_TMC_${tool.id}.pdf`);
   };
 
-  if (currentUser?.role !== 'ADMIN' && currentUser?.role !== 'ACCOUNTANT' && currentUser?.role !== 'CHIEF_ACCOUNTANT') {
+  if (!hasAccountingAccess) {
     return <div style={{ color: 'var(--text-muted)' }}>Доступ к разделу Бухгалтерии есть только у Директора и Бухгалтера.</div>;
   }
 
   const shippedSalesCount = sales.filter(s => s.status === 'SHIPPED').length;
   const totalSalesRevenue = sales.reduce((sum, s) => sum + (s.totalAmount || 0), 0);
 
+  // Динамические задачи бухгалтерии из реальных заявок (без дублей в Task)
+  const paymentPurchases = purchases.filter((p) => ['APPROVED_FOR_PAYMENT', 'APPROVED_EXPENSE'].includes(p.status));
+  const closingPurchases = purchases.filter((p) => p.status === 'RECEIVED_PENDING_DOCS');
+  const paymentTrips = trips.filter((t) => ['DOCS_READY', 'APPROVED_FOR_PAYMENT', 'APPROVED'].includes(t.status));
+  const closingTrips = trips.filter((t) => t.status === 'PAID');
+  const paymentTranches = trips.flatMap((t) =>
+    (t.weeklyTranches || [])
+      .filter((tr: any) => tr.status === 'APPROVED_BY_DIRECTOR')
+      .map((tr: any) => ({ ...tr, trip: t }))
+  );
+  const paymentAccommodations = trips.flatMap((t) =>
+    (t.accommodationRequests || [])
+      .filter((acc: any) => acc.status === 'APPROVED_BY_DIRECTOR')
+      .map((acc: any) => ({ ...acc, trip: t }))
+  );
+  const manualAccountingTasks = accountingTasks.filter(
+    (t) =>
+      t.status !== 'DONE' &&
+      !String(t.name || '').startsWith('💳 Оплата счета:') &&
+      !String(t.name || '').startsWith('💳 Оплатить командировочные:')
+  );
+
+  const totalDynamicTasksCount =
+    paymentPurchases.length +
+    paymentTrips.length +
+    paymentTranches.length +
+    paymentAccommodations.length +
+    closingPurchases.length +
+    closingTrips.length +
+    manualAccountingTasks.length;
+
+  // Единый финансовый архив (оплаченные и завершённые закупки и командировки)
+  const archivePaidPurchaseStatuses = new Set([
+    'PAID',
+    'PAID_AND_ORDERED',
+    'POA_ISSUED',
+    'IN_TRANSIT',
+    'PARTIALLY_DELIVERED',
+    'RECEIVED_PENDING_DOCS',
+    'DELIVERED',
+    'AWAITING_ACT',
+    'COMPLETED',
+    'PAID_EXPENSE',
+  ]);
+  const archivePaidTripStatuses = new Set(['PAID', 'DOCS_SUBMITTED', 'COMPLETED']);
+
+  const nowDate = new Date();
+  const curMonthStart = new Date(nowDate.getFullYear(), nowDate.getMonth(), 1);
+  const prevMonthStart = new Date(nowDate.getFullYear(), nowDate.getMonth() - 1, 1);
+
+  const matchesArchivePeriod = (rawDate: any) => {
+    if (archivePeriod === 'all') return true;
+    const d = new Date(rawDate);
+    if (isNaN(d.getTime())) return false;
+    if (archivePeriod === 'current_month') return d >= curMonthStart;
+    if (archivePeriod === 'prev_month') return d >= prevMonthStart && d < curMonthStart;
+    return true;
+  };
+
+  const normalizedArchiveSearch = archiveSearch.trim().toLowerCase();
+  const archiveEntries = [
+    ...purchases
+      .filter((p) => archivePaidPurchaseStatuses.has(p.status))
+      .map((p) => ({
+        kind: 'PURCHASE' as const,
+        id: p.id,
+        sortDate: new Date(p.paidAt || p.deliveredAt || p.createdAt).getTime(),
+        displayDate: p.paidAt || p.createdAt,
+        title: p.title,
+        project: p.project?.name || 'Без проекта',
+        counterparty: p.supplierName || p.requester?.name || '-',
+        invoiceNumber: p.invoiceNumber || '',
+        employee: p.requester?.name || '',
+        amount: Number(p.amount) || 0,
+        status: p.status,
+        closingType: p.closingDocType === 'EDO' ? 'EDO' : p.closingDocType === 'PAPER_FROM_WAREHOUSE' ? 'PAPER' : 'OTHER',
+        raw: p,
+      })),
+    ...trips
+      .filter((t) => archivePaidTripStatuses.has(t.status))
+      .map((t) => ({
+        kind: 'TRIP' as const,
+        id: t.id,
+        sortDate: new Date(t.startDate || t.createdAt).getTime(),
+        displayDate: t.startDate || t.createdAt,
+        title: `${t.destination} — ${t.purpose || 'Командировка'}`,
+        project: t.project?.name || 'Без проекта',
+        counterparty: t.employee?.name || '-',
+        invoiceNumber: t.orderNumber || '',
+        employee: t.employee?.name || '',
+        amount: Number(t.totalBudget || t.budget) || 0,
+        status: t.status,
+        closingType: t.status === 'DOCS_SUBMITTED' || t.status === 'COMPLETED' ? 'PAPER' : 'OTHER',
+        raw: t,
+      })),
+  ]
+    .filter((entry) => {
+      if (archiveType !== 'ALL' && entry.kind !== archiveType) return false;
+      if (!matchesArchivePeriod(entry.displayDate)) return false;
+      if (archiveClosing === 'EDO' && entry.closingType !== 'EDO') return false;
+      if (archiveClosing === 'PAPER' && entry.closingType !== 'PAPER') return false;
+      if (!normalizedArchiveSearch) return true;
+      const hay = [
+        `#${entry.id}`,
+        String(entry.id),
+        entry.title,
+        entry.project,
+        entry.counterparty,
+        entry.invoiceNumber,
+        entry.employee,
+        String(entry.amount),
+      ]
+        .join(' ')
+        .toLowerCase();
+      return hay.includes(normalizedArchiveSearch);
+    })
+    .sort((a, b) => b.sortDate - a.sortDate);
+
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: '30px' }}>
+    <div style={{ display: 'flex', flexDirection: 'column', gap: '24px' }}>
       {isLoading && purchases.length === 0 && trips.length === 0 && <DbLoadingIndicator />}
       
       {/* 1. Модуль интеграции с 1С (Выгрузка расходов и закрытых продаж) */}
-      <div className="card">
-        <h2 className="card-title" style={{ marginBottom: '15px' }}>📊 Сводные реестры для 1С:Предприятие</h2>
-        
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: '20px' }}>
-          
-          {/* Расходы и закупки */}
-          <div style={{ background: 'rgba(255,255,255,0.03)', padding: '16px', borderRadius: '8px', border: '1px solid var(--border-color)', display: 'flex', flexDirection: 'column', justifyContent: 'space-between' }}>
-            <div>
-              <div style={{ fontWeight: 700, fontSize: '1rem', color: '#38bdf8', marginBottom: '6px' }}>🛒 Реестр расходов и закупок ТМЦ</div>
-              <p style={{ color: 'var(--text-muted)', fontSize: '0.85rem', margin: '0 0 14px 0' }}>
-                Включает все безналичные счета поставщиков и подотчетные чеки сотрудников с привязкой к проектам.
-              </p>
-            </div>
-            <button onClick={exportToExcel} className="btn-submit" style={{ margin: 0, padding: '10px 16px', background: '#10b981', color: '#fff', fontWeight: 600 }}>
-              📥 Скачать реестр расходов (Excel)
-            </button>
-          </div>
-
-          {/* Продажи оборудования и доверенности */}
-          <div style={{ background: 'rgba(255,255,255,0.03)', padding: '16px', borderRadius: '8px', border: '1px solid var(--border-color)', display: 'flex', flexDirection: 'column', justifyContent: 'space-between' }}>
-            <div>
-              <div style={{ fontWeight: 700, fontSize: '1rem', color: '#a78bfa', marginBottom: '6px' }}>💼 Продажи и доверенности (1С)</div>
-              <p style={{ color: 'var(--text-muted)', fontSize: '0.85rem', margin: '0 0 8px 0' }}>
-                Закрытые продажи со всеми реквизитами покупателей, номерами и датами доверенностей для проведения расходных накладных в 1С.
-              </p>
-              <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)', marginBottom: '14px' }}>
-                Всего закрыто отгрузок: <strong style={{ color: '#34d399' }}>{shippedSalesCount}</strong> | Общий оборот: <strong>{totalSalesRevenue.toLocaleString('ru-RU')} ₸</strong>
-              </div>
-            </div>
-            <button onClick={exportSalesToExcel} className="btn-submit" style={{ margin: 0, padding: '10px 16px', background: '#8b5cf6', color: '#fff', fontWeight: 600 }}>
-              📥 Скачать продажи и доверенности 1С (Excel)
-            </button>
-          </div>
-
-        </div>
-      </div>
-
-      {/* 2. Поручения и операционные задачи бухгалтерии */}
-      <div className="card">
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '15px', flexWrap: 'wrap', gap: '10px' }}>
+      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-2xl p-5 shadow-xs">
+        <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
           <div>
-            <h2 className="card-title" style={{ margin: 0 }}>📋 Поручения и операционные задачи бухгалтерии</h2>
-            <p style={{ color: 'var(--text-muted)', fontSize: '0.85rem', margin: '4px 0 0 0' }}>
-              Контроль задач бухгалтеров: сверки, первичка, доверенности, платежи и отчетность
+            <h2 className="text-base font-bold text-slate-900 dark:text-white m-0">
+              📊 Сводные реестры для 1С:Предприятие
+            </h2>
+            <p className="text-xs text-slate-600 dark:text-slate-400 mt-1 mb-0">
+              Единая книга Excel: Лист 1 «Закупки ТМЦ», Лист 2 «Командировочные», Лист 3 «Доверенности и отгрузки»
             </p>
           </div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-            <span style={{ 
-              padding: '4px 12px', 
-              borderRadius: '12px', 
-              background: accountingTasks.filter(t => t.status !== 'DONE').length > 0 ? '#3b82f620' : '#10b98120', 
-              color: accountingTasks.filter(t => t.status !== 'DONE').length > 0 ? '#60a5fa' : '#34d399',
-              fontSize: '0.85rem',
-              fontWeight: 600,
-              border: '1px solid currentColor'
-            }}>
-              {accountingTasks.filter(t => t.status !== 'DONE').length} в работе
-            </span>
-            {isChiefAccountant && (
+          <div className="flex flex-wrap items-center gap-2.5">
+            <select
+              value={exportPeriod}
+              onChange={(e) => setExportPeriod(e.target.value as any)}
+              className="min-h-[40px] px-3 py-2 rounded-lg bg-white dark:bg-slate-800 text-slate-900 dark:text-white border border-slate-300 dark:border-slate-600 text-xs font-semibold cursor-pointer"
+            >
+              <option value="current_month">Текущий месяц</option>
+              <option value="prev_month">Прошлый месяц</option>
+              <option value="all">Весь архив</option>
+            </select>
+            <button
+              type="button"
+              disabled={isExporting1c}
+              onClick={handleExport1cExcel}
+              className="inline-flex items-center justify-center gap-2 min-h-[40px] px-4 py-2 rounded-lg bg-white dark:bg-slate-800 text-slate-900 dark:text-white border border-slate-300 dark:border-slate-600 hover:bg-slate-50 dark:hover:bg-slate-700 text-xs font-semibold cursor-pointer disabled:opacity-60"
+            >
+              {isExporting1c ? (
+                <span className="inline-flex items-center gap-1.5"><InlineClockSpinner /> Формируем .xlsx...</span>
+              ) : (
+                '📊 Скачать сводный реестр для 1С (.xlsx)'
+              )}
+            </button>
+            {sales.length > 0 && (
               <button
-                onClick={() => {
-                  setTaskProjectId(projects[0]?.id || '');
-                  setTaskAssigneeId(accountants.find((a: any) => a.role === 'ACCOUNTANT')?.id || accountants[0]?.id || '');
-                  setIsTaskModalOpen(true);
-                }}
-                className="btn-submit"
-                style={{
-                  margin: 0,
-                  padding: '8px 16px',
-                  background: '#3b82f6',
-                  color: '#fff',
-                  fontWeight: 600,
-                  fontSize: '0.85rem',
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: '6px',
-                  border: 'none',
-                  borderRadius: '6px',
-                  cursor: 'pointer'
-                }}
+                type="button"
+                onClick={exportSalesToExcel}
+                className="inline-flex items-center justify-center gap-1.5 min-h-[40px] px-3.5 py-2 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-900 dark:text-slate-200 border border-slate-300 dark:border-slate-600 hover:bg-slate-200 dark:hover:bg-slate-700 text-xs font-semibold cursor-pointer"
+                title={`Закрыто отгрузок: ${shippedSalesCount}, оборот: ${totalSalesRevenue.toLocaleString('ru-RU')} ₸`}
               >
-                ➕ Поручить задачу бухгалтеру
+                💼 Продажи 1С ({shippedSalesCount})
               </button>
             )}
           </div>
         </div>
+      </div>
 
-        <div style={{ overflowX: 'auto' }}>
-          <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left', fontSize: '0.85rem' }}>
-            <thead>
-              <tr style={{ borderBottom: '1px solid var(--border-color)', color: 'var(--text-muted)' }}>
-                <th style={{ padding: '10px' }}>Задача / Детали</th>
-                <th style={{ padding: '10px' }}>Проект</th>
-                <th style={{ padding: '10px' }}>Исполнитель</th>
-                <th style={{ padding: '10px', textAlign: 'center' }}>Статус</th>
-                <th style={{ padding: '10px', textAlign: 'right' }}>Действия</th>
-              </tr>
-            </thead>
-            <tbody>
-              {accountingTasks.map(task => (
-                <tr key={task.id} style={{ borderBottom: '1px solid var(--border-color)' }}>
-                  <td style={{ padding: '10px' }}>
-                    <div style={{ fontWeight: 600, color: 'var(--text-main)' }}>{task.name}</div>
-                    {task.description && (
-                      <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginTop: '2px' }}>
-                        {task.description}
+      {/* 2. Переключатель вкладок Бухгалтерии */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap gap-2">
+          <button
+            type="button"
+            onClick={() => setAccountingSubTab('TASKS')}
+            className={`inline-flex items-center justify-center min-h-[40px] px-4 py-2 rounded-xl text-xs font-semibold border cursor-pointer transition-colors ${
+              accountingSubTab === 'TASKS'
+                ? 'bg-slate-900 dark:bg-white text-white dark:text-slate-900 border-slate-900 dark:border-white shadow-sm'
+                : 'bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-200 border-slate-300 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-700'
+            }`}
+          >
+            💳 Задачи бухгалтерии: Оплата и первичные документы ({totalDynamicTasksCount})
+          </button>
+          <button
+            type="button"
+            onClick={() => setAccountingSubTab('ARCHIVE')}
+            className={`inline-flex items-center justify-center min-h-[40px] px-4 py-2 rounded-xl text-xs font-semibold border cursor-pointer transition-colors ${
+              accountingSubTab === 'ARCHIVE'
+                ? 'bg-slate-900 dark:bg-white text-white dark:text-slate-900 border-slate-900 dark:border-white shadow-sm'
+                : 'bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-200 border-slate-300 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-700'
+            }`}
+          >
+            📚 Финансовый архив (Оплачено и закрыто) ({archiveEntries.length})
+          </button>
+        </div>
+
+        {isChiefAccountant && accountingSubTab === 'TASKS' && (
+          <button
+            type="button"
+            onClick={() => {
+              setTaskProjectId(projects[0]?.id || '');
+              setTaskAssigneeId(accountants.find((a: any) => a.role === 'ACCOUNTANT')?.id || accountants[0]?.id || '');
+              setIsTaskModalOpen(true);
+            }}
+            className="inline-flex items-center justify-center gap-1.5 min-h-[40px] px-3.5 py-2 rounded-xl bg-white dark:bg-slate-800 text-slate-900 dark:text-white border border-slate-300 dark:border-slate-600 hover:bg-slate-50 dark:hover:bg-slate-700 text-xs font-semibold cursor-pointer"
+          >
+            ➕ Поручить задачу бухгалтеру
+          </button>
+        )}
+      </div>
+
+      {/* ВКЛАДКА 1: ДИНАМИЧЕСКИЕ ЗАДАЧИ БУХГАЛТЕРИИ */}
+      {accountingSubTab === 'TASKS' && (
+        <div className="flex flex-col gap-5">
+          {/* Блок А: На оплату */}
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-2xl p-4 shadow-xs">
+            <div className="flex items-center justify-between gap-2 mb-3">
+              <h3 className="text-sm font-bold text-slate-900 dark:text-white m-0">
+                1. На оплату (утверждено директором)
+              </h3>
+              <span className="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-slate-100 dark:bg-slate-800 text-slate-900 dark:text-white border border-slate-300 dark:border-slate-600">
+                {paymentPurchases.length + paymentTrips.length + paymentTranches.length + paymentAccommodations.length}
+              </span>
+            </div>
+
+            {paymentPurchases.length + paymentTrips.length + paymentTranches.length + paymentAccommodations.length === 0 ? (
+              <div className="py-4 text-center text-xs text-slate-500 dark:text-slate-400">
+                Все утверждённые счета и командировки оплачены.
+              </div>
+            ) : (
+              <div className="flex flex-col gap-2.5">
+                {paymentPurchases.map((p) => {
+                  const pdfUrl = p.stampedFileUrl || p.invoiceFileUrl || p.fileUrl;
+                  const k = `acc_pay_pur_${p.id}`;
+                  return (
+                    <div
+                      key={k}
+                      onClick={() => onNavigateToPurchase?.(p.id)}
+                      className="flex flex-col md:flex-row md:items-center justify-between gap-3 p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 hover:border-slate-400 dark:hover:border-slate-500 cursor-pointer transition-colors"
+                    >
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-2 text-xs font-bold text-slate-900 dark:text-white">
+                          <span>🛒 Закупка #{p.id}: {p.title}</span>
+                          <span className="px-2 py-0.5 rounded bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-600 text-[11px] font-semibold">
+                            {p.isReimbursement ? 'Возмещение по чеку' : 'Счёт на оплату'}
+                          </span>
+                        </div>
+                        <div className="text-xs text-slate-600 dark:text-slate-300 mt-1">
+                          {p.project?.name || 'Без проекта'} · {p.supplierName || 'Поставщик не указан'}
+                          {p.invoiceNumber ? ` · Счёт №${p.invoiceNumber}` : ''} ·{' '}
+                          <strong className="text-slate-900 dark:text-white tabular-nums">{formatMoney(p.amount)}</strong>
+                        </div>
                       </div>
-                    )}
-                  </td>
-                  <td style={{ padding: '10px' }}>
-                    <span style={{ fontSize: '0.8rem', color: '#38bdf8' }}>{task.project?.name || 'Общий'}</span>
-                  </td>
-                  <td style={{ padding: '10px' }}>
-                    {task.assignees && task.assignees.length > 0 ? (
-                      <div>
-                        {task.assignees.map((a: any) => (
-                          <div key={a.id} style={{ fontWeight: 500 }}>
-                            👤 {a.name} <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>({a.title || (a.role === 'CHIEF_ACCOUNTANT' ? 'Главбух' : 'Бухгалтер')})</span>
-                          </div>
-                        ))}
+                      <div className="flex flex-wrap items-center gap-2 shrink-0" onClick={(e) => e.stopPropagation()}>
+                        {pdfUrl && (
+                          <button
+                            type="button"
+                            onClick={() => setPreviewFile({ url: formatTelegramOrFileUrl(pdfUrl), title: `📄 Счёт #${p.id}` })}
+                            className="inline-flex items-center justify-center min-h-[40px] px-3 py-1.5 rounded-lg bg-white dark:bg-slate-800 text-slate-900 dark:text-white border border-slate-300 dark:border-slate-600 text-xs font-semibold hover:bg-slate-100 dark:hover:bg-slate-700 cursor-pointer"
+                          >
+                            📄 PDF
+                          </button>
+                        )}
+                        {isChiefAccountant && (
+                          <button
+                            type="button"
+                            disabled={actionLoadingKey === k}
+                            onClick={() =>
+                              runQuickAction(
+                                k,
+                                '/api/purchases',
+                                { id: p.id, status: p.status === 'APPROVED_EXPENSE' ? 'PAID_EXPENSE' : 'PAID_AND_ORDERED' },
+                                `💳 Закупка #${p.id} отмечена как оплаченная`
+                              )
+                            }
+                            className="inline-flex items-center justify-center min-h-[40px] px-3.5 py-1.5 rounded-lg bg-slate-900 dark:bg-white text-white dark:text-slate-900 border border-slate-900 dark:border-white text-xs font-semibold hover:opacity-90 cursor-pointer disabled:opacity-60"
+                          >
+                            {actionLoadingKey === k ? <span className="inline-flex items-center gap-1.5"><InlineClockSpinner /> Подождите...</span> : '💳 Подтвердить оплату'}
+                          </button>
+                        )}
                       </div>
-                    ) : (
-                      <span style={{ color: 'var(--text-muted)', fontSize: '0.8rem' }}>Не назначен</span>
-                    )}
-                  </td>
-                  <td style={{ padding: '10px', textAlign: 'center' }}>
-                    {task.status === 'PENDING' && (
-                      <span style={{ padding: '3px 8px', borderRadius: '4px', fontSize: '11px', background: '#f59e0b20', color: '#fbbf24', border: '1px solid #f59e0b40' }}>
-                        Ожидает
-                      </span>
-                    )}
-                    {task.status === 'IN_PROGRESS' && (
-                      <span style={{ padding: '3px 8px', borderRadius: '4px', fontSize: '11px', background: '#3b82f620', color: '#60a5fa', border: '1px solid #3b82f640' }}>
-                        В работе
-                      </span>
-                    )}
-                    {task.status === 'DONE' && (
-                      <span style={{ padding: '3px 8px', borderRadius: '4px', fontSize: '11px', background: '#10b98120', color: '#34d399', border: '1px solid #10b98140' }}>
-                        Выполнено ✅
-                      </span>
-                    )}
-                    {task.status === 'BLOCKED' && (
-                      <span style={{ padding: '3px 8px', borderRadius: '4px', fontSize: '11px', background: '#ef444420', color: '#f87171', border: '1px solid #ef444440' }}>
-                        Блок ⚠️
-                      </span>
-                    )}
-                  </td>
-                  <td style={{ padding: '10px', textAlign: 'right' }}>
-                    <div style={{ display: 'flex', gap: '6px', justifyContent: 'flex-end', alignItems: 'center' }}>
-                      {task.status !== 'IN_PROGRESS' && task.status !== 'DONE' && (
+                    </div>
+                  );
+                })}
+
+                {paymentTrips.map((t) => {
+                  const k = `acc_pay_trip_${t.id}`;
+                  const sum = t.totalBudget > 0 ? t.totalBudget : t.budget || 0;
+                  return (
+                    <div
+                      key={k}
+                      onClick={() => onNavigateToTrip?.(t.id)}
+                      className="flex flex-col md:flex-row md:items-center justify-between gap-3 p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 hover:border-slate-400 dark:hover:border-slate-500 cursor-pointer transition-colors"
+                    >
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-2 text-xs font-bold text-slate-900 dark:text-white">
+                          <span>✈️ Командировка #{t.id}: {t.employee?.name || 'Сотрудник'} ({t.destination})</span>
+                          <span className="px-2 py-0.5 rounded bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-600 text-[11px] font-semibold">
+                            Документы готовы
+                          </span>
+                        </div>
+                        <div className="text-xs text-slate-600 dark:text-slate-300 mt-1">
+                          {t.project?.name || 'Без проекта'} · {formatDate(t.startDate)} – {formatDate(t.endDate)} ·{' '}
+                          <strong className="text-slate-900 dark:text-white tabular-nums">{formatMoney(sum)}</strong>
+                        </div>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2 shrink-0" onClick={(e) => e.stopPropagation()}>
+                        {t.requestPdfUrl && (
+                          <button
+                            type="button"
+                            onClick={() => setPreviewFile({ url: formatTelegramOrFileUrl(t.requestPdfUrl), title: `📄 Командировка #${t.id}` })}
+                            className="inline-flex items-center justify-center min-h-[40px] px-3 py-1.5 rounded-lg bg-white dark:bg-slate-800 text-slate-900 dark:text-white border border-slate-300 dark:border-slate-600 text-xs font-semibold hover:bg-slate-100 dark:hover:bg-slate-700 cursor-pointer"
+                          >
+                            📄 PDF
+                          </button>
+                        )}
+                        {isChiefAccountant && (
+                          <button
+                            type="button"
+                            disabled={actionLoadingKey === k}
+                            onClick={() =>
+                              runQuickAction(
+                                k,
+                                '/api/trips',
+                                { id: t.id, status: 'PAID' },
+                                `💳 Командировка #${t.id} отмечена как оплаченная`
+                              )
+                            }
+                            className="inline-flex items-center justify-center min-h-[40px] px-3.5 py-1.5 rounded-lg bg-slate-900 dark:bg-white text-white dark:text-slate-900 border border-slate-900 dark:border-white text-xs font-semibold hover:opacity-90 cursor-pointer disabled:opacity-60"
+                          >
+                            {actionLoadingKey === k ? <span className="inline-flex items-center gap-1.5"><InlineClockSpinner /> Подождите...</span> : '💳 Подтвердить оплату'}
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+
+                {paymentTranches.map((tr) => {
+                  const k = `acc_pay_tranche_${tr.id}`;
+                  return (
+                    <div
+                      key={k}
+                      onClick={() => onNavigateToTrip?.(tr.trip.id)}
+                      className="flex flex-col md:flex-row md:items-center justify-between gap-3 p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 hover:border-slate-400 dark:hover:border-slate-500 cursor-pointer transition-colors"
+                    >
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-2 text-xs font-bold text-slate-900 dark:text-white">
+                          <span>📆 Недельный транш #{tr.id} (Командировка #{tr.trip.id}: {tr.trip.destination})</span>
+                        </div>
+                        <div className="text-xs text-slate-600 dark:text-slate-300 mt-1">
+                          {tr.weekLabel} · {tr.requester?.name || tr.trip.employee?.name || ''} ·{' '}
+                          <strong className="text-slate-900 dark:text-white tabular-nums">{formatMoney(tr.totalAmount)}</strong>
+                        </div>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2 shrink-0" onClick={(e) => e.stopPropagation()}>
+                        {tr.pdfUrl && (
+                          <button
+                            type="button"
+                            onClick={() => setPreviewFile({ url: formatTelegramOrFileUrl(tr.pdfUrl), title: `📄 Транш #${tr.id}` })}
+                            className="inline-flex items-center justify-center min-h-[40px] px-3 py-1.5 rounded-lg bg-white dark:bg-slate-800 text-slate-900 dark:text-white border border-slate-300 dark:border-slate-600 text-xs font-semibold hover:bg-slate-100 dark:hover:bg-slate-700 cursor-pointer"
+                          >
+                            📄 PDF
+                          </button>
+                        )}
+                        {isChiefAccountant && (
+                          <button
+                            type="button"
+                            disabled={actionLoadingKey === k}
+                            onClick={() =>
+                              runQuickAction(
+                                k,
+                                '/api/trips/tranche',
+                                { id: tr.id, status: 'PAID' },
+                                `💳 Транш #${tr.id} оплачен`
+                              )
+                            }
+                            className="inline-flex items-center justify-center min-h-[40px] px-3.5 py-1.5 rounded-lg bg-slate-900 dark:bg-white text-white dark:text-slate-900 border border-slate-900 dark:border-white text-xs font-semibold hover:opacity-90 cursor-pointer disabled:opacity-60"
+                          >
+                            {actionLoadingKey === k ? <span className="inline-flex items-center gap-1.5"><InlineClockSpinner /> Подождите...</span> : '💳 Оплатить транш'}
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+
+                {paymentAccommodations.map((acc) => {
+                  const k = `acc_pay_accom_${acc.id}`;
+                  return (
+                    <div
+                      key={k}
+                      onClick={() => onNavigateToTrip?.(acc.trip.id)}
+                      className="flex flex-col md:flex-row md:items-center justify-between gap-3 p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 hover:border-slate-400 dark:hover:border-slate-500 cursor-pointer transition-colors"
+                    >
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-2 text-xs font-bold text-slate-900 dark:text-white">
+                          <span>🏨 Проживание по факту #{acc.id} (Командировка #{acc.trip.id}: {acc.trip.destination})</span>
+                        </div>
+                        <div className="text-xs text-slate-600 dark:text-slate-300 mt-1">
+                          {acc.employee?.name || acc.trip.employee?.name || ''} ·{' '}
+                          <strong className="text-slate-900 dark:text-white tabular-nums">{formatMoney(acc.amount)}</strong>
+                        </div>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2 shrink-0" onClick={(e) => e.stopPropagation()}>
+                        {(acc.receiptFileUrl || acc.closingReceiptUrl) && (
+                          <button
+                            type="button"
+                            onClick={() => setPreviewFile({ url: formatTelegramOrFileUrl(acc.receiptFileUrl || acc.closingReceiptUrl), title: `📄 Проживание #${acc.id}` })}
+                            className="inline-flex items-center justify-center min-h-[40px] px-3 py-1.5 rounded-lg bg-white dark:bg-slate-800 text-slate-900 dark:text-white border border-slate-300 dark:border-slate-600 text-xs font-semibold hover:bg-slate-100 dark:hover:bg-slate-700 cursor-pointer"
+                          >
+                            📄 PDF
+                          </button>
+                        )}
+                        {isChiefAccountant && (
+                          <button
+                            type="button"
+                            disabled={actionLoadingKey === k}
+                            onClick={() =>
+                              runQuickAction(
+                                k,
+                                '/api/trips/accommodation',
+                                { id: acc.id, status: 'PAID' },
+                                `💳 Проживание #${acc.id} оплачено`
+                              )
+                            }
+                            className="inline-flex items-center justify-center min-h-[40px] px-3.5 py-1.5 rounded-lg bg-slate-900 dark:bg-white text-white dark:text-slate-900 border border-slate-900 dark:border-white text-xs font-semibold hover:opacity-90 cursor-pointer disabled:opacity-60"
+                          >
+                            {actionLoadingKey === k ? <span className="inline-flex items-center gap-1.5"><InlineClockSpinner /> Подождите...</span> : '💳 Оплатить проживание'}
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
+          {/* Блок Б: На закрытие первичных документов */}
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-2xl p-4 shadow-xs">
+            <div className="flex items-center justify-between gap-2 mb-3">
+              <h3 className="text-sm font-bold text-slate-900 dark:text-white m-0">
+                2. На закрытие первичных документов (ЭДО / Бумага / Авансовые отчёты)
+              </h3>
+              <span className="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-slate-100 dark:bg-slate-800 text-slate-900 dark:text-white border border-slate-300 dark:border-slate-600">
+                {closingPurchases.length + closingTrips.length}
+              </span>
+            </div>
+
+            {closingPurchases.length + closingTrips.length === 0 ? (
+              <div className="py-4 text-center text-xs text-slate-500 dark:text-slate-400">
+                Нет заявок, ожидающих закрытия первичных документов.
+              </div>
+            ) : (
+              <div className="flex flex-col gap-2.5">
+                {closingPurchases.map((p) => {
+                  const pdfUrl = p.deliveryNoteUrl || p.stampedFileUrl || p.invoiceFileUrl || p.fileUrl;
+                  const kEdo = `acc_close_edo_${p.id}`;
+                  const kPaper = `acc_close_paper_${p.id}`;
+                  return (
+                    <div
+                      key={`close_pur_${p.id}`}
+                      onClick={() => onNavigateToPurchase?.(p.id)}
+                      className="flex flex-col md:flex-row md:items-center justify-between gap-3 p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 hover:border-slate-400 dark:hover:border-slate-500 cursor-pointer transition-colors"
+                    >
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-2 text-xs font-bold text-slate-900 dark:text-white">
+                          <span>📦 Закупка #{p.id}: {p.title}</span>
+                          <span className="px-2 py-0.5 rounded bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-600 text-[11px] font-semibold">
+                            Товар на складе — ждёт ЭДО / Бумагу
+                          </span>
+                        </div>
+                        <div className="text-xs text-slate-600 dark:text-slate-300 mt-1">
+                          {p.project?.name || 'Без проекта'} · {p.supplierName || 'Поставщик'} ·{' '}
+                          <strong className="text-slate-900 dark:text-white tabular-nums">{formatMoney(p.amount)}</strong>
+                        </div>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2 shrink-0" onClick={(e) => e.stopPropagation()}>
+                        {pdfUrl && (
+                          <button
+                            type="button"
+                            onClick={() => setPreviewFile({ url: formatTelegramOrFileUrl(pdfUrl), title: `📄 Документ #${p.id}` })}
+                            className="inline-flex items-center justify-center min-h-[40px] px-3 py-1.5 rounded-lg bg-white dark:bg-slate-800 text-slate-900 dark:text-white border border-slate-300 dark:border-slate-600 text-xs font-semibold hover:bg-slate-100 dark:hover:bg-slate-700 cursor-pointer"
+                          >
+                            📄 PDF
+                          </button>
+                        )}
                         <button
+                          type="button"
+                          disabled={actionLoadingKey === kEdo}
+                          onClick={() =>
+                            runQuickAction(
+                              kEdo,
+                              '/api/purchases',
+                              { id: p.id, action: 'CONFIRM_CLOSING_DOCS', closingDocType: 'EDO' },
+                              `💻 Закупка #${p.id} закрыта по ЭДО`
+                            )
+                          }
+                          className="inline-flex items-center justify-center min-h-[40px] px-3 py-1.5 rounded-lg bg-slate-900 dark:bg-white text-white dark:text-slate-900 border border-slate-900 dark:border-white text-xs font-semibold hover:opacity-90 cursor-pointer disabled:opacity-60"
+                        >
+                          {actionLoadingKey === kEdo ? <span className="inline-flex items-center gap-1.5"><InlineClockSpinner /> Подождите...</span> : '💻 По ЭДО'}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={actionLoadingKey === kPaper}
+                          onClick={() =>
+                            runQuickAction(
+                              kPaper,
+                              '/api/purchases',
+                              { id: p.id, action: 'CONFIRM_CLOSING_DOCS', closingDocType: 'PAPER_FROM_WAREHOUSE' },
+                              `📄 Закупка #${p.id}: бумажный оригинал подтверждён`
+                            )
+                          }
+                          className="inline-flex items-center justify-center min-h-[40px] px-3 py-1.5 rounded-lg bg-white dark:bg-slate-800 text-slate-900 dark:text-white border border-slate-300 dark:border-slate-600 text-xs font-semibold hover:bg-slate-100 dark:hover:bg-slate-700 cursor-pointer disabled:opacity-60"
+                        >
+                          {actionLoadingKey === kPaper ? <span className="inline-flex items-center gap-1.5"><InlineClockSpinner /> Подождите...</span> : '📄 Бумага получена'}
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+
+                {closingTrips.map((t) => {
+                  const k = `acc_close_trip_${t.id}`;
+                  const sum = t.totalBudget > 0 ? t.totalBudget : t.budget || 0;
+                  return (
+                    <div
+                      key={k}
+                      onClick={() => onNavigateToTrip?.(t.id)}
+                      className="flex flex-col md:flex-row md:items-center justify-between gap-3 p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 hover:border-slate-400 dark:hover:border-slate-500 cursor-pointer transition-colors"
+                    >
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-2 text-xs font-bold text-slate-900 dark:text-white">
+                          <span>✈️ Командировка #{t.id}: {t.employee?.name || 'Сотрудник'} ({t.destination})</span>
+                          <span className="px-2 py-0.5 rounded bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-600 text-[11px] font-semibold">
+                            Оплачено — ждёт авансовый отчёт
+                          </span>
+                        </div>
+                        <div className="text-xs text-slate-600 dark:text-slate-300 mt-1">
+                          {t.project?.name || 'Без проекта'} · {formatDate(t.startDate)} – {formatDate(t.endDate)} ·{' '}
+                          <strong className="text-slate-900 dark:text-white tabular-nums">{formatMoney(sum)}</strong>
+                        </div>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2 shrink-0" onClick={(e) => e.stopPropagation()}>
+                        {(t.advanceReportFileUrl || t.requestPdfUrl) && (
+                          <button
+                            type="button"
+                            onClick={() => setPreviewFile({ url: formatTelegramOrFileUrl(t.advanceReportFileUrl || t.requestPdfUrl), title: `📄 Командировка #${t.id}` })}
+                            className="inline-flex items-center justify-center min-h-[40px] px-3 py-1.5 rounded-lg bg-white dark:bg-slate-800 text-slate-900 dark:text-white border border-slate-300 dark:border-slate-600 text-xs font-semibold hover:bg-slate-100 dark:hover:bg-slate-700 cursor-pointer"
+                          >
+                            📄 PDF
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          disabled={actionLoadingKey === k}
+                          onClick={() =>
+                            runQuickAction(
+                              k,
+                              '/api/trips',
+                              { id: t.id, status: 'DOCS_SUBMITTED' },
+                              `📁 Командировка #${t.id}: авансовый отчёт закрыт`
+                            )
+                          }
+                          className="inline-flex items-center justify-center min-h-[40px] px-3.5 py-1.5 rounded-lg bg-slate-900 dark:bg-white text-white dark:text-slate-900 border border-slate-900 dark:border-white text-xs font-semibold hover:opacity-90 cursor-pointer disabled:opacity-60"
+                        >
+                          {actionLoadingKey === k ? <span className="inline-flex items-center gap-1.5"><InlineClockSpinner /> Подождите...</span> : '📁 Документы сданы'}
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
+          {/* Блок В: Ручные поручения бухгалтерии */}
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-2xl p-4 shadow-xs">
+            <div className="flex items-center justify-between gap-2 mb-3">
+              <h3 className="text-sm font-bold text-slate-900 dark:text-white m-0">
+                3. Ручные поручения бухгалтерии
+              </h3>
+              <span className="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-slate-100 dark:bg-slate-800 text-slate-900 dark:text-white border border-slate-300 dark:border-slate-600">
+                {manualAccountingTasks.length}
+              </span>
+            </div>
+
+            {manualAccountingTasks.length === 0 ? (
+              <div className="py-4 text-center text-xs text-slate-500 dark:text-slate-400">
+                Нет активных ручных поручений.
+              </div>
+            ) : (
+              <div className="flex flex-col gap-2.5">
+                {manualAccountingTasks.map((task) => (
+                  <div
+                    key={task.id}
+                    className="flex flex-col md:flex-row md:items-center justify-between gap-3 p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700"
+                  >
+                    <div className="min-w-0">
+                      <div className="text-xs font-bold text-slate-900 dark:text-white">{task.name}</div>
+                      {task.description && (
+                        <div className="text-xs text-slate-600 dark:text-slate-300 mt-1">{task.description}</div>
+                      )}
+                      <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">
+                        Проект: {task.project?.name || 'Общий'} · Исполнитель:{' '}
+                        {task.assignees?.map((a: any) => a.name).join(', ') || 'Не назначен'}
+                      </div>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2 shrink-0">
+                      {task.status !== 'IN_PROGRESS' && (
+                        <button
+                          type="button"
                           onClick={() => handleUpdateTaskStatus(task.id, 'IN_PROGRESS')}
-                          className="inline-btn"
-                          style={{ padding: '4px 8px', fontSize: '0.75rem', background: '#3b82f620', color: '#60a5fa' }}
-                          title="Взять задачу в работу"
+                          className="inline-flex items-center justify-center min-h-[40px] px-3 py-1.5 rounded-lg bg-white dark:bg-slate-800 text-slate-900 dark:text-white border border-slate-300 dark:border-slate-600 text-xs font-semibold hover:bg-slate-100 dark:hover:bg-slate-700 cursor-pointer"
                         >
                           ▶️ В работу
                         </button>
                       )}
-                      {task.status !== 'DONE' && (
-                        <button
-                          onClick={() => handleUpdateTaskStatus(task.id, 'DONE')}
-                          className="inline-btn"
-                          style={{ padding: '4px 8px', fontSize: '0.75rem', background: '#10b98120', color: '#34d399', fontWeight: 600 }}
-                          title="Отметить выполненной"
-                        >
-                          ✅ Готово
-                        </button>
-                      )}
+                      <button
+                        type="button"
+                        onClick={() => handleUpdateTaskStatus(task.id, 'DONE')}
+                        className="inline-flex items-center justify-center min-h-[40px] px-3 py-1.5 rounded-lg bg-slate-900 dark:bg-white text-white dark:text-slate-900 border border-slate-900 dark:border-white text-xs font-semibold hover:opacity-90 cursor-pointer"
+                      >
+                        ✅ Готово
+                      </button>
                       {isChiefAccountant && (
                         <button
+                          type="button"
                           onClick={() => handleDeleteTask(task.id)}
-                          className="inline-btn"
-                          style={{ padding: '4px 8px', fontSize: '0.75rem', background: 'rgba(239, 68, 68, 0.1)', color: '#ef4444' }}
-                          title="Удалить задачу"
+                          className="inline-flex items-center justify-center min-h-[40px] px-3 py-1.5 rounded-lg bg-white dark:bg-slate-800 text-red-600 dark:text-red-400 border border-slate-300 dark:border-slate-600 text-xs font-semibold hover:bg-red-50 dark:hover:bg-red-950/30 cursor-pointer"
                         >
                           🗑️
                         </button>
                       )}
                     </div>
-                  </td>
-                </tr>
-              ))}
-              {accountingTasks.length === 0 && (
-                <tr>
-                  <td colSpan={5} style={{ padding: '20px', textAlign: 'center', color: 'var(--text-muted)' }}>
-                    Нет активных поручений для бухгалтерии. Главный бухгалтер может создать задачу с помощью кнопки выше.
-                  </td>
-                </tr>
-              )}
-            </tbody>
-          </table>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
         </div>
-      </div>
+      )}
+
+      {/* ВКЛАДКА 2: ФИНАНСОВЫЙ АРХИВ (ОПЛАЧЕНО И ЗАКРЫТО) */}
+      {accountingSubTab === 'ARCHIVE' && (
+        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-2xl p-4 shadow-xs flex flex-col gap-4">
+          <div className="flex flex-col md:flex-row gap-2.5">
+            <input
+              type="text"
+              value={archiveSearch}
+              onChange={(e) => setArchiveSearch(e.target.value)}
+              placeholder="🔍 Поиск: поставщик, № счёта, проект, ФИО сотрудника, сумма, #ID..."
+              className="flex-1 min-h-[40px] px-3.5 py-2 rounded-xl bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white border border-slate-300 dark:border-slate-600 text-xs"
+            />
+            <select
+              value={archivePeriod}
+              onChange={(e) => setArchivePeriod(e.target.value as any)}
+              className="min-h-[40px] px-3 py-2 rounded-xl bg-white dark:bg-slate-800 text-slate-900 dark:text-white border border-slate-300 dark:border-slate-600 text-xs font-semibold"
+            >
+              <option value="all">Период: Весь период</option>
+              <option value="current_month">Период: Текущий месяц</option>
+              <option value="prev_month">Период: Прошлый месяц</option>
+            </select>
+            <select
+              value={archiveType}
+              onChange={(e) => setArchiveType(e.target.value as any)}
+              className="min-h-[40px] px-3 py-2 rounded-xl bg-white dark:bg-slate-800 text-slate-900 dark:text-white border border-slate-300 dark:border-slate-600 text-xs font-semibold"
+            >
+              <option value="ALL">Тип: Все</option>
+              <option value="PURCHASE">Закупки ТМЦ</option>
+              <option value="TRIP">Командировки</option>
+            </select>
+            <select
+              value={archiveClosing}
+              onChange={(e) => setArchiveClosing(e.target.value as any)}
+              className="min-h-[40px] px-3 py-2 rounded-xl bg-white dark:bg-slate-800 text-slate-900 dark:text-white border border-slate-300 dark:border-slate-600 text-xs font-semibold"
+            >
+              <option value="ALL">Первичка: Все</option>
+              <option value="EDO">ЭДО</option>
+              <option value="PAPER">Бумажный оригинал</option>
+            </select>
+          </div>
+
+          {archiveEntries.length === 0 ? (
+            <div className="py-8 text-center text-xs text-slate-500 dark:text-slate-400">
+              Записей по заданным фильтрам не найдено.
+            </div>
+          ) : (
+            <div className="flex flex-col gap-2.5">
+              {archiveEntries.map((entry) => {
+                const isPurchase = entry.kind === 'PURCHASE';
+                const docButtons: { label: string; url: string }[] = [];
+                if (isPurchase) {
+                  const p = entry.raw;
+                  if (p.stampedFileUrl || p.invoiceFileUrl) docButtons.push({ label: 'Счёт', url: p.stampedFileUrl || p.invoiceFileUrl });
+                  if (p.fileUrl) docButtons.push({ label: 'Заявка', url: p.fileUrl });
+                  if (p.deliveryNoteUrl || p.poaFileUrl) docButtons.push({ label: 'Накладная / Д-1', url: p.deliveryNoteUrl || p.poaFileUrl });
+                } else {
+                  const t = entry.raw;
+                  if (t.requestPdfUrl) docButtons.push({ label: 'Заявка / Приказ', url: t.requestPdfUrl });
+                  if (t.advanceReportFileUrl) docButtons.push({ label: 'Авансовый отчёт', url: t.advanceReportFileUrl });
+                }
+
+                return (
+                  <div
+                    key={`${entry.kind}_${entry.id}`}
+                    onClick={() => (isPurchase ? onNavigateToPurchase?.(entry.id) : onNavigateToTrip?.(entry.id))}
+                    className="flex flex-col md:flex-row md:items-center justify-between gap-3 p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 hover:border-slate-400 dark:hover:border-slate-500 cursor-pointer transition-colors"
+                  >
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-2 text-xs font-bold text-slate-900 dark:text-white">
+                        <span>{isPurchase ? `🛒 Закупка #${entry.id}` : `✈️ Командировка #${entry.id}`}: {entry.title}</span>
+                        <span className="px-2 py-0.5 rounded bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-600 text-[11px] font-semibold">
+                          {entry.closingType === 'EDO' ? '💻 ЭДО' : entry.closingType === 'PAPER' ? '📄 Бумага' : entry.status}
+                        </span>
+                      </div>
+                      <div className="text-xs text-slate-600 dark:text-slate-300 mt-1">
+                        {formatDate(entry.displayDate)} · {entry.project} · {entry.counterparty}
+                        {entry.invoiceNumber ? ` · №${entry.invoiceNumber}` : ''} ·{' '}
+                        <strong className="text-slate-900 dark:text-white tabular-nums">{formatMoney(entry.amount)}</strong>
+                      </div>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1.5 shrink-0" onClick={(e) => e.stopPropagation()}>
+                      {docButtons.map((btn, idx) => (
+                        <button
+                          key={idx}
+                          type="button"
+                          onClick={() => setPreviewFile({ url: formatTelegramOrFileUrl(btn.url), title: `📄 ${btn.label} (#${entry.id})` })}
+                          className="inline-flex items-center justify-center min-h-[36px] px-2.5 py-1 rounded-lg bg-white dark:bg-slate-800 text-slate-900 dark:text-white border border-slate-300 dark:border-slate-600 text-xs font-semibold hover:bg-slate-100 dark:hover:bg-slate-700 cursor-pointer"
+                        >
+                          📄 {btn.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
 
       {/* 3. Оформление доверенностей формы Д-1 на получение ТМЦ */}
       <div className="card">

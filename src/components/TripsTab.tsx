@@ -27,12 +27,13 @@ import {
 import { useToast } from './ToastProvider';
 import DbLoadingIndicator, { InlineClockSpinner } from './DbLoadingIndicator';
 
-export default function TripsTab({ currentUser, projects, users }: any) {
+export default function TripsTab({ currentUser, projects, users, highlightTripId }: any) {
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const { showToast } = useToast();
   const [trips, setTrips] = useState<any[]>([]);
   const [loadingKey, setLoadingKey] = useState<string | null>(null);
   const [confirmedKey, setConfirmedKey] = useState<string | null>(null);
+  const [activeHighlightTripId, setActiveHighlightTripId] = useState<number | null>(null);
 
   // Нормы суточных компании
   const [rates, setRates] = useState<TripRates>(DEFAULT_TRIP_RATES);
@@ -288,6 +289,30 @@ export default function TripsTab({ currentUser, projects, users }: any) {
   const [filterApprovedById, setFilterApprovedById] = useState<string>('ALL');
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [statusFilter, setStatusFilter] = useState<string>('ALL');
+
+  useEffect(() => {
+    if (highlightTripId) {
+      setStatusFilter('ALL');
+      setFilterProjectId('ALL');
+      setFilterEmployeeId('ALL');
+      setFilterApprovedById('ALL');
+      setSearchQuery('');
+      setActiveHighlightTripId(highlightTripId);
+      const scrollTimer = setTimeout(() => {
+        const el = document.getElementById(`trip-row-${highlightTripId}`);
+        if (el) {
+          el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        }
+      }, 250);
+      const clearTimer = setTimeout(() => {
+        setActiveHighlightTripId((prev) => (prev === highlightTripId ? null : prev));
+      }, 2250);
+      return () => {
+        clearTimeout(scrollTimer);
+        clearTimeout(clearTimer);
+      };
+    }
+  }, [highlightTripId, trips.length]);
   const [statusCounts, setStatusCounts] = useState<Record<string, number>>({});
   const [showMobileExtraFilters, setShowMobileExtraFilters] = useState<boolean>(false);
   const tripsListRef = useRef<HTMLDivElement>(null);
@@ -1614,6 +1639,8 @@ export default function TripsTab({ currentUser, projects, users }: any) {
             return (
               <div
                 key={t.id}
+                id={`trip-row-${t.id}`}
+                className={`transition-all ${activeHighlightTripId === t.id ? 'ring-2 ring-slate-900 dark:ring-white shadow-md' : ''}`}
                 style={{
                   padding: '14px 16px',
                   borderRadius: '10px',

@@ -21,18 +21,35 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
   const [loadingKey, setLoadingKey] = useState<string | null>(null);
   const [confirmedKey, setConfirmedKey] = useState<string | null>(null);
 
+  const [activeHighlightId, setActiveHighlightId] = useState<number | null>(null);
+
   useEffect(() => {
     if (highlightPurchaseId) {
       setStatusFilter('ALL');
       setDisciplineFilter('ALL');
       setProjectFilter('ALL');
+      setFilterProjectId('ALL');
+      setFilterEmployeeId('ALL');
+      setFilterApprovedById('ALL');
       setSearchQuery('');
-      setTimeout(() => {
-        const el = document.getElementById(`purchase-row-${highlightPurchaseId}`);
+      setActiveHighlightId(highlightPurchaseId);
+      const scrollTimer = setTimeout(() => {
+        const isMobile = typeof window !== 'undefined' && window.innerWidth < 768;
+        const el =
+          document.getElementById(isMobile ? `purchase-mobile-${highlightPurchaseId}` : `purchase-row-${highlightPurchaseId}`) ||
+          document.getElementById(`purchase-row-${highlightPurchaseId}`) ||
+          document.getElementById(`purchase-mobile-${highlightPurchaseId}`);
         if (el) {
           el.scrollIntoView({ behavior: 'smooth', block: 'center' });
         }
       }, 250);
+      const clearTimer = setTimeout(() => {
+        setActiveHighlightId((prev) => (prev === highlightPurchaseId ? null : prev));
+      }, 2250);
+      return () => {
+        clearTimeout(scrollTimer);
+        clearTimeout(clearTimer);
+      };
     }
   }, [highlightPurchaseId, purchases.length]);
 
@@ -3257,7 +3274,10 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
             return (
               <div
                 key={`mob-${p.id}`}
-                className="bg-white dark:bg-slate-800 rounded-2xl border border-slate-200/80 dark:border-slate-700 p-4 shadow-xs flex flex-col gap-2.5"
+                id={`purchase-mobile-${p.id}`}
+                className={`bg-white dark:bg-slate-800 rounded-2xl border border-slate-200/80 dark:border-slate-700 p-4 shadow-xs flex flex-col gap-2.5 transition-all ${
+                  activeHighlightId === p.id ? 'ring-2 ring-slate-900 dark:ring-white shadow-md' : ''
+                }`}
               >
                 <div className="flex items-center justify-between gap-2 flex-wrap">
                   <span className="text-xs text-slate-500 font-medium">
@@ -3326,10 +3346,9 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
                 <React.Fragment key={p.id}>
                 <tr
                   id={`purchase-row-${p.id}`}
+                  className={activeHighlightId === p.id ? 'ring-2 ring-slate-900 dark:ring-white bg-slate-100 dark:bg-slate-800/80 transition-all' : ''}
                   style={{
                     borderBottom: '1px solid var(--border-color)',
-                    background: highlightPurchaseId === p.id ? 'rgba(59, 130, 246, 0.14)' : undefined,
-                    outline: highlightPurchaseId === p.id ? '2px solid #3b82f6' : undefined,
                   }}
                 >
                   

@@ -88,6 +88,7 @@ export default function Home() {
   };
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [highlightPurchaseId, setHighlightPurchaseId] = useState<number | null>(null);
+  const [highlightTripId, setHighlightTripId] = useState<number | null>(null);
   const [estimateProject, setEstimateProject] = useState<{ id: number; name: string } | null>(null);
   const [helpModalOpen, setHelpModalOpen] = useState(false);
   const [theme, setTheme] = useState<'dark' | 'light'>('dark');
@@ -3277,7 +3278,7 @@ export default function Home() {
           )}
 
           {activeTab === 'trips' && (
-            <TripsTab currentUser={currentUser} projects={projects} users={users} />
+            <TripsTab currentUser={currentUser} projects={projects} users={users} highlightTripId={highlightTripId} />
           )}
 
           {activeTab === 'tools' && (
@@ -3285,7 +3286,20 @@ export default function Home() {
           )}
 
           {activeTab === 'accounting' && (
-            <AccountingTab currentUser={currentUser} projects={projects} users={users} />
+            <AccountingTab
+              currentUser={currentUser}
+              projects={projects}
+              users={users}
+              onNavigateToPurchase={(id: number) => {
+                setPurchasesInitialFilter(undefined);
+                setHighlightPurchaseId(id);
+                setActiveTab('purchases');
+              }}
+              onNavigateToTrip={(id: number) => {
+                setHighlightTripId(id);
+                setActiveTab('trips');
+              }}
+            />
           )}
 
           {activeTab === 'sales' && (

@@ -27,6 +27,12 @@ export async function GET(request: Request) {
           select: { id: true, name: true, role: true, title: true },
         },
         tasks: {
+          where: {
+            AND: [
+              { NOT: { name: { startsWith: '💳 Оплата счета:' } } },
+              { NOT: { name: { startsWith: '💳 Оплатить командировочные:' } } },
+            ],
+          },
           select: {
             id: true,
             projectId: true,

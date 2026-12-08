@@ -11,12 +11,17 @@ export async function GET(request: Request) {
   }
 
   try {
+    const notAutoPayment = [
+      { NOT: { name: { startsWith: '💳 Оплата счета:' } } },
+      { NOT: { name: { startsWith: '💳 Оплатить командировочные:' } } },
+    ];
     const taskWhere: any =
       user.role === 'ADMIN'
-        ? { status: { not: 'DONE' } }
+        ? { status: { not: 'DONE' }, AND: notAutoPayment }
         : {
             status: { not: 'DONE' },
             assignees: { some: { id: user.id } },
+            AND: notAutoPayment,
           };
 
     const activeTasksCount = await prisma.task.count({ where: taskWhere });

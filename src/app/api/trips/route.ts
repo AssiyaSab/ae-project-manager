@@ -1103,7 +1103,7 @@ export async function PATCH(request: Request) {
         }
 
         if (status === 'DOCS_READY' || status === 'APPROVED_FOR_PAYMENT' || status === 'APPROVED') {
-          // Создаем задачу Главному бухгалтеру «Оплатить командировочные»
+          // Уведомляем Главного бухгалтера в Telegram (без создания дубля в таблице Task)
           const chiefAccs = await prisma.user.findMany({
             where: {
               OR: [
@@ -1112,26 +1112,6 @@ export async function PATCH(request: Request) {
               ]
             }
           });
-          let targetProjectId = trip.projectId;
-          if (!targetProjectId) {
-            const firstProj = await prisma.project.findFirst({ select: { id: true } });
-            targetProjectId = firstProj?.id || null;
-          }
-          if (targetProjectId && chiefAccs.length > 0 && !existing.paymentTaskId) {
-            const createdTask = await prisma.task.create({
-              data: {
-                projectId: targetProjectId,
-                name: `💳 Оплатить командировочные: ${trip.employee?.name || ''} (${trip.destination})`,
-                description: `Командировка #${trip.id}: с ${formatDate(trip.startDate)} по ${formatDate(trip.endDate)}. Сумма к выплате: ${(trip.totalBudget || trip.budget).toLocaleString('ru-RU')} ₸.`,
-                status: 'IN_PROGRESS',
-                assignees: { connect: chiefAccs.map((c) => ({ id: c.id })) }
-              }
-            });
-            await prisma.businessTrip.update({
-              where: { id: trip.id },
-              data: { paymentTaskId: createdTask.id }
-            });
-          }
           for (const ca of chiefAccs) {
             if (ca.telegramId) {
               await sendTelegramMessage(
