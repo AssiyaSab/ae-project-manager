@@ -11,7 +11,7 @@ function isAsiyaAccount(u: any): boolean {
 
 import { validateAuth, createAuditLog, isChiefAccountantUser } from '@/lib/auth';
 import { sendTelegramMessage, notifyTelegramUsersParallel, archivePdfToTelegram } from '@/lib/telegram';
-import { createOrUpdateSupplyTask, completeSupplyTask, cancelSupplyTask, createOrUpdatePaymentTask, completePaymentTask, createOrUpdateWarehouseTask, completeWarehouseTask } from '@/lib/supply-tasks';
+import { createOrUpdateSupplyTask, completeSupplyTask, cancelSupplyTask, createOrUpdatePaymentTask, completePaymentTask, createOrUpdateWarehouseTask, completeWarehouseTask, closeLinkedPurchaseDeptTasks, deleteLinkedPurchaseTasks } from '@/lib/supply-tasks';
 import { reconcileProjectEstimate } from '@/lib/estimateReconcile';
 import { canApproveTripDepartment, resolveManagerDepartment, isAccountingRole, isWarehouseRole } from '@/lib/tripRules';
 import { parseMoney, formatMoney, formatDirectorSignature } from '@/lib/formatters';
@@ -1971,6 +1971,14 @@ export async function PATCH(request: Request) {
 
     // Telegram-уведомления по цепочке жизненного цикла
     try {
+      if (status && status !== currentPurchase.status && status !== 'PENDING_DEPARTMENT_HEAD') {
+        await closeLinkedPurchaseDeptTasks(updated.id);
+      }
+      if (status && ['COMPLETED', 'REJECTED'].includes(status)) {
+        await completeSupplyTask(updated.id);
+        await completeWarehouseTask(updated.id);
+      }
+
       if (status && status !== currentPurchase.status && !isAdminRollback) {
         // 1. Взято в работу снабжением -> Уведомляем Снабжение и создаем задачу
         if (status === 'IN_SUPPLY' || status === 'IN_PROCUREMENT' || (currentPurchase.status === 'PENDING_APPROVAL' && status === 'APPROVED')) {
@@ -2424,14 +2432,7 @@ export async function DELETE(request: Request) {
     }
 
     await cancelSupplyTask(existing.id);
-    await prisma.task.deleteMany({
-      where: {
-        OR: [
-          { description: { contains: `[PUR_DEPT_${existing.id}]` } },
-          { description: { contains: `[WH_PURCHASE_${existing.id}]` } },
-        ],
-      },
-    }).catch(() => {});
+    await deleteLinkedPurchaseTasks(existing);
 
     const urlsToCleanup: Array<string | null | undefined> = [
       existing.fileUrl,

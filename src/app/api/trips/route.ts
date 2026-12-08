@@ -6,6 +6,7 @@ export const dynamic = 'force-dynamic';
 
 import { validateAuth, validateApprover, createAuditLog, isChiefAccountantUser } from '@/lib/auth';
 import { calculateTripBudget, canApproveTripDepartment, getWeeklyInitialPeriod, canFinancialApprove, isAccountingRole, resolveManagerDepartment } from '@/lib/tripRules';
+import { closeLinkedTripTasks, deleteLinkedTripTasks } from '@/lib/supply-tasks';
 import { getTripRatesFromDb } from '@/lib/tripRulesServer';
 import { generateAndSaveTripRequestPdf } from '@/lib/bakedTripPdfs';
 import { deleteBlobsIfUnused } from '@/lib/blobCleanup';
@@ -1054,12 +1055,9 @@ export async function PATCH(request: Request) {
     if (
       status &&
       status !== existing.status &&
-      (existing.status === 'PENDING_DEPARTMENT_HEAD' || ['APPROVED_BY_DIRECTOR', 'DOCS_SUBMITTED', 'REJECTED'].includes(status))
+      (existing.status === 'PENDING_DEPARTMENT_HEAD' || ['PENDING_APPROVAL', 'APPROVED_BY_DIRECTOR', 'DOCS_READY', 'PAID', 'DOCS_SUBMITTED', 'COMPLETED', 'REJECTED'].includes(status))
     ) {
-      await prisma.task.updateMany({
-        where: { description: { contains: `[TRIP_DEPT_${trip.id}]` } },
-        data: { status: 'DONE' },
-      }).catch(() => {});
+      await closeLinkedTripTasks(trip.id);
     }
 
     // Обработка переходов статусов командировки: задачи и Telegram-уведомления
@@ -1202,17 +1200,7 @@ export async function DELETE(request: Request) {
       );
     }
 
-    if (existing.paymentTaskId) {
-      await prisma.task.delete({ where: { id: existing.paymentTaskId } }).catch(() => {});
-    }
-    await prisma.task.deleteMany({
-      where: {
-        OR: [
-          { description: { contains: `[TRIP_DEPT_${existing.id}]` } },
-          { name: { contains: `командировку #${existing.id}` } },
-        ],
-      },
-    }).catch(() => {});
+    await deleteLinkedTripTasks(existing.id, existing.paymentTaskId);
 
     const urlsToCleanup: Array<string | null | undefined> = [
       existing.advanceReportFileUrl,

@@ -316,3 +316,88 @@ export async function completePaymentTask(purchaseId: number) {
     console.error('Error completing payment task for purchase #' + purchaseId, error);
   }
 }
+
+export async function closeLinkedTripTasks(tripId: number) {
+  try {
+    await prisma.task.updateMany({
+      where: {
+        status: { not: 'DONE' },
+        OR: [
+          { description: { contains: `[TRIP_DEPT_${tripId}]` } },
+          { name: { contains: `командировку #${tripId}` } },
+          { description: { contains: `Командировка #${tripId}` } },
+          { name: { startsWith: `💳 Оплатить командировочные:` }, description: { contains: `#${tripId}` } },
+        ],
+      },
+      data: { status: 'DONE' },
+    });
+  } catch (error) {
+    console.error('Error closing linked trip tasks for #' + tripId, error);
+  }
+}
+
+export async function deleteLinkedTripTasks(tripId: number, paymentTaskId?: number | null) {
+  try {
+    if (paymentTaskId) {
+      await prisma.task.delete({ where: { id: paymentTaskId } }).catch(() => {});
+    }
+    await prisma.task.deleteMany({
+      where: {
+        OR: [
+          { description: { contains: `[TRIP_DEPT_${tripId}]` } },
+          { name: { contains: `командировку #${tripId}` } },
+          { description: { contains: `Командировка #${tripId}` } },
+          { name: { startsWith: `💳 Оплатить командировочные:` }, description: { contains: `#${tripId}` } },
+        ],
+      },
+    });
+  } catch (error) {
+    console.error('Error deleting linked trip tasks for #' + tripId, error);
+  }
+}
+
+export async function closeLinkedPurchaseDeptTasks(purchaseId: number) {
+  try {
+    await prisma.task.updateMany({
+      where: {
+        status: { not: 'DONE' },
+        OR: [
+          { description: { contains: `[PUR_DEPT_${purchaseId}]` } },
+          { name: { contains: `заявку #${purchaseId}` } },
+          { name: { contains: `возмещение #${purchaseId}` } },
+        ],
+      },
+      data: { status: 'DONE' },
+    });
+  } catch (error) {
+    console.error('Error closing linked purchase dept tasks for #' + purchaseId, error);
+  }
+}
+
+export async function deleteLinkedPurchaseTasks(purchase: {
+  id: number;
+  supplyTaskId?: number | null;
+  paymentTaskId?: number | null;
+}) {
+  try {
+    if (purchase.supplyTaskId) {
+      await prisma.task.delete({ where: { id: purchase.supplyTaskId } }).catch(() => {});
+    }
+    if (purchase.paymentTaskId) {
+      await prisma.task.delete({ where: { id: purchase.paymentTaskId } }).catch(() => {});
+    }
+    await prisma.task.deleteMany({
+      where: {
+        OR: [
+          { description: { contains: `[PUR_DEPT_${purchase.id}]` } },
+          { description: { contains: `[WH_PURCHASE_${purchase.id}]` } },
+          { description: { contains: `заявке #${purchase.id}` } },
+          { name: { contains: `заявку #${purchase.id}` } },
+          { name: { contains: `возмещение #${purchase.id}` } },
+        ],
+      },
+    });
+  } catch (error) {
+    console.error('Error deleting linked purchase tasks for #' + purchase.id, error);
+  }
+}

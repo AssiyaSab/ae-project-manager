@@ -2279,11 +2279,7 @@ export default function Home() {
                                   {group.items.map((task) => {
                                     const isTaskEditing = editingTaskId === task.id;
                                     const tDept = (task.department || 'GENERAL') as 'KIPIA' | 'ELECTRIC' | 'GENERAL';
-                                    const tDeptBadge = tDept === 'KIPIA'
-                                      ? { label: 'КИПиА', color: '#38bdf8', bg: 'rgba(14, 165, 233, 0.16)' }
-                                      : tDept === 'ELECTRIC'
-                                        ? { label: 'Электрика', color: '#fbbf24', bg: 'rgba(245, 158, 11, 0.16)' }
-                                        : { label: 'Общее', color: '#a78bfa', bg: 'rgba(139, 92, 246, 0.16)' };
+                                    const tDeptLabel = tDept === 'KIPIA' ? 'КИПиА' : tDept === 'ELECTRIC' ? 'Электрика' : 'Общее';
                                     return (
                                       <div key={task.id} className="task-item">
                                         {isTaskEditing ? (
@@ -2397,21 +2393,23 @@ export default function Home() {
                                             <div className="task-header">
                                               <span className="task-title" style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
                                                 {task.name}
-                                                <span style={{ fontSize: '0.68rem', padding: '1px 7px', borderRadius: '5px', background: tDeptBadge.bg, color: tDeptBadge.color, fontWeight: 700 }}>
-                                                  {tDeptBadge.label}
+                                                <span className="inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-bold bg-slate-200 text-slate-900 dark:bg-slate-700 dark:text-white border border-slate-300 dark:border-slate-600">
+                                                  {tDeptLabel}
                                                 </span>
                                                 {currentUser?.role === 'ADMIN' && (
                                                   <>
-                                                    <button 
+                                                    <button
+                                                      type="button"
                                                       onClick={() => startEditingTask(task)}
-                                                      style={{ background: 'transparent', border: 'none', cursor: 'pointer', fontSize: '0.8rem', opacity: 0.6 }}
+                                                      className="inline-flex items-center justify-center w-7 h-7 rounded-md bg-slate-100 dark:bg-slate-800 text-slate-900 dark:text-white border border-slate-300 dark:border-slate-600 hover:bg-slate-200 dark:hover:bg-slate-700 text-xs cursor-pointer"
                                                       title="Редактировать задачу"
                                                     >
                                                       ✏️
                                                     </button>
-                                                    <button 
+                                                    <button
+                                                      type="button"
                                                       onClick={() => handleDeleteTask(task.id)}
-                                                      style={{ background: 'transparent', border: 'none', cursor: 'pointer', fontSize: '0.8rem', opacity: 0.6 }}
+                                                      className="inline-flex items-center justify-center w-7 h-7 rounded-md bg-slate-100 dark:bg-slate-800 text-slate-900 dark:text-white border border-slate-300 dark:border-slate-600 hover:bg-red-50 dark:hover:bg-red-950/40 text-xs cursor-pointer"
                                                       title="Удалить задачу"
                                                     >
                                                       🗑️
