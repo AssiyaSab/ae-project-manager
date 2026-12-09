@@ -62,9 +62,13 @@ export async function POST(request: Request) {
       );
     }
 
+    const userNameClean = String((user as any).name || '').trim().toLowerCase();
     const isParticipant =
       trip.employeeId === user.id ||
-      trip.participants.some((p) => p.employeeId === user.id);
+      trip.participants.some((p) => p.employeeId === user.id) ||
+      (Boolean(userNameClean) &&
+        ((trip.employee?.name || '').trim().toLowerCase() === userNameClean ||
+          trip.participants.some((p) => (p.employee?.name || '').trim().toLowerCase() === userNameClean)));
     if (!isParticipant && !['ADMIN', 'MANAGER', 'ACCOUNTANT', 'CHIEF_ACCOUNTANT'].includes(user.role)) {
       return NextResponse.json({ error: 'Недостаточно прав для запроса доплаты к командировке' }, { status: 403 });
     }

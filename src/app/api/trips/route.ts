@@ -29,25 +29,36 @@ export async function GET(request: Request) {
 
     const canSeeAll = isAccountingRole(user);
     const resolvedDept = resolveManagerDepartment(user);
+    const userNameClean = String((user as any).name || '').trim();
+    const isDeptLead = user.role === 'MANAGER' || (resolvedDept === 'KIPIA' || resolvedDept === 'ELECTRIC') && canApproveTripDepartment(user as any, resolvedDept);
+
+    const participantSelfConditions: any[] = [
+      { employeeId: user.id },
+      { participants: { some: { employeeId: user.id } } },
+    ];
+    if (userNameClean) {
+      participantSelfConditions.push(
+        { employee: { name: { equals: userNameClean, mode: 'insensitive' } } },
+        { participants: { some: { employee: { name: { equals: userNameClean, mode: 'insensitive' } } } } }
+      );
+    }
+
     let accessWhere: any = undefined;
     if (!canSeeAll) {
-      if (user.role === 'MANAGER') {
+      if (isDeptLead) {
         if (resolvedDept === 'KIPIA' || resolvedDept === 'ELECTRIC') {
           accessWhere = {
             OR: [
               { department: resolvedDept },
               { project: { managerId: user.id } },
-              { employeeId: user.id },
-              { participants: { some: { employeeId: user.id } } },
+              ...participantSelfConditions,
             ],
           };
         }
+        // Если MANAGER / руководитель цеха не ограничен конкретным отделом (department === null / GENERAL) — видит все командировки
       } else {
         accessWhere = {
-          OR: [
-            { employeeId: user.id },
-            { participants: { some: { employeeId: user.id } } },
-          ],
+          OR: participantSelfConditions,
         };
       }
     }

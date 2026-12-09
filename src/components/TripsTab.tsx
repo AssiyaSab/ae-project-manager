@@ -299,6 +299,26 @@ export default function TripsTab({ currentUser, projects, users, highlightTripId
   const canManageTrips = isAccountingOrAdmin || currentUser?.role === 'MANAGER';
   const canGroupSelect = ['ADMIN', 'MANAGER'].includes(currentUser?.role || '');
 
+  const isCurrentUserTripParticipant = (t: any): boolean => {
+    if (!currentUser || !t) return false;
+    if (currentUser.id && currentUser.id !== 999 && t.employeeId === currentUser.id) return true;
+    if (
+      currentUser.id &&
+      currentUser.id !== 999 &&
+      Array.isArray(t.participants) &&
+      t.participants.some((pt: any) => pt.employeeId === currentUser.id)
+    ) {
+      return true;
+    }
+    const myName = String(currentUser.name || '').trim().toLowerCase();
+    if (!myName) return false;
+    if (String(t.employee?.name || '').trim().toLowerCase() === myName) return true;
+    return (
+      Array.isArray(t.participants) &&
+      t.participants.some((pt: any) => String(pt.employee?.name || '').trim().toLowerCase() === myName)
+    );
+  };
+
   const [page, setPage] = useState<number>(1);
   const [limit, setLimit] = useState<number>(() => {
     if (typeof window !== 'undefined') {
@@ -427,7 +447,7 @@ export default function TripsTab({ currentUser, projects, users, highlightTripId
       window.addEventListener('focus', onFocus);
       return () => window.removeEventListener('focus', onFocus);
     }
-  }, [pass, page, limit, filterProjectId, filterEmployeeId, filterApprovedById, statusFilter, searchQuery, showFullArchive]);
+  }, [pass, currentUser?.id, currentUser?.login, page, limit, filterProjectId, filterEmployeeId, filterApprovedById, statusFilter, searchQuery, showFullArchive]);
 
   useEffect(() => {
     if (currentUser?.id && currentUser.id > 0 && currentUser.id !== 999 && !tripEmployee) {
@@ -661,10 +681,13 @@ export default function TripsTab({ currentUser, projects, users, highlightTripId
 
     const allParts = getTripParticipantsList(t);
     const allIds = allParts.map((p) => p.employeeId);
+    const myName = String(currentUser?.name || '').trim().toLowerCase();
+    const selfPart =
+      allParts.find((p) => currentUser?.id && p.employeeId === currentUser.id) ||
+      (myName ? allParts.find((p) => String(p.name || '').trim().toLowerCase() === myName) : undefined);
     const isRegularParticipant =
       !['ADMIN', 'MANAGER', 'CHIEF_ACCOUNTANT', 'ACCOUNTANT', 'DIRECTOR'].includes(currentUser?.role || '') &&
-      currentUser?.id &&
-      allIds.includes(currentUser.id);
+      Boolean(selfPart);
 
     if (existingTranche) {
       const savedIds =
@@ -698,9 +721,9 @@ export default function TripsTab({ currentUser, projects, users, highlightTripId
       if (aMatch?.[1]) setTrancheAccomFileUrl(aMatch[1]);
       setTrancheWeekLabel(existingTranche.weekLabel || 'Доплата к командировке');
     } else {
-      if (allParts.length > 1 && isRegularParticipant) {
+      if (allParts.length > 1 && isRegularParticipant && selfPart) {
         setTrancheTargetScope('SINGLE');
-        setTrancheSelectedParticipantIds([currentUser.id]);
+        setTrancheSelectedParticipantIds([selfPart.employeeId]);
       } else {
         setTrancheTargetScope('GROUP');
         setTrancheSelectedParticipantIds(allIds);
@@ -2293,8 +2316,7 @@ export default function TripsTab({ currentUser, projects, users, highlightTripId
                     {['APPROVED_BY_DIRECTOR', 'DOCS_READY', 'APPROVED_FOR_PAYMENT', 'APPROVED', 'PAID'].includes(t.status) &&
                       (currentUser?.role === 'ADMIN' ||
                         currentUser?.role === 'MANAGER' ||
-                        currentUser?.id === t.employeeId ||
-                        (Array.isArray(t.participants) && t.participants.some((pt: any) => pt.employeeId === currentUser?.id))) && (
+                        isCurrentUserTripParticipant(t)) && (
                       <button
                         type="button"
                         onClick={() => openTrancheModal(t)}
