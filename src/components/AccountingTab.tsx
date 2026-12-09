@@ -857,10 +857,13 @@ export default function AccountingTab({
                     >
                       <div className="min-w-0">
                         <div className="flex flex-wrap items-center gap-2 text-xs font-bold text-slate-900 dark:text-white">
-                          <span>📆 Доплата к командировке #{tr.id} (Командировка #{tr.trip.id}: {tr.trip.destination})</span>
+                          <span>
+                            💵 Доплата к командировке #{tr.id}
+                            {tr.targetSummary ? ` (${tr.targetSummary})` : ''} · Командировка #{tr.trip.id}: {tr.trip.destination}
+                          </span>
                         </div>
                         <div className="text-xs text-slate-600 dark:text-slate-300 mt-1">
-                          {tr.weekLabel} · {tr.requester?.name || tr.trip.employee?.name || ''} ·{' '}
+                          {tr.weekLabel} · Инициатор: {tr.requester?.name || tr.trip.employee?.name || ''} ·{' '}
                           <strong className="text-slate-900 dark:text-white tabular-nums">{formatMoney(tr.totalAmount)}</strong>
                         </div>
                       </div>

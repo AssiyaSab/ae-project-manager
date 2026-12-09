@@ -149,6 +149,10 @@ export default function TripsTab({ currentUser, projects, users, highlightTripId
   const [isUploadingTrancheFile, setIsUploadingTrancheFile] = useState(false);
   const [trancheComment, setTrancheComment] = useState('');
   const [isSubmittingTranche, setIsSubmittingTranche] = useState(false);
+  const [trancheTargetScope, setTrancheTargetScope] = useState<'GROUP' | 'SINGLE' | 'CUSTOM'>('GROUP');
+  const [trancheSelectedParticipantIds, setTrancheSelectedParticipantIds] = useState<number[]>([]);
+  const [tranchePerPersonMode, setTranchePerPersonMode] = useState<boolean>(false);
+  const [expandedGroupDocsTripIds, setExpandedGroupDocsTripIds] = useState<Record<number, boolean>>({});
 
   // Модальное окно «Принять в работу» (Бухгалтерия: номера приказа/удостоверения + корректировка суточных/бюджета)
   const [inWorkTrip, setInWorkTrip] = useState<any>(null);
@@ -262,6 +266,22 @@ export default function TripsTab({ currentUser, projects, users, highlightTripId
     setTimeout(() => {
       handlePrintTripReq();
     }, 100);
+  };
+
+  const tripGroupPackPrintRef = useRef(null);
+  const [activeGroupPackTrips, setActiveGroupPackTrips] = useState<any[]>([]);
+  const handlePrintGroupPack = useReactToPrint({
+    contentRef: tripGroupPackPrintRef,
+    documentTitle: `Paket_Dokumentov_Komandirovka_${activeGroupPackTrips[0]?.id || ''}`,
+    pageStyle: printPageStyle,
+  });
+
+  const generateGroupPackPDF = (partTrips: any[]) => {
+    if (!partTrips || partTrips.length === 0) return;
+    setActiveGroupPackTrips(partTrips);
+    setTimeout(() => {
+      handlePrintGroupPack();
+    }, 150);
   };
 
   const pass = typeof window !== 'undefined' ? localStorage.getItem('ae_admin_password') : '';
@@ -617,13 +637,49 @@ export default function TripsTab({ currentUser, projects, users, highlightTripId
     }
   };
 
+  const getTripParticipantsList = (t: any): Array<{ employeeId: number; name: string }> => {
+    if (Array.isArray(t?.participants) && t.participants.length > 0) {
+      return t.participants.map((pt: any) => ({
+        employeeId: pt.employeeId,
+        name: pt.employee?.name || users.find((u: any) => u.id === pt.employeeId)?.name || `ID ${pt.employeeId}`,
+      }));
+    }
+    return [{
+      employeeId: t.employeeId,
+      name: t.employee?.name || users.find((u: any) => u.id === t.employeeId)?.name || `ID ${t.employeeId}`,
+    }];
+  };
+
   const openTrancheModal = (t: any, existingTranche?: any) => {
     setTrancheModalTrip(t);
     setEditingTrancheId(existingTranche?.id || null);
     setTrancheNewEndDate('');
     setTrancheTicketFileUrl('');
     setTrancheAccomFileUrl('');
+    setTranchePerPersonMode(false);
+
+    const allParts = getTripParticipantsList(t);
+    const allIds = allParts.map((p) => p.employeeId);
+    const isRegularParticipant =
+      !['ADMIN', 'MANAGER', 'CHIEF_ACCOUNTANT', 'ACCOUNTANT', 'DIRECTOR'].includes(currentUser?.role || '') &&
+      currentUser?.id &&
+      allIds.includes(currentUser.id);
+
     if (existingTranche) {
+      const savedIds =
+        Array.isArray(existingTranche.targetParticipantIds) && existingTranche.targetParticipantIds.length > 0
+          ? existingTranche.targetParticipantIds
+          : allIds;
+      const savedScope =
+        existingTranche.targetScope === 'SINGLE' || existingTranche.targetScope === 'CUSTOM' || existingTranche.targetScope === 'GROUP'
+          ? existingTranche.targetScope
+          : savedIds.length >= allIds.length
+            ? 'GROUP'
+            : savedIds.length === 1
+              ? 'SINGLE'
+              : 'CUSTOM';
+      setTrancheTargetScope(savedScope);
+      setTrancheSelectedParticipantIds(savedIds);
       setTrancheDays(String(existingTranche.daysCount ?? 0));
       setTrancheDailyAllowance(String(existingTranche.dailyAllowance ?? 0));
       setTrancheAccomCost(existingTranche.accommodationCost > 0 ? String(existingTranche.accommodationCost) : '');
@@ -631,6 +687,13 @@ export default function TripsTab({ currentUser, projects, users, highlightTripId
       setTrancheComment(existingTranche.comment || '');
       setTrancheWeekLabel(existingTranche.weekLabel || 'Доплата к командировке');
     } else {
+      if (allParts.length > 1 && isRegularParticipant) {
+        setTrancheTargetScope('SINGLE');
+        setTrancheSelectedParticipantIds([currentUser.id]);
+      } else {
+        setTrancheTargetScope('GROUP');
+        setTrancheSelectedParticipantIds(allIds);
+      }
       setTrancheDays('0');
       setTrancheDailyAllowance('0');
       setTrancheAccomCost('');
@@ -644,10 +707,17 @@ export default function TripsTab({ currentUser, projects, users, highlightTripId
     e.preventDefault();
     if (!trancheModalTrip || isSubmittingTranche || isUploadingTrancheFile) return;
 
+    const allParts = getTripParticipantsList(trancheModalTrip);
+    const selectedIds = trancheSelectedParticipantIds.length > 0
+      ? trancheSelectedParticipantIds
+      : allParts.map((p) => p.employeeId);
+    const selectedCount = Math.max(1, selectedIds.length);
+    const mult = tranchePerPersonMode ? selectedCount : 1;
+
     const numDays = Math.max(0, Number(trancheDays) || 0);
     const numDaily = Math.max(0, Number(trancheDailyAllowance) || 0);
-    const numAccom = Math.max(0, Number(trancheAccomCost) || 0);
-    const numOther = Math.max(0, Number(trancheOtherCost) || 0);
+    const numAccom = Math.round(Math.max(0, Number(trancheAccomCost) || 0) * mult * 100) / 100;
+    const numOther = Math.round(Math.max(0, Number(trancheOtherCost) || 0) * mult * 100) / 100;
     if (numDaily + numAccom + numOther <= 0) {
       showToast('Укажите сумму хотя бы по одному пункту доплаты', 'error');
       return;
@@ -664,6 +734,20 @@ export default function TripsTab({ currentUser, projects, users, highlightTripId
     }
     if (numAccom > 0) parts.push('Проживание (по факту)');
     const autoLabel = trancheWeekLabel.trim() || parts.join(' + ') || 'Доплата к командировке';
+
+    let targetSummary = '';
+    if (allParts.length <= 1) {
+      targetSummary = allParts[0]?.name || 'Сотрудник';
+    } else if (trancheTargetScope === 'GROUP' || selectedIds.length >= allParts.length) {
+      targetSummary = `Вся группа · ${allParts.length} чел.`;
+    } else {
+      const selectedNames = allParts
+        .filter((p) => selectedIds.includes(p.employeeId))
+        .map((p) => p.name);
+      targetSummary = selectedNames.length <= 2
+        ? selectedNames.join(', ')
+        : `${selectedNames.slice(0, 2).join(', ')} и ещё ${selectedNames.length - 2}`;
+    }
 
     const fileNotes = [
       trancheTicketFileUrl ? `Билет: ${trancheTicketFileUrl}` : '',
@@ -685,6 +769,9 @@ export default function TripsTab({ currentUser, projects, users, highlightTripId
           accommodationCost: numAccom,
           otherExpenses: numOther,
           comment: combinedComment || null,
+          targetScope: trancheTargetScope,
+          targetParticipantIds: selectedIds,
+          targetSummary,
         }),
       });
       const data = await res.json().catch(() => ({}));
@@ -1839,6 +1926,96 @@ export default function TripsTab({ currentUser, projects, users, highlightTripId
                           totalBudget: t.totalBudget || t.budget || 0,
                         }];
                     const isLegacyTripDocsReady = ['DOCS_READY', 'PAID', 'DOCS_SUBMITTED', 'APPROVED_FOR_PAYMENT', 'APPROVED', 'COMPLETED'].includes(t.status);
+
+                    const readyPartsData = rawParts
+                      .filter((pt: any) => pt.status === 'DOCS_READY' || (rawParts.length === 1 && isLegacyTripDocsReady && Boolean(pt.orderNumber || t.orderNumber)))
+                      .map((pt: any) => ({
+                        ...t,
+                        employee: pt.employee || t.employee,
+                        orderNumber: pt.orderNumber || t.orderNumber,
+                        certificateNumber: pt.certificateNumber || t.certificateNumber,
+                      }));
+
+                    if (rawParts.length > 2) {
+                      const isGroupExpanded = Boolean(expandedGroupDocsTripIds[t.id]);
+                      return (
+                        <div className="w-full flex flex-col gap-2">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setExpandedGroupDocsTripIds((prev) => ({ ...prev, [t.id]: !prev[t.id] }))
+                              }
+                              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-900 dark:text-white border border-slate-300 dark:border-slate-600 text-xs font-semibold cursor-pointer"
+                            >
+                              📁 Документы группы ({readyPartsData.length} прик., {readyPartsData.length} удост.) {isGroupExpanded ? '▴' : '▾'}
+                            </button>
+                            {readyPartsData.length > 0 && (
+                              <button
+                                type="button"
+                                onClick={() => generateGroupPackPDF(readyPartsData)}
+                                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 dark:bg-white dark:hover:bg-slate-200 text-white dark:text-slate-900 text-xs font-semibold cursor-pointer"
+                              >
+                                🖨️ Весь пакет (PDF)
+                              </button>
+                            )}
+                          </div>
+                          {isGroupExpanded && (
+                            <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 grid grid-cols-1 sm:grid-cols-2 gap-2">
+                              {rawParts.map((pt: any, pIdx: number) => {
+                                const isPartReady = pt.status === 'DOCS_READY';
+                                const partTripData = {
+                                  ...t,
+                                  employee: pt.employee || t.employee,
+                                  orderNumber: pt.orderNumber || t.orderNumber,
+                                  certificateNumber: pt.certificateNumber || t.certificateNumber,
+                                };
+                                const fullName = pt.employee?.name || users.find((u: any) => u.id === pt.employeeId)?.name || `Сотрудник #${pt.employeeId}`;
+                                return (
+                                  <div
+                                    key={pt.id || `grp-doc-${pIdx}`}
+                                    className="flex flex-wrap items-center justify-between gap-2 p-2 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs"
+                                  >
+                                    <span className="font-semibold text-slate-900 dark:text-white truncate">{fullName}</span>
+                                    <div className="flex items-center gap-1 shrink-0">
+                                      {isPartReady ? (
+                                        <>
+                                          <button
+                                            type="button"
+                                            onClick={() => generateTripPDF(partTripData)}
+                                            className="px-2 py-1 rounded bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 text-slate-900 dark:text-white border border-slate-300 dark:border-slate-600 text-[11px] font-semibold cursor-pointer"
+                                          >
+                                            📄 Приказ
+                                          </button>
+                                          <button
+                                            type="button"
+                                            onClick={() => generateTripCertificatePDF(partTripData)}
+                                            className="px-2 py-1 rounded bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 text-slate-900 dark:text-white border border-slate-300 dark:border-slate-600 text-[11px] font-semibold cursor-pointer"
+                                          >
+                                            📄 Удост.
+                                          </button>
+                                        </>
+                                      ) : isAccountingOrAdmin && ['APPROVED_BY_DIRECTOR', 'DOCS_READY'].includes(t.status) ? (
+                                        <button
+                                          type="button"
+                                          onClick={() => openInWorkModalForParticipant(t, pt, pIdx)}
+                                          className="px-2 py-1 rounded bg-slate-900 dark:bg-white text-white dark:text-slate-900 text-[11px] font-semibold cursor-pointer"
+                                        >
+                                          ⚙️ Принять в работу
+                                        </button>
+                                      ) : (
+                                        <span className="text-[11px] text-slate-500 dark:text-slate-400">Ожидает оформления</span>
+                                      )}
+                                    </div>
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    }
+
                     return rawParts.map((pt: any, pIdx: number) => {
                       const isPartReady =
                         pt.status === 'DOCS_READY' ||
@@ -2145,7 +2322,9 @@ export default function TripsTab({ currentUser, projects, users, highlightTripId
                         <div key={tr.id} className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 p-2.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs">
                           <div className="min-w-0">
                             <div className="font-semibold text-slate-900 dark:text-white">
-                              {tr.weekLabel}{tr.daysCount > 0 ? ` (${tr.daysCount} дн.)` : ''}
+                              Доплата #{tr.id}
+                              {tr.targetSummary ? ` (${tr.targetSummary})` : ''}: {tr.weekLabel}
+                              {tr.daysCount > 0 ? ` (${tr.daysCount} дн.)` : ''}
                               {canSeeTrancheSum && (
                                 <span className="ml-1.5 font-extrabold tabular-nums">— {formatMoney(tr.totalAmount || 0)}</span>
                               )}
@@ -3114,16 +3293,30 @@ export default function TripsTab({ currentUser, projects, users, highlightTripId
       })()}
 
       {trancheModalTrip && (() => {
-        const tPCount = Math.max(1, Array.isArray(trancheModalTrip.participants) && trancheModalTrip.participants.length > 0 ? trancheModalTrip.participants.length : 1);
+        const allParts = getTripParticipantsList(trancheModalTrip);
+        const selectedCount = Math.max(1, trancheSelectedParticipantIds.length || allParts.length);
         const tRate = Number(trancheModalTrip.dailyAllowanceRate) || rates.standardRate || 10000;
         const tNumDays = Math.max(0, Number(trancheDays) || 0);
-        const totalTopUp = (Number(trancheDailyAllowance) || 0) + (Number(trancheAccomCost) || 0) + (Number(trancheOtherCost) || 0);
+        const mult = tranchePerPersonMode ? selectedCount : 1;
+        const effOther = Math.round((Number(trancheOtherCost) || 0) * mult * 100) / 100;
+        const effAccom = Math.round((Number(trancheAccomCost) || 0) * mult * 100) / 100;
+        const totalTopUp = (Number(trancheDailyAllowance) || 0) + effAccom + effOther;
+
+        const applyParticipantSelection = (nextScope: 'GROUP' | 'SINGLE' | 'CUSTOM', nextIds: number[]) => {
+          setTrancheTargetScope(nextScope);
+          setTrancheSelectedParticipantIds(nextIds);
+          if (tNumDays > 0) {
+            const cnt = Math.max(1, nextIds.length);
+            setTrancheDailyAllowance(String(Math.round(tRate * tNumDays * cnt * 100) / 100));
+          }
+        };
+
         return (
           <div
             onClick={(e) => { if (e.target === e.currentTarget && !isSubmittingTranche) setTrancheModalTrip(null); }}
             className="fixed inset-0 z-[1000] bg-black/65 flex items-end md:items-center justify-center p-0 md:p-4"
           >
-            <div className="w-full md:max-w-[540px] max-h-[92dvh] overflow-y-auto bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 border border-slate-200 dark:border-slate-700 rounded-t-3xl md:rounded-2xl p-5 shadow-2xl">
+            <div className="w-full md:max-w-[560px] max-h-[92dvh] overflow-y-auto bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 border border-slate-200 dark:border-slate-700 rounded-t-3xl md:rounded-2xl p-5 shadow-2xl">
               <div className="flex justify-between items-start gap-2 mb-3">
                 <div>
                   <h3 className="m-0 text-base font-bold text-slate-900 dark:text-white">
@@ -3143,16 +3336,141 @@ export default function TripsTab({ currentUser, projects, users, highlightTripId
               </div>
 
               <form onSubmit={handleTrancheSubmit} className="flex flex-col gap-3">
+                {/* 0. Для кого запрашивается доплата (для групповых командировок >= 2 чел.) */}
+                {allParts.length >= 2 && (
+                  <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 flex flex-col gap-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-bold text-slate-900 dark:text-white">
+                        👥 Для кого запрашивается доплата
+                      </span>
+                      <span className="text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+                        Выбрано: {selectedCount} из {allParts.length} чел.
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => applyParticipantSelection('GROUP', allParts.map((p) => p.employeeId))}
+                        className={`px-2.5 py-2 rounded-lg text-xs font-semibold border cursor-pointer text-left ${
+                          trancheTargetScope === 'GROUP'
+                            ? 'bg-slate-900 dark:bg-white text-white dark:text-slate-900 border-slate-900 dark:border-white'
+                            : 'bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-200 border-slate-300 dark:border-slate-600 hover:bg-slate-100'
+                        }`}
+                      >
+                        👥 Вся группа ({allParts.length} чел.)
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const selfMatch = allParts.find((p) => p.employeeId === currentUser?.id);
+                          const defId = selfMatch ? selfMatch.employeeId : allParts[0].employeeId;
+                          applyParticipantSelection('SINGLE', [defId]);
+                        }}
+                        className={`px-2.5 py-2 rounded-lg text-xs font-semibold border cursor-pointer text-left ${
+                          trancheTargetScope === 'SINGLE'
+                            ? 'bg-slate-900 dark:bg-white text-white dark:text-slate-900 border-slate-900 dark:border-white'
+                            : 'bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-200 border-slate-300 dark:border-slate-600 hover:bg-slate-100'
+                        }`}
+                      >
+                        👤 Только я / Один
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const base = trancheSelectedParticipantIds.length > 0 ? trancheSelectedParticipantIds : [allParts[0].employeeId];
+                          applyParticipantSelection('CUSTOM', base);
+                        }}
+                        className={`px-2.5 py-2 rounded-lg text-xs font-semibold border cursor-pointer text-left ${
+                          trancheTargetScope === 'CUSTOM'
+                            ? 'bg-slate-900 dark:bg-white text-white dark:text-slate-900 border-slate-900 dark:border-white'
+                            : 'bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-200 border-slate-300 dark:border-slate-600 hover:bg-slate-100'
+                        }`}
+                      >
+                        ☑️ Выбрать людей
+                      </button>
+                    </div>
+
+                    {trancheTargetScope === 'SINGLE' && (
+                      <select
+                        className="form-input text-xs"
+                        value={trancheSelectedParticipantIds[0] || allParts[0].employeeId}
+                        onChange={(e) => applyParticipantSelection('SINGLE', [Number(e.target.value)])}
+                      >
+                        {allParts.map((p) => (
+                          <option key={p.employeeId} value={p.employeeId}>
+                            {p.name}{p.employeeId === currentUser?.id ? ' (Вы)' : ''}
+                          </option>
+                        ))}
+                      </select>
+                    )}
+
+                    {trancheTargetScope === 'CUSTOM' && (
+                      <div className="max-h-36 overflow-y-auto grid grid-cols-1 sm:grid-cols-2 gap-1.5 p-2 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700">
+                        {allParts.map((p) => {
+                          const checked = trancheSelectedParticipantIds.includes(p.employeeId);
+                          return (
+                            <label key={p.employeeId} className="flex items-center gap-2 text-xs text-slate-800 dark:text-slate-200 cursor-pointer py-0.5">
+                              <input
+                                type="checkbox"
+                                checked={checked}
+                                onChange={() => {
+                                  const next = checked
+                                    ? trancheSelectedParticipantIds.filter((id) => id !== p.employeeId)
+                                    : [...trancheSelectedParticipantIds, p.employeeId];
+                                  applyParticipantSelection('CUSTOM', next);
+                                }}
+                              />
+                              <span className="truncate">{p.name}</span>
+                            </label>
+                          );
+                        })}
+                      </div>
+                    )}
+
+                    {selectedCount > 1 && (
+                      <div className="flex items-center justify-between gap-2 pt-1 border-t border-slate-200 dark:border-slate-700 text-[11px]">
+                        <span className="text-slate-600 dark:text-slate-300">Расчёт билетов и жилья:</span>
+                        <div className="inline-flex rounded-lg border border-slate-300 dark:border-slate-600 overflow-hidden">
+                          <button
+                            type="button"
+                            onClick={() => setTranchePerPersonMode(false)}
+                            className={`px-2 py-1 text-[11px] font-semibold cursor-pointer ${
+                              !tranchePerPersonMode
+                                ? 'bg-slate-900 dark:bg-white text-white dark:text-slate-900'
+                                : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300'
+                            }`}
+                          >
+                            Общая сумма
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setTranchePerPersonMode(true)}
+                            className={`px-2 py-1 text-[11px] font-semibold cursor-pointer ${
+                              tranchePerPersonMode
+                                ? 'bg-slate-900 dark:bg-white text-white dark:text-slate-900'
+                                : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300'
+                            }`}
+                          >
+                            На 1 чел. (×{selectedCount})
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
+
                 {/* 1. Обратный билет / Проезд */}
                 <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 flex flex-col gap-2">
-                  <div className="text-xs font-bold text-slate-900 dark:text-white">1. 🎫 Обратный билет / Проезд</div>
+                  <div className="text-xs font-bold text-slate-900 dark:text-white">
+                    1. 🎫 Обратный билет / Проезд {tranchePerPersonMode && selectedCount > 1 ? `(на 1 чел.)` : ''}
+                  </div>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                     <input
                       className="form-input"
                       type="number"
                       step="0.01"
                       min="0"
-                      placeholder="Сумма (₸), напр. 25000"
+                      placeholder={tranchePerPersonMode && selectedCount > 1 ? 'Сумма на 1 чел. (₸)' : 'Сумма (₸), напр. 25000'}
                       value={trancheOtherCost}
                       onChange={(e) => setTrancheOtherCost(e.target.value)}
                     />
@@ -3177,6 +3495,11 @@ export default function TripsTab({ currentUser, projects, users, highlightTripId
                       className="text-xs text-slate-700 dark:text-slate-300 file:mr-2 file:py-1.5 file:px-2.5 file:rounded-lg file:border file:border-slate-300 dark:file:border-slate-600 file:bg-white dark:file:bg-slate-800 file:text-slate-900 dark:file:text-white file:text-xs file:font-semibold"
                     />
                   </div>
+                  {tranchePerPersonMode && selectedCount > 1 && Number(trancheOtherCost) > 0 && (
+                    <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                      Итого билеты: {(Number(trancheOtherCost) || 0).toLocaleString('ru-RU')} ₸ × {selectedCount} чел. = {effOther.toLocaleString('ru-RU')} ₸
+                    </div>
+                  )}
                   {trancheTicketFileUrl && <div className="text-[11px] font-semibold text-slate-700 dark:text-slate-300">✅ Файл билета/квитанции прикреплён</div>}
                 </div>
 
@@ -3200,7 +3523,7 @@ export default function TripsTab({ currentUser, projects, users, highlightTripId
                             const newEnd = new Date(val);
                             const diff = Math.max(0, Math.round((newEnd.getTime() - oldEnd.getTime()) / 86400000));
                             setTrancheDays(String(diff));
-                            setTrancheDailyAllowance(String(Math.round(tRate * diff * tPCount * 100) / 100));
+                            setTrancheDailyAllowance(String(Math.round(tRate * diff * selectedCount * 100) / 100));
                           }
                         }}
                       />
@@ -3216,7 +3539,7 @@ export default function TripsTab({ currentUser, projects, users, highlightTripId
                           const d = e.target.value;
                           setTrancheDays(d);
                           const numD = Math.max(0, Number(d) || 0);
-                          setTrancheDailyAllowance(String(Math.round(tRate * numD * tPCount * 100) / 100));
+                          setTrancheDailyAllowance(String(Math.round(tRate * numD * selectedCount * 100) / 100));
                         }}
                       />
                     </div>
@@ -3233,22 +3556,24 @@ export default function TripsTab({ currentUser, projects, users, highlightTripId
                     </div>
                   </div>
                   {tNumDays > 0 && (
-                    <div className="text-[11px] text-slate-500 dark:text-slate-400">
-                      Расчёт: {tNumDays} дн. × {tRate.toLocaleString('ru-RU')} ₸ × {tPCount} чел.
+                    <div className="text-[11px] text-slate-600 dark:text-slate-300 font-medium">
+                      Расчёт: {tNumDays} дн. × {tRate.toLocaleString('ru-RU')} ₸ × {selectedCount} чел. = {Math.round(tRate * tNumDays * selectedCount).toLocaleString('ru-RU')} ₸
                     </div>
                   )}
                 </div>
 
                 {/* 3. Проживание (по факту) */}
                 <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 flex flex-col gap-2">
-                  <div className="text-xs font-bold text-slate-900 dark:text-white">3. 🏠 Проживание (по факту)</div>
+                  <div className="text-xs font-bold text-slate-900 dark:text-white">
+                    3. 🏠 Проживание (по факту) {tranchePerPersonMode && selectedCount > 1 ? `(на 1 чел.)` : ''}
+                  </div>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                     <input
                       className="form-input"
                       type="number"
                       step="0.01"
                       min="0"
-                      placeholder="Сумма гостиницы / квартиры (₸)"
+                      placeholder={tranchePerPersonMode && selectedCount > 1 ? 'Сумма на 1 чел. (₸)' : 'Сумма гостиницы / квартиры (₸)'}
                       value={trancheAccomCost}
                       onChange={(e) => setTrancheAccomCost(e.target.value)}
                     />
@@ -3273,6 +3598,11 @@ export default function TripsTab({ currentUser, projects, users, highlightTripId
                       className="text-xs text-slate-700 dark:text-slate-300 file:mr-2 file:py-1.5 file:px-2.5 file:rounded-lg file:border file:border-slate-300 dark:file:border-slate-600 file:bg-white dark:file:bg-slate-800 file:text-slate-900 dark:file:text-white file:text-xs file:font-semibold"
                     />
                   </div>
+                  {tranchePerPersonMode && selectedCount > 1 && Number(trancheAccomCost) > 0 && (
+                    <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                      Итого жильё: {(Number(trancheAccomCost) || 0).toLocaleString('ru-RU')} ₸ × {selectedCount} чел. = {effAccom.toLocaleString('ru-RU')} ₸
+                    </div>
+                  )}
                   {trancheAccomFileUrl && <div className="text-[11px] font-semibold text-slate-700 dark:text-slate-300">✅ Счёт/чек гостиницы прикреплён</div>}
                 </div>
 
@@ -3592,6 +3922,18 @@ export default function TripsTab({ currentUser, projects, users, highlightTripId
         <PrintTripOrder ref={tripPrintRef} trip={activeTripForPrint} />
         <PrintTripCertificate ref={tripCertPrintRef} trip={activeTripForCertPrint} />
         <PrintTripRequest ref={tripRequestPrintRef} trip={activeTripForReqPrint} canSeeFinance={isAccountingOrAdmin} />
+        <div ref={tripGroupPackPrintRef}>
+          {activeGroupPackTrips.map((ptData: any, idx: number) => (
+            <React.Fragment key={`pack-${ptData.employee?.id || idx}`}>
+              <div style={{ pageBreakAfter: 'always' }}>
+                <PrintTripOrder trip={ptData} />
+              </div>
+              <div style={{ pageBreakAfter: idx < activeGroupPackTrips.length - 1 ? 'always' : 'auto' }}>
+                <PrintTripCertificate trip={ptData} />
+              </div>
+            </React.Fragment>
+          ))}
+        </div>
       </div>
     </div>
   );

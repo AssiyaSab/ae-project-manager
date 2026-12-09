@@ -38,6 +38,9 @@ export async function POST(request: Request) {
       accommodationCost,
       otherExpenses,
       comment,
+      targetScope,
+      targetParticipantIds,
+      targetSummary,
     } = body;
 
     if (!tripId) {
@@ -46,7 +49,7 @@ export async function POST(request: Request) {
 
     const trip = await prisma.businessTrip.findUnique({
       where: { id: Number(tripId) },
-      include: { participants: true, project: true, employee: true },
+      include: { participants: { include: { employee: { select: { id: true, name: true } } } }, project: true, employee: true },
     });
     if (!trip) {
       return NextResponse.json({ error: 'Командировка не найдена' }, { status: 404 });
@@ -76,6 +79,39 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: 'Общая сумма доплаты должна быть больше 0 ₸' }, { status: 400 });
     }
 
+    const rawParticipantIds: number[] = Array.isArray(targetParticipantIds)
+      ? Array.from(new Set(targetParticipantIds.map((x: any) => Number(x)).filter((n: number) => Number.isFinite(n) && n > 0)))
+      : [];
+    const allTripParticipantIds = trip.participants.length > 0
+      ? trip.participants.map((p) => p.employeeId)
+      : [trip.employeeId];
+    const resolvedParticipantIds = rawParticipantIds.length > 0 ? rawParticipantIds : allTripParticipantIds;
+    const resolvedScope =
+      targetScope === 'SINGLE' || targetScope === 'CUSTOM' || targetScope === 'GROUP'
+        ? targetScope
+        : resolvedParticipantIds.length >= allTripParticipantIds.length
+          ? 'GROUP'
+          : resolvedParticipantIds.length === 1
+            ? 'SINGLE'
+            : 'CUSTOM';
+
+    let resolvedSummary = targetSummary ? String(targetSummary).trim() : '';
+    if (!resolvedSummary) {
+      if (resolvedScope === 'GROUP' || resolvedParticipantIds.length >= allTripParticipantIds.length) {
+        resolvedSummary = allTripParticipantIds.length > 1
+          ? `Вся группа · ${allTripParticipantIds.length} чел.`
+          : (trip.employee?.name || 'Сотрудник');
+      } else {
+        const nameMap = new Map<number, string>();
+        if (trip.employee) nameMap.set(trip.employeeId, trip.employee.name);
+        for (const pt of trip.participants) {
+          if (pt.employee) nameMap.set(pt.employeeId, pt.employee.name);
+        }
+        const names = resolvedParticipantIds.map((id) => nameMap.get(id) || `#${id}`);
+        resolvedSummary = names.length <= 2 ? names.join(', ') : `${names.slice(0, 2).join(', ')} и ещё ${names.length - 2}`;
+      }
+    }
+
     const isDirectorAutoApprove = canFinancialApprove(user);
     const dirSig = isDirectorAutoApprove
       ? formatDirectorSignature((user as any).name, (user as any).title)
@@ -92,6 +128,9 @@ export async function POST(request: Request) {
         otherExpenses: numOther,
         totalAmount,
         comment: comment ? String(comment).trim() : null,
+        targetScope: resolvedScope,
+        targetParticipantIds: resolvedParticipantIds,
+        targetSummary: resolvedSummary,
         status: isDirectorAutoApprove ? 'APPROVED_BY_DIRECTOR' : 'PENDING_DIRECTOR',
         ...(isDirectorAutoApprove
           ? {
@@ -118,6 +157,7 @@ export async function POST(request: Request) {
         const msg =
           `💵✅ *Доплата к командировке #${tranche.id} (${dirSig}) передана в оплату!*\n\n` +
           `• *Командировка:* #${trip.id} (${trip.destination})\n` +
+          `• *Для кого:* ${resolvedSummary}\n` +
           `• *Назначение:* ${tranche.weekLabel}\n` +
           `• *Сумма к выплате:* *${totalAmount.toLocaleString('ru-RU')} ₸*\n` +
           (tranche.comment ? `• *Комментарий:* ${tranche.comment}\n` : '') +
@@ -138,6 +178,7 @@ export async function POST(request: Request) {
           `💵 *Запрос доплаты #${tranche.id} по командировке #${trip.id}*\n\n` +
           `• *Проект:* ${trip.project?.name || 'Не указан'}\n` +
           `• *Маршрут:* ${trip.destination}\n` +
+          `• *Для кого:* ${resolvedSummary}\n` +
           `• *Назначение:* ${tranche.weekLabel}\n` +
           `• *Инициатор:* ${tranche.requester?.name || (user as any).name || 'Сотрудник'}\n` +
           (numDaily > 0 ? `• *Доп. суточные (${numDays} дн.):* ${numDaily.toLocaleString('ru-RU')} ₸\n` : '') +
@@ -216,6 +257,10 @@ export async function PATCH(request: Request) {
         return NextResponse.json({ error: 'Общая сумма доплаты должна быть больше 0 ₸' }, { status: 400 });
       }
 
+      const nextParticipantIds: number[] | undefined = Array.isArray(body.targetParticipantIds)
+        ? Array.from(new Set<number>(body.targetParticipantIds.map((x: any) => Number(x)).filter((n: number) => Number.isFinite(n) && n > 0)))
+        : undefined;
+
       const updated = await prisma.tripWeeklyTranche.update({
         where: { id: tranche.id },
         data: {
@@ -226,6 +271,9 @@ export async function PATCH(request: Request) {
           otherExpenses: numOther,
           totalAmount,
           ...(body.comment !== undefined ? { comment: body.comment ? String(body.comment).trim() : null } : {}),
+          ...(body.targetScope !== undefined ? { targetScope: String(body.targetScope) } : {}),
+          ...(nextParticipantIds !== undefined ? { targetParticipantIds: nextParticipantIds } : {}),
+          ...(body.targetSummary !== undefined ? { targetSummary: body.targetSummary ? String(body.targetSummary).trim() : null } : {}),
         },
         include: { requester: { select: { id: true, name: true } } },
       });

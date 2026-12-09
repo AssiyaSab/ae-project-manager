@@ -75,9 +75,12 @@ export async function GET(request: Request) {
         where: dateFilter ? { startDate: dateFilter } : undefined,
         include: {
           project: { select: { name: true } },
-          employee: { select: { name: true, title: true } },
-          accommodationRequests: { select: { amount: true, status: true } },
-          weeklyTranches: { select: { totalAmount: true, status: true } },
+          employee: { select: { id: true, name: true, title: true } },
+          participants: {
+            include: { employee: { select: { id: true, name: true, title: true } } },
+          },
+          accommodationRequests: { select: { amount: true, status: true, employeeId: true } },
+          weeklyTranches: { select: { totalAmount: true, status: true, targetParticipantIds: true } },
         },
         orderBy: { startDate: 'desc' },
       }),
@@ -132,41 +135,89 @@ export async function GET(request: Request) {
     });
     XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(purchaseRows), 'Закупки ТМЦ');
 
-    // Лист 2: Командировочные
+    // Лист 2: Командировочные расходы (с распределением доплат по сотрудникам)
     let totalTripsSum = 0;
-    const tripRows = trips.map((t) => {
-      const accomPaid = (t.accommodationRequests || [])
-        .filter((a) => a.status !== 'REJECTED')
-        .reduce((s, a) => s + (Number(a.amount) || 0), 0);
-      const tranchesSum = (t.weeklyTranches || [])
-        .filter((tr) => tr.status !== 'REJECTED')
-        .reduce((s, tr) => s + (Number(tr.totalAmount) || 0), 0);
-      const total = (Number(t.totalBudget) || Number(t.budget) || 0) + accomPaid + tranchesSum;
-      totalTripsSum += total;
+    const tripRows: any[] = [];
+    for (const t of trips) {
+      const activeAccom = (t.accommodationRequests || []).filter((a) => a.status !== 'REJECTED');
+      const activeTranches = (t.weeklyTranches || []).filter((tr) => tr.status !== 'REJECTED');
       const reportStatus =
         t.status === 'DOCS_SUBMITTED'
           ? 'Авансовый отчёт сдан'
           : t.status === 'PAID'
           ? 'Оплачено (ожидает отчёт)'
           : t.status;
-      return {
-        '№ командировки': t.id,
-        'Проект': t.project?.name || 'Без проекта',
-        'Город': t.destination,
-        'Даты (с – по)': `${fmtDate(t.startDate)} – ${fmtDate(t.endDate)}`,
-        'Дней': t.daysCount,
-        'ФИО сотрудника': t.employee?.name || '-',
-        'Должность': t.employee?.title || '-',
-        '№ приказа': t.orderNumber || '-',
-        '№ удостоверения': t.certificateNumber || '-',
-        'Суточные (₸)': Number(t.dailyAllowanceTotal) || 0,
-        'Проезд (₸)': Number(t.transportCost) || 0,
-        'Проживание (основное + по факту) (₸)': (Number(t.accommodationCost) || 0) + accomPaid,
-        'Недельные транши (₸)': tranchesSum,
-        'Итого (₸)': total,
-        'Статус отчёта': reportStatus,
-      };
-    });
+
+      const parts = t.participants && t.participants.length > 0 ? t.participants : null;
+      if (parts && parts.length > 0) {
+        const allPartEmpIds = parts.map((pt) => pt.employeeId);
+        const pCount = parts.length;
+        const evenDaily = Math.round(((Number(t.dailyAllowanceTotal) || 0) / pCount) * 100) / 100;
+        const evenTrans = Math.round(((Number(t.transportCost) || 0) / pCount) * 100) / 100;
+        const evenAccom = Math.round(((Number(t.accommodationCost) || 0) / pCount) * 100) / 100;
+        const hasPerPart = parts.some(
+          (pt) => (Number(pt.dailyAllowanceTotal) || 0) + (Number(pt.transportCost) || 0) + (Number(pt.accommodationCost) || 0) > 0
+        );
+
+        for (const pt of parts) {
+          const daily = hasPerPart ? Number(pt.dailyAllowanceTotal) || 0 : evenDaily;
+          const trans = hasPerPart ? Number(pt.transportCost) || 0 : evenTrans;
+          const baseAccom = hasPerPart ? Number(pt.accommodationCost) || 0 : evenAccom;
+          const factAccom = activeAccom
+            .filter((a) => a.employeeId === pt.employeeId)
+            .reduce((s, a) => s + (Number(a.amount) || 0), 0);
+          const partTopUps = activeTranches.reduce((s, tr) => {
+            const targetIds =
+              Array.isArray(tr.targetParticipantIds) && tr.targetParticipantIds.length > 0
+                ? tr.targetParticipantIds
+                : allPartEmpIds;
+            if (!targetIds.includes(pt.employeeId)) return s;
+            return s + Math.round(((Number(tr.totalAmount) || 0) / targetIds.length) * 100) / 100;
+          }, 0);
+          const rowTotal = Math.round((daily + trans + baseAccom + factAccom + partTopUps) * 100) / 100;
+          totalTripsSum += rowTotal;
+          tripRows.push({
+            '№ командировки': t.id,
+            'Проект': t.project?.name || 'Без проекта',
+            'Город': t.destination,
+            'Даты (с – по)': `${fmtDate(t.startDate)} – ${fmtDate(t.endDate)}`,
+            'Дней': t.daysCount,
+            'ФИО сотрудника': pt.employee?.name || '-',
+            'Должность': pt.employee?.title || '-',
+            '№ приказа': pt.orderNumber || t.orderNumber || '-',
+            '№ удостоверения': pt.certificateNumber || t.certificateNumber || '-',
+            'Суточные (₸)': daily,
+            'Проезд (₸)': trans,
+            'Проживание (основное + по факту) (₸)': baseAccom + factAccom,
+            'Доплаты к командировке (₸)': partTopUps,
+            'Итого (₸)': rowTotal,
+            'Статус отчёта': reportStatus,
+          });
+        }
+      } else {
+        const accomPaid = activeAccom.reduce((s, a) => s + (Number(a.amount) || 0), 0);
+        const tranchesSum = activeTranches.reduce((s, tr) => s + (Number(tr.totalAmount) || 0), 0);
+        const total = (Number(t.totalBudget) || Number(t.budget) || 0) + accomPaid + tranchesSum;
+        totalTripsSum += total;
+        tripRows.push({
+          '№ командировки': t.id,
+          'Проект': t.project?.name || 'Без проекта',
+          'Город': t.destination,
+          'Даты (с – по)': `${fmtDate(t.startDate)} – ${fmtDate(t.endDate)}`,
+          'Дней': t.daysCount,
+          'ФИО сотрудника': t.employee?.name || '-',
+          'Должность': t.employee?.title || '-',
+          '№ приказа': t.orderNumber || '-',
+          '№ удостоверения': t.certificateNumber || '-',
+          'Суточные (₸)': Number(t.dailyAllowanceTotal) || 0,
+          'Проезд (₸)': Number(t.transportCost) || 0,
+          'Проживание (основное + по факту) (₸)': (Number(t.accommodationCost) || 0) + accomPaid,
+          'Доплаты к командировке (₸)': tranchesSum,
+          'Итого (₸)': total,
+          'Статус отчёта': reportStatus,
+        });
+      }
+    }
     tripRows.push({
       '№ командировки': '' as any,
       'Проект': '',
@@ -180,9 +231,9 @@ export async function GET(request: Request) {
       'Суточные (₸)': '' as any,
       'Проезд (₸)': '' as any,
       'Проживание (основное + по факту) (₸)': '' as any,
-      'Недельные транши (₸)': 'ИТОГО:' as any,
-      'Итого (₸)': totalTripsSum,
-      'Статус отчёта': `Всего: ${trips.length}`,
+      'Доплаты к командировке (₸)': 'ИТОГО:' as any,
+      'Итого (₸)': Math.round(totalTripsSum * 100) / 100,
+      'Статус отчёта': `Всего командировок: ${trips.length}`,
     });
     XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(tripRows), 'Командировочные');
 
