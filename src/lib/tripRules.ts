@@ -278,3 +278,76 @@ export function resolveManagerDepartment(user: any): 'KIPIA' | 'ELECTRIC' | null
   if (combined.includes('электрик') || combined.includes('энергет')) return 'ELECTRIC';
   return null;
 }
+
+export interface TripFinancialSummary {
+  baseDaily: number;
+  baseTransport: number;
+  baseAccommodation: number;
+  baseTotal: number;
+  paidTopUpsTotal: number;
+  unpaidTopUpsTotal: number;
+  activeTopUpsTotal: number;
+  paidFactAccomTotal: number;
+  unpaidFactAccomTotal: number;
+  activeFactAccomTotal: number;
+  grandTotal: number;
+}
+
+/**
+ * Единый расчёт финансов командировки без двойного суммирования доплат и проживания.
+ * При оплате доплаты (status === 'PAID') или проживания (status === 'PAID' | 'AWAITING_RECEIPT')
+ * их суммы уже прибавлены в BusinessTrip (dailyAllowanceTotal, transportCost, accommodationCost, totalBudget).
+ * Функция выделяет чистую базовую сумму заявки и прибавляет все активные (неотклонённые) доплаты ровно один раз.
+ */
+export function computeTripFinancials(t: any): TripFinancialSummary {
+  const activeTranches = Array.isArray(t?.weeklyTranches)
+    ? t.weeklyTranches.filter((tr: any) => tr.status !== 'REJECTED')
+    : [];
+  const paidTranches = activeTranches.filter((tr: any) => tr.status === 'PAID');
+  const unpaidTranches = activeTranches.filter((tr: any) => tr.status !== 'PAID');
+
+  const paidTrDaily = paidTranches.reduce((s: number, tr: any) => s + (Number(tr.dailyAllowance) || 0), 0);
+  const paidTrTrans = paidTranches.reduce((s: number, tr: any) => s + (Number(tr.otherExpenses) || 0), 0);
+  const paidTrAccom = paidTranches.reduce((s: number, tr: any) => s + (Number(tr.accommodationCost) || 0), 0);
+  const paidTopUpsTotal = paidTranches.reduce((s: number, tr: any) => s + (Number(tr.totalAmount) || 0), 0);
+  const unpaidTopUpsTotal = unpaidTranches.reduce((s: number, tr: any) => s + (Number(tr.totalAmount) || 0), 0);
+  const activeTopUpsTotal = Math.round((paidTopUpsTotal + unpaidTopUpsTotal) * 100) / 100;
+
+  const activeAccoms = Array.isArray(t?.accommodationRequests)
+    ? t.accommodationRequests.filter((a: any) => a.status !== 'REJECTED')
+    : [];
+  const paidAccoms = activeAccoms.filter((a: any) => ['PAID', 'AWAITING_RECEIPT'].includes(a.status));
+  const unpaidAccoms = activeAccoms.filter((a: any) => !['PAID', 'AWAITING_RECEIPT'].includes(a.status));
+
+  const paidFactAccomTotal = paidAccoms.reduce((s: number, a: any) => s + (Number(a.amount) || 0), 0);
+  const unpaidFactAccomTotal = unpaidAccoms.reduce((s: number, a: any) => s + (Number(a.amount) || 0), 0);
+  const activeFactAccomTotal = Math.round((paidFactAccomTotal + unpaidFactAccomTotal) * 100) / 100;
+
+  const storedTotal = Number(t?.totalBudget) > 0 ? Number(t.totalBudget) : (Number(t?.budget) || 0);
+
+  const baseDaily = Math.max(0, Math.round(((Number(t?.dailyAllowanceTotal) || 0) - paidTrDaily) * 100) / 100);
+  const baseTransport = Math.max(0, Math.round(((Number(t?.transportCost) || 0) - paidTrTrans) * 100) / 100);
+  const baseAccommodation = Math.max(
+    0,
+    Math.round(((Number(t?.accommodationCost) || 0) - paidTrAccom - paidFactAccomTotal) * 100) / 100
+  );
+  const baseTotal = Math.max(
+    0,
+    Math.round((storedTotal - paidTopUpsTotal - paidFactAccomTotal) * 100) / 100
+  );
+  const grandTotal = Math.round((baseTotal + activeTopUpsTotal + activeFactAccomTotal) * 100) / 100;
+
+  return {
+    baseDaily,
+    baseTransport,
+    baseAccommodation,
+    baseTotal,
+    paidTopUpsTotal,
+    unpaidTopUpsTotal,
+    activeTopUpsTotal,
+    paidFactAccomTotal,
+    unpaidFactAccomTotal,
+    activeFactAccomTotal,
+    grandTotal,
+  };
+}

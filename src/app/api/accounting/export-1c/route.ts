@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server';
 import * as XLSX from 'xlsx';
 import { prisma } from '@/lib/db';
 import { validateAuth, createAuditLog } from '@/lib/auth';
-import { isAccountingRole, isEligibleForPoa } from '@/lib/tripRules';
+import { computeTripFinancials, isAccountingRole, isEligibleForPoa } from '@/lib/tripRules';
 
 export const dynamic = 'force-dynamic';
 
@@ -80,7 +80,16 @@ export async function GET(request: Request) {
             include: { employee: { select: { id: true, name: true, title: true } } },
           },
           accommodationRequests: { select: { amount: true, status: true, employeeId: true } },
-          weeklyTranches: { select: { totalAmount: true, status: true, targetParticipantIds: true } },
+          weeklyTranches: {
+            select: {
+              dailyAllowance: true,
+              accommodationCost: true,
+              otherExpenses: true,
+              totalAmount: true,
+              status: true,
+              targetParticipantIds: true,
+            },
+          },
         },
         orderBy: { startDate: 'desc' },
       }),
@@ -139,6 +148,7 @@ export async function GET(request: Request) {
     let totalTripsSum = 0;
     const tripRows: any[] = [];
     for (const t of trips) {
+      const fin = computeTripFinancials(t);
       const activeAccom = (t.accommodationRequests || []).filter((a) => a.status !== 'REJECTED');
       const activeTranches = (t.weeklyTranches || []).filter((tr) => tr.status !== 'REJECTED');
       const reportStatus =
@@ -152,9 +162,9 @@ export async function GET(request: Request) {
       if (parts && parts.length > 0) {
         const allPartEmpIds = parts.map((pt) => pt.employeeId);
         const pCount = parts.length;
-        const evenDaily = Math.round(((Number(t.dailyAllowanceTotal) || 0) / pCount) * 100) / 100;
-        const evenTrans = Math.round(((Number(t.transportCost) || 0) / pCount) * 100) / 100;
-        const evenAccom = Math.round(((Number(t.accommodationCost) || 0) / pCount) * 100) / 100;
+        const evenDaily = Math.round((fin.baseDaily / pCount) * 100) / 100;
+        const evenTrans = Math.round((fin.baseTransport / pCount) * 100) / 100;
+        const evenAccom = Math.round((fin.baseAccommodation / pCount) * 100) / 100;
         const hasPerPart = parts.some(
           (pt) => (Number(pt.dailyAllowanceTotal) || 0) + (Number(pt.transportCost) || 0) + (Number(pt.accommodationCost) || 0) > 0
         );
@@ -195,10 +205,7 @@ export async function GET(request: Request) {
           });
         }
       } else {
-        const accomPaid = activeAccom.reduce((s, a) => s + (Number(a.amount) || 0), 0);
-        const tranchesSum = activeTranches.reduce((s, tr) => s + (Number(tr.totalAmount) || 0), 0);
-        const total = (Number(t.totalBudget) || Number(t.budget) || 0) + accomPaid + tranchesSum;
-        totalTripsSum += total;
+        totalTripsSum += fin.grandTotal;
         tripRows.push({
           '№ командировки': t.id,
           'Проект': t.project?.name || 'Без проекта',
@@ -209,11 +216,11 @@ export async function GET(request: Request) {
           'Должность': t.employee?.title || '-',
           '№ приказа': t.orderNumber || '-',
           '№ удостоверения': t.certificateNumber || '-',
-          'Суточные (₸)': Number(t.dailyAllowanceTotal) || 0,
-          'Проезд (₸)': Number(t.transportCost) || 0,
-          'Проживание (основное + по факту) (₸)': (Number(t.accommodationCost) || 0) + accomPaid,
-          'Доплаты к командировке (₸)': tranchesSum,
-          'Итого (₸)': total,
+          'Суточные (₸)': fin.baseDaily,
+          'Проезд (₸)': fin.baseTransport,
+          'Проживание (основное + по факту) (₸)': fin.baseAccommodation + fin.activeFactAccomTotal,
+          'Доплаты к командировке (₸)': fin.activeTopUpsTotal,
+          'Итого (₸)': fin.grandTotal,
           'Статус отчёта': reportStatus,
         });
       }

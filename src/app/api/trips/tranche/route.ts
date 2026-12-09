@@ -277,6 +277,24 @@ export async function PATCH(request: Request) {
         },
         include: { requester: { select: { id: true, name: true } } },
       });
+      if (tranche.status === 'PAID' && tranche.trip) {
+        const dDelta = numDaily - (Number(tranche.dailyAllowance) || 0);
+        const aDelta = numAccom - (Number(tranche.accommodationCost) || 0);
+        const oDelta = numOther - (Number(tranche.otherExpenses) || 0);
+        const tDelta = totalAmount - (Number(tranche.totalAmount) || 0);
+        const curTot = Number(tranche.trip.totalBudget) || Number(tranche.trip.budget) || 0;
+        const nextTot = Math.max(0, Math.round((curTot + tDelta) * 100) / 100);
+        await prisma.businessTrip.update({
+          where: { id: tranche.tripId },
+          data: {
+            dailyAllowanceTotal: Math.max(0, Math.round(((Number(tranche.trip.dailyAllowanceTotal) || 0) + dDelta) * 100) / 100),
+            accommodationCost: Math.max(0, Math.round(((Number(tranche.trip.accommodationCost) || 0) + aDelta) * 100) / 100),
+            transportCost: Math.max(0, Math.round(((Number(tranche.trip.transportCost) || 0) + oDelta) * 100) / 100),
+            totalBudget: nextTot,
+            budget: nextTot,
+          },
+        });
+      }
       await createAuditLog(user.id || null, 'EDIT_TRIP_TRANCHE', `Изменена доплата #${tranche.id} (${totalAmount} ₸)`);
       const bakedUrl = await generateAndSaveTranchePdf(tranche.id).catch(() => null);
       return NextResponse.json({ ...updated, ...(bakedUrl ? { pdfUrl: bakedUrl } : {}) });
@@ -420,7 +438,7 @@ export async function DELETE(request: Request) {
 
     const existing = await prisma.tripWeeklyTranche.findUnique({
       where: { id },
-      include: { trip: { select: { id: true, employeeId: true } } },
+      include: { trip: true },
     });
     if (!existing) {
       return NextResponse.json({ error: 'Недельный транш не найден' }, { status: 404 });
@@ -440,6 +458,20 @@ export async function DELETE(request: Request) {
     }
 
     await prisma.tripWeeklyTranche.delete({ where: { id: existing.id } });
+    if (existing.status === 'PAID' && existing.trip) {
+      const curTot = Number(existing.trip.totalBudget) || Number(existing.trip.budget) || 0;
+      const nextTot = Math.max(0, Math.round((curTot - (Number(existing.totalAmount) || 0)) * 100) / 100);
+      await prisma.businessTrip.update({
+        where: { id: existing.tripId },
+        data: {
+          dailyAllowanceTotal: Math.max(0, Math.round(((Number(existing.trip.dailyAllowanceTotal) || 0) - (Number(existing.dailyAllowance) || 0)) * 100) / 100),
+          accommodationCost: Math.max(0, Math.round(((Number(existing.trip.accommodationCost) || 0) - (Number(existing.accommodationCost) || 0)) * 100) / 100),
+          transportCost: Math.max(0, Math.round(((Number(existing.trip.transportCost) || 0) - (Number(existing.otherExpenses) || 0)) * 100) / 100),
+          totalBudget: nextTot,
+          budget: nextTot,
+        },
+      });
+    }
     await deleteBlobIfUnused(existing.pdfUrl, null);
     await createAuditLog(
       user.id || null,

@@ -19,6 +19,7 @@ import {
   calculateTripBudget,
   canApproveTripDepartment,
   canFinancialApprove,
+  computeTripFinancials,
   isAccountingRole,
   isChiefAccountingRole,
   getWeeklyInitialPeriod,
@@ -1172,11 +1173,11 @@ export default function TripsTab({ currentUser, projects, users, highlightTripId
     }
   };
 
-  const formatBreakdown = (t: any) => {
+  const formatBreakdown = (t: any, fin = computeTripFinancials(t)) => {
     const days = t.daysCount || 1;
-    const dailyTotal = t.dailyAllowanceTotal || 0;
-    const tr = t.transportCost || 0;
-    const acc = t.accommodationCost || 0;
+    const dailyTotal = fin.baseDaily;
+    const tr = fin.baseTransport;
+    const acc = fin.baseAccommodation;
     if (dailyTotal === 0 && tr === 0 && acc === 0) return 'По тарифу / архив';
     const parts: string[] = [`Суточные ${days} дн. (${formatMoney(dailyTotal)})`];
     if (tr > 0) parts.push(`проезд ${formatMoney(tr)}`);
@@ -1806,8 +1807,8 @@ export default function TripsTab({ currentUser, projects, users, highlightTripId
         {/* УНИФИЦИРОВАННЫЕ КАРТОЧКИ КОМАНДИРОВОК (как в разделе Закупки ТМЦ) */}
         <div ref={tripsListRef} className="scroll-mt-4" style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
           {trips.map((t) => {
-            const displayBudget = t.totalBudget > 0 ? t.totalBudget : t.budget || 0;
-            const breakdown = formatBreakdown(t);
+            const fin = computeTripFinancials(t);
+            const breakdown = formatBreakdown(t, fin);
             const deptLabel = t.department === 'KIPIA' ? 'КИПиА' : t.department === 'ELECTRIC' ? 'Электрика' : 'Общие';
             const badgeMap: Record<string, { label: string; dot: string }> = {
               PENDING_DEPARTMENT_HEAD: { label: `1. Ожидает рук. (${deptLabel})`, dot: '#eab308' },
@@ -1840,13 +1841,9 @@ export default function TripsTab({ currentUser, projects, users, highlightTripId
               { label: 'Документы сданы', done: ['DOCS_SUBMITTED', 'COMPLETED'].includes(t.status) },
             ];
 
-            const topUpsSum = Array.isArray(t.weeklyTranches)
-              ? t.weeklyTranches.filter((tr: any) => tr.status !== 'REJECTED').reduce((s: number, tr: any) => s + (Number(tr.totalAmount) || 0), 0)
-              : 0;
-            const accomSum = Array.isArray(t.accommodationRequests)
-              ? t.accommodationRequests.filter((a: any) => a.status !== 'REJECTED').reduce((s: number, a: any) => s + (Number(a.amount) || 0), 0)
-              : 0;
-            const grandTotalBudget = Math.round((displayBudget + topUpsSum + accomSum) * 100) / 100;
+            const topUpsSum = fin.activeTopUpsTotal;
+            const accomSum = fin.activeFactAccomTotal;
+            const grandTotalBudget = fin.grandTotal;
             const fullBreakdown = [
               breakdown,
               topUpsSum > 0 ? `доплаты: ${formatMoney(topUpsSum)}` : '',
@@ -2343,9 +2340,9 @@ export default function TripsTab({ currentUser, projects, users, highlightTripId
                               (Number(pt.transportCost) || 0) > 0 ||
                               (Number(pt.accommodationCost) || 0) > 0
                           );
-                          const baseDaily = Number(t.dailyAllowanceTotal) || 0;
-                          const baseTrans = Number(t.transportCost) || 0;
-                          const baseAccom = Number(t.accommodationCost) || 0;
+                          const baseDaily = fin.baseDaily;
+                          const baseTrans = fin.baseTransport;
+                          const baseAccom = fin.baseAccommodation;
                           const evenD = Math.round((baseDaily / pCount) * 100) / 100;
                           const evenT = Math.round((baseTrans / pCount) * 100) / 100;
                           const evenA = Math.round((baseAccom / pCount) * 100) / 100;
@@ -2384,8 +2381,10 @@ export default function TripsTab({ currentUser, projects, users, highlightTripId
                             requireAccommodation: Boolean(t.requireAccommodation),
                             orderNumber: t.orderNumber || '',
                             certificateNumber: t.certificateNumber || '',
-                            dailyAllowanceTotal: t.dailyAllowanceTotal ?? 0,
-                            manualOverrideBudget: t.totalBudget > 0 ? t.totalBudget : t.budget || 0,
+                            dailyAllowanceTotal: fin.baseDaily,
+                            transportCost: fin.baseTransport,
+                            accommodationCost: fin.baseAccommodation,
+                            manualOverrideBudget: fin.baseTotal,
                           });
                         }}
                         className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 text-slate-800 dark:text-slate-200 border border-slate-200 dark:border-slate-700 text-xs font-semibold cursor-pointer"

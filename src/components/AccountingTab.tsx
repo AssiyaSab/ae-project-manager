@@ -12,7 +12,7 @@ import autoTable from 'jspdf-autotable';
 import * as XLSX from 'xlsx';
 import FilePreviewModal, { formatTelegramOrFileUrl } from './FilePreviewModal';
 import DbLoadingIndicator, { InlineClockSpinner } from './DbLoadingIndicator';
-import { isAccountingRole, isChiefAccountingRole, isEligibleForPoa } from '@/lib/tripRules';
+import { computeTripFinancials, isAccountingRole, isChiefAccountingRole, isEligibleForPoa } from '@/lib/tripRules';
 import { useToast } from './ToastProvider';
 
 export default function AccountingTab({
@@ -599,7 +599,7 @@ export default function AccountingTab({
         counterparty: t.employee?.name || '-',
         invoiceNumber: t.orderNumber || '',
         employee: t.employee?.name || '',
-        amount: Number(t.totalBudget || t.budget) || 0,
+        amount: computeTripFinancials(t).grandTotal,
         status: t.status,
         closingType: t.status === 'DOCS_SUBMITTED' || t.status === 'COMPLETED' ? 'PAPER' : 'OTHER',
         raw: t,
@@ -796,7 +796,7 @@ export default function AccountingTab({
 
                 {paymentTrips.map((t) => {
                   const k = `acc_pay_trip_${t.id}`;
-                  const sum = t.totalBudget > 0 ? t.totalBudget : t.budget || 0;
+                  const sum = computeTripFinancials(t).baseTotal;
                   return (
                     <div
                       key={k}
@@ -885,8 +885,8 @@ export default function AccountingTab({
                               runQuickAction(
                                 k,
                                 '/api/trips/tranche',
-                                { id: tr.id, status: 'PAID' },
-                                `💳 Транш #${tr.id} оплачен`
+                                { id: tr.id, action: 'PAY' },
+                                `💳 Доплата #${tr.id} оплачена`
                               )
                             }
                             className="inline-flex items-center justify-center min-h-[40px] px-3.5 py-1.5 rounded-lg bg-slate-900 dark:bg-white text-white dark:text-slate-900 border border-slate-900 dark:border-white text-xs font-semibold hover:opacity-90 cursor-pointer disabled:opacity-60"
@@ -934,7 +934,7 @@ export default function AccountingTab({
                               runQuickAction(
                                 k,
                                 '/api/trips/accommodation',
-                                { id: acc.id, status: 'PAID' },
+                                { id: acc.id, action: 'PAY' },
                                 `💳 Проживание #${acc.id} оплачено`
                               )
                             }
@@ -1037,7 +1037,7 @@ export default function AccountingTab({
 
                 {closingTrips.map((t) => {
                   const k = `acc_close_trip_${t.id}`;
-                  const sum = t.totalBudget > 0 ? t.totalBudget : t.budget || 0;
+                  const sum = computeTripFinancials(t).grandTotal;
                   return (
                     <div
                       key={k}
