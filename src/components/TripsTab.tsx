@@ -684,7 +684,17 @@ export default function TripsTab({ currentUser, projects, users, highlightTripId
       setTrancheDailyAllowance(String(existingTranche.dailyAllowance ?? 0));
       setTrancheAccomCost(existingTranche.accommodationCost > 0 ? String(existingTranche.accommodationCost) : '');
       setTrancheOtherCost(existingTranche.otherExpenses > 0 ? String(existingTranche.otherExpenses) : '');
-      setTrancheComment(existingTranche.comment || '');
+      setTrancheComment(
+        String(existingTranche.comment || '')
+          .split('\n')
+          .filter((line) => !/^Билет:\s*\S+$/i.test(line.trim()) && !/^Счёт проживания:\s*\S+$/i.test(line.trim()))
+          .join('\n')
+          .trim()
+      );
+      const tMatch = String(existingTranche.comment || '').match(/^Билет:\s*(\S+)/im);
+      const aMatch = String(existingTranche.comment || '').match(/^Счёт проживания:\s*(\S+)/im);
+      if (tMatch?.[1]) setTrancheTicketFileUrl(tMatch[1]);
+      if (aMatch?.[1]) setTrancheAccomFileUrl(aMatch[1]);
       setTrancheWeekLabel(existingTranche.weekLabel || 'Доплата к командировке');
     } else {
       if (allParts.length > 1 && isRegularParticipant) {
@@ -2318,6 +2328,15 @@ export default function TripsTab({ currentUser, projects, users, highlightTripId
                         ['ADMIN', 'DIRECTOR'].includes(currentUser?.role || '') ||
                         isChiefAccountantOrAdmin ||
                         (isTrancheAuthor && tr.status !== 'PAID');
+                      const ticketMatch = String(tr.comment || '').match(/^Билет:\s*(\S+)/im);
+                      const accomMatch = String(tr.comment || '').match(/^Счёт проживания:\s*(\S+)/im);
+                      const trTicketUrl = ticketMatch?.[1] || '';
+                      const trAccomUrl = accomMatch?.[1] || '';
+                      const cleanTrComment = String(tr.comment || '')
+                        .split('\n')
+                        .filter((line) => !/^Билет:\s*\S+$/i.test(line.trim()) && !/^Счёт проживания:\s*\S+$/i.test(line.trim()))
+                        .join('\n')
+                        .trim();
                       return (
                         <div key={tr.id} className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 p-2.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs">
                           <div className="min-w-0">
@@ -2336,8 +2355,8 @@ export default function TripsTab({ currentUser, projects, users, highlightTripId
                                 {tr.otherExpenses > 0 ? ` · билет/проезд: ${formatMoney(tr.otherExpenses)}` : ''}
                               </div>
                             )}
-                            {tr.comment && (
-                              <div className="text-[11px] text-slate-600 dark:text-slate-300 mt-0.5 whitespace-pre-wrap">{tr.comment}</div>
+                            {cleanTrComment && (
+                              <div className="text-[11px] text-slate-600 dark:text-slate-300 mt-0.5 whitespace-pre-wrap">{cleanTrComment}</div>
                             )}
                             {tr.approvedByName && tr.directorApprovedAt && (
                               <div className="text-[11px] text-slate-700 dark:text-slate-300 font-medium mt-0.5">
@@ -2384,6 +2403,32 @@ export default function TripsTab({ currentUser, projects, users, highlightTripId
                                 className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-900 dark:bg-white text-white dark:text-slate-900 text-[11px] font-semibold cursor-pointer disabled:opacity-60"
                               >
                                 {loadingKey === `tranche_${tr.id}_PAY` ? <span className="inline-flex items-center gap-1"><InlineClockSpinner /> Подождите...</span> : '💳 Подтвердить оплату'}
+                              </button>
+                            )}
+                            {trTicketUrl && (
+                              <button
+                                type="button"
+                                onClick={() => setPreviewFile({
+                                  url: formatTelegramOrFileUrl(trTicketUrl),
+                                  downloadUrl: formatTelegramOrFileUrl(trTicketUrl),
+                                  title: `🎫 Билет к доплате #${tr.id}`,
+                                })}
+                                className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-900 dark:text-white border border-slate-300 dark:border-slate-600 hover:bg-slate-200 text-[11px] font-semibold cursor-pointer"
+                              >
+                                🎫 Билет
+                              </button>
+                            )}
+                            {trAccomUrl && (
+                              <button
+                                type="button"
+                                onClick={() => setPreviewFile({
+                                  url: formatTelegramOrFileUrl(trAccomUrl),
+                                  downloadUrl: formatTelegramOrFileUrl(trAccomUrl),
+                                  title: `🏠 Счёт проживания к доплате #${tr.id}`,
+                                })}
+                                className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-900 dark:text-white border border-slate-300 dark:border-slate-600 hover:bg-slate-200 text-[11px] font-semibold cursor-pointer"
+                              >
+                                🏠 Счёт
                               </button>
                             )}
                             <button
@@ -3476,7 +3521,7 @@ export default function TripsTab({ currentUser, projects, users, highlightTripId
                     />
                     <input
                       type="file"
-                      accept=".pdf,image/*"
+                      accept="application/pdf,image/*,.pdf"
                       disabled={isUploadingTrancheFile}
                       onChange={async (e) => {
                         const f = e.target.files?.[0];
@@ -3579,7 +3624,7 @@ export default function TripsTab({ currentUser, projects, users, highlightTripId
                     />
                     <input
                       type="file"
-                      accept=".pdf,image/*"
+                      accept="application/pdf,image/*,.pdf"
                       disabled={isUploadingTrancheFile}
                       onChange={async (e) => {
                         const f = e.target.files?.[0];
