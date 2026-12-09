@@ -8,11 +8,11 @@ import { PRINT_PAGE_STYLE } from '@/lib/printStyles';
 import PrintPurchaseRequest from './PrintPurchaseRequest';
 import { useToast } from './ToastProvider';
 import { uploadFileCompressed, compressImageIfNeeded } from '@/lib/imageCompression';
-import FilePreviewModal, { formatTelegramOrFileUrl } from './FilePreviewModal';
+import FilePreviewModal, { formatTelegramOrFileUrl, PreviewFileData } from './FilePreviewModal';
 import WarehousePurchasesView from './WarehousePurchasesView';
 import GmailPaginationBar from './GmailPaginationBar';
 import CreatePurchaseModal from './CreatePurchaseModal';
-import { canApproveTripDepartment, isAccountingRole, isChiefAccountingRole, isWarehouseRole, isEligibleForPoa } from '@/lib/tripRules';
+import { canApproveTripDepartment, canFinancialApprove, isAccountingRole, isChiefAccountingRole, isWarehouseRole, isEligibleForPoa } from '@/lib/tripRules';
 import DbLoadingIndicator, { InlineClockSpinner } from './DbLoadingIndicator';
 
 export default function PurchasesTab({ currentUser, projects, users, highlightPurchaseId, initialStatusFilter }: any) {
@@ -301,20 +301,7 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
   } | null>(null);
   const [isReplacingInvFile, setIsReplacingInvFile] = useState(false);
   const [isSavingReplaceInv, setIsSavingReplaceInv] = useState(false);
-  const [previewFile, setPreviewFile] = useState<{
-    url: string;
-    title: string;
-    downloadUrl?: string;
-    fallbackUrl?: string;
-    approvalStamp?: {
-      approvedBy: string;
-      date?: string;
-      projectName?: string;
-      poaEmployeeName?: string | null;
-      poaDeliveryMethod?: string | null;
-      supplierEdoAddress?: string | null;
-    } | null;
-  } | null>(null);
+  const [previewFile, setPreviewFile] = useState<PreviewFileData | null>(null);
 
   // Print Ref
   const purchasePrintRef = useRef(null);
@@ -731,16 +718,18 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
     'x-auth-login': typeof window !== 'undefined' ? (localStorage.getItem('ae_auth_login') || currentUser?.login || '') : '',
   }), [pass, currentUser?.login]);
 
-  const updatePurchaseStatus = async (id: number, status: string, extraData: any = {}, actionKey?: string) => {
+  const updatePurchaseStatus = async (id: number, status: string, extraData: any = {}, actionKey?: string): Promise<boolean> => {
     const key = actionKey || `pur_${id}_${status}`;
-    if (loadingKey === key) return;
+    if (loadingKey === key) return false;
+
+    const { skipConfirm, customSuccessToast, ...payloadExtra } = extraData || {};
 
     const isFieldOnlyUpdate =
       key.startsWith('poa_') ||
       key.startsWith('edo_addr_') ||
       key.startsWith('edo_email_') ||
       key.startsWith('delivery_date_');
-    if (!isFieldOnlyUpdate && !extraData?.skipConfirm) {
+    if (!isFieldOnlyUpdate && !skipConfirm) {
       const statusLabels: Record<string, string> = {
         IN_SUPPLY: 'взять заявку в работу снабжения',
         PENDING_PAYMENT_APPROVAL: 'передать заявку на утверждение Директору',
@@ -756,7 +745,7 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
       };
       const actionLabel = statusLabels[status] || `перевести заявку в статус ${status}`;
       if (!window.confirm(`Подтвердите действие: ${actionLabel} (Заявка #${id})?`)) {
-        return;
+        return false;
       }
     }
 
@@ -770,33 +759,80 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
           'x-auth-password': pass || '', 
           'x-auth-login': localStorage.getItem('ae_auth_login') || '' 
         },
-        body: JSON.stringify({ id, ...(isFieldOnlyUpdate ? {} : { status }), ...extraData })
+        body: JSON.stringify({ id, ...(isFieldOnlyUpdate ? {} : { status }), ...payloadExtra })
       });
       const data = await res.json();
       if (!res.ok) {
         showToast(data.error || 'Ошибка при обновлении статуса', 'error');
-        return;
+        return false;
       }
       setConfirmedKey(key);
-      showToast('✅ Статус заявки обновлен', 'success');
+      showToast(
+        customSuccessToast ||
+          (status === 'APPROVED_FOR_PAYMENT'
+            ? '✅ Счёт утверждён и передан в бухгалтерию'
+            : '✅ Статус заявки обновлен'),
+        'success'
+      );
       setTimeout(() => setConfirmedKey((prev) => (prev === key ? null : prev)), 1800);
       applyOptimisticPurchaseUpdate(data);
+      return true;
     } catch (e) {
       console.error(e);
       showToast('Ошибка сети при обновлении статуса', 'error');
+      return false;
     } finally {
       setLoadingKey(null);
     }
   };
 
-  const handleApproveInvoice = async (p: any) => {
+  const handleApproveInvoice = async (p: any, opts?: { skipConfirm?: boolean }): Promise<boolean> => {
     let pinCode: string | undefined = undefined;
     if (p.amount >= 500000) {
       const enteredPin = window.prompt(`🔒 Крупная сумма счета (${formatMoney(p.amount)} превышает 500 000 ₸).\nВведите ваш персональный 4-значный ПИН-код для подтверждения:`);
-      if (!enteredPin) return;
+      if (!enteredPin) return false;
       pinCode = enteredPin.trim();
     }
-    await updatePurchaseStatus(p.id, 'APPROVED_FOR_PAYMENT', { pinCode }, `pur_${p.id}_APPROVED_FOR_PAYMENT`);
+    return await updatePurchaseStatus(
+      p.id,
+      'APPROVED_FOR_PAYMENT',
+      { pinCode, skipConfirm: opts?.skipConfirm, customSuccessToast: '✅ Счёт утверждён и передан в бухгалтерию' },
+      `pur_${p.id}_APPROVED_FOR_PAYMENT`
+    );
+  };
+
+  const buildPurchasePreviewSubtitle = (p: any, customSupplier?: string, customAmount?: number): string => {
+    const proj = p.project?.name || 'Без проекта';
+    const sup = customSupplier || p.supplierName || p.requester?.name || 'Поставщик не указан';
+    const amt = customAmount !== undefined ? customAmount : Number(p.amount) || 0;
+    return `Заявка #${p.id} · ${proj} · ${sup} · ${amt > 0 ? formatMoney(amt) : 'Сумма не указана'}`;
+  };
+
+  const buildPurchaseDirectorAction = (p: any) => {
+    if (!canFinancialApprove(currentUser)) return null;
+    if (p.status === 'PENDING_PAYMENT_APPROVAL') {
+      return {
+        approveLabel: '✅ Утвердить к оплате',
+        rejectLabel: '❌ Отклонить',
+        onApprove: () => handleApproveInvoice(p, { skipConfirm: true }),
+        onReject: () => updatePurchaseStatus(p.id, 'REJECTED', {}, `pur_${p.id}_REJECTED`),
+      };
+    }
+    if (p.status === 'PENDING_EXPENSE') {
+      return {
+        approveLabel: '✅ Одобрить подотчёт',
+        rejectLabel: '❌ Отклонить',
+        onApprove: () =>
+          updatePurchaseStatus(
+            p.id,
+            'APPROVED_EXPENSE',
+            { skipConfirm: true, customSuccessToast: '✅ Чек подотчёта одобрен и передан в бухгалтерию' },
+            `pur_${p.id}_APPROVED_EXPENSE`
+          ),
+        onReject: () => updatePurchaseStatus(p.id, 'REJECTED', {}, `pur_${p.id}_REJECTED`),
+      };
+    }
+    return null;
   };
 
   // Open Supply Modal
@@ -1248,19 +1284,24 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
     }
   };
 
-  const handleMultiInvoiceAction = async (invoiceId: number, action: 'APPROVE' | 'PAY' | 'REJECT', amount: number) => {
+  const handleMultiInvoiceAction = async (
+    invoiceId: number,
+    action: 'APPROVE' | 'PAY' | 'REJECT',
+    amount: number,
+    opts?: { skipConfirm?: boolean }
+  ): Promise<boolean> => {
     const actionText =
       action === 'APPROVE' ? 'утвердить счет к оплате' : action === 'PAY' ? 'подтвердить оплату счета' : 'отклонить счет';
-    if (!window.confirm(`Подтвердите действие: ${actionText} на сумму ${amount.toLocaleString('ru-RU')} ₸?`)) return;
+    if (!opts?.skipConfirm && !window.confirm(`Подтвердите действие: ${actionText} на сумму ${amount.toLocaleString('ru-RU')} ₸?`)) return false;
 
     let pinCode: string | undefined;
     if (action === 'APPROVE' && amount >= 500000) {
       const entered = window.prompt(`🔒 Сумма счета ${amount.toLocaleString('ru-RU')} ₸ >= 500 000 ₸. Введите 4-значный ПИН-код:`);
-      if (!entered) return;
+      if (!entered) return false;
       pinCode = entered.trim();
     }
     const key = `inv_${invoiceId}_${action}`;
-    if (loadingKey === key) return;
+    if (loadingKey === key) return false;
     setLoadingKey(key);
     try {
       const res = await fetch('/api/purchases/invoices', {
@@ -1276,14 +1317,23 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
         showToast(data.error || 'Ошибка обновления счета', 'error');
-        return;
+        return false;
       }
       setConfirmedKey(key);
-      showToast(action === 'PAY' ? '💳 Счет оплачен, позиции отмечены' : '✅ Счет обновлен', 'success');
+      showToast(
+        action === 'PAY'
+          ? '💳 Счет оплачен, позиции отмечены'
+          : action === 'APPROVE'
+            ? '✅ Счёт утверждён и передан в бухгалтерию'
+            : '✅ Счет отклонён',
+        'success'
+      );
       setTimeout(() => setConfirmedKey((prev) => (prev === key ? null : prev)), 1800);
       fetchData();
+      return true;
     } catch (err) {
       console.error(err);
+      return false;
     } finally {
       setLoadingKey(null);
     }
@@ -1621,6 +1671,8 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
                   downloadUrl: cachedStamped || (isDirectorApproved ? `/api/purchases/invoice-stamped/${p.id}` : undefined),
                   fallbackUrl: rawInvUrl,
                   title: `📄 Счет поставщика (Заявка #${p.id})`,
+                  subtitle: buildPurchasePreviewSubtitle(p),
+                  directorAction: buildPurchaseDirectorAction(p),
                   approvalStamp: isDirectorApproved && !cachedStamped
                     ? {
                         approvedBy: p.approvedByName || 'Быкаев К.Ж.',
@@ -1655,7 +1707,14 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
             {p.fileUrl && (
               <button
                 type="button"
-                onClick={() => setPreviewFile({ url: formatTelegramOrFileUrl(p.fileUrl), title: `📎 Чек / Спецификация (Заявка #${p.id})` })}
+                onClick={() =>
+                  setPreviewFile({
+                    url: formatTelegramOrFileUrl(p.fileUrl),
+                    title: `📎 Чек / Спецификация (Заявка #${p.id})`,
+                    subtitle: buildPurchasePreviewSubtitle(p),
+                    directorAction: buildPurchaseDirectorAction(p),
+                  })
+                }
                 className={secondaryDocBtnCls}
               >
                 📎 Чек / Спецификация
@@ -1665,7 +1724,14 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
               <button
                 key={rIdx}
                 type="button"
-                onClick={() => setPreviewFile({ url: formatTelegramOrFileUrl(recUrl), title: `🧾 Чек о покупке${arr.length > 1 ? ` #${rIdx + 1}` : ''} (Заявка #${p.id})` })}
+                onClick={() =>
+                  setPreviewFile({
+                    url: formatTelegramOrFileUrl(recUrl),
+                    title: `🧾 Чек о покупке${arr.length > 1 ? ` #${rIdx + 1}` : ''} (Заявка #${p.id})`,
+                    subtitle: buildPurchasePreviewSubtitle(p),
+                    directorAction: buildPurchaseDirectorAction(p),
+                  })
+                }
                 className={secondaryDocBtnCls}
               >
                 🧾 Чек о покупке{arr.length > 1 ? ` #${rIdx + 1}` : ''}
@@ -3097,9 +3163,19 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
                         <div style={{ display: 'flex', gap: '15px', marginTop: '3px', color: 'var(--text-muted)', flexWrap: 'wrap' }}>
                           {p.poaIssuedTo && <span>Выдана на: <strong>{p.poaIssuedTo}</strong></span>}
                           {!p.isService && p.poaFileUrl && (
-                            <a href={p.poaFileUrl} target="_blank" rel="noreferrer" style={{ color: '#93c5fd', textDecoration: 'underline' }}>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setPreviewFile({
+                                  url: formatTelegramOrFileUrl(p.poaFileUrl),
+                                  title: `📜 Доверенность Д-1 (Заявка #${p.id})`,
+                                  subtitle: buildPurchasePreviewSubtitle(p),
+                                })
+                              }
+                              style={{ background: 'transparent', border: 'none', padding: 0, cursor: 'pointer', color: '#93c5fd', textDecoration: 'underline', fontSize: 'inherit' }}
+                            >
                               📥 Скан доверенности
-                            </a>
+                            </button>
                           )}
                         </div>
                       </div>
@@ -3243,6 +3319,16 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
                                             downloadUrl: cachedSubStamped || (isInvApproved ? `/api/purchases/invoice-stamped/${inv.id}?kind=subinvoice` : undefined),
                                             fallbackUrl: rawSubUrl,
                                             title: `📄 Счет №${inv.invoiceNumber || inv.id} (${inv.supplierName || 'Поставщик'})`,
+                                            subtitle: buildPurchasePreviewSubtitle(p, inv.supplierName || 'Поставщик', Number(inv.amount) || 0),
+                                            directorAction:
+                                              canFinancialApprove(currentUser) && inv.status === 'PENDING_APPROVAL'
+                                                ? {
+                                                    approveLabel: '✅ Утвердить к оплате',
+                                                    rejectLabel: '❌ Отклонить',
+                                                    onApprove: () => handleMultiInvoiceAction(inv.id, 'APPROVE', Number(inv.amount) || 0, { skipConfirm: true }),
+                                                    onReject: () => handleMultiInvoiceAction(inv.id, 'REJECT', Number(inv.amount) || 0),
+                                                  }
+                                                : null,
                                             approvalStamp: isInvApproved && !cachedSubStamped
                                               ? {
                                                   approvedBy: p.approvedByName || 'Быкаев К.Ж.',

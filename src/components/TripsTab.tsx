@@ -7,7 +7,7 @@ import { useReactToPrint } from 'react-to-print';
 import PrintTripOrder from './PrintTripOrder';
 import PrintTripCertificate from './PrintTripCertificate';
 import PrintTripRequest from './PrintTripRequest';
-import FilePreviewModal, { formatTelegramOrFileUrl } from './FilePreviewModal';
+import FilePreviewModal, { formatTelegramOrFileUrl, PreviewFileData } from './FilePreviewModal';
 import GmailPaginationBar from './GmailPaginationBar';
 import { uploadFileCompressed } from '@/lib/imageCompression';
 import { PRINT_PAGE_STYLE } from '@/lib/printStyles';
@@ -208,7 +208,7 @@ export default function TripsTab({ currentUser, projects, users, highlightTripId
   const [advSubTickets, setAdvSubTickets] = useState(false);
   const [advSubAccom, setAdvSubAccom] = useState(false);
   const [advFileUrl, setAdvFileUrl] = useState('');
-  const [previewFile, setPreviewFile] = useState<{ url: string; title: string; downloadUrl?: string } | null>(null);
+  const [previewFile, setPreviewFile] = useState<PreviewFileData | null>(null);
 
   const printPageStyle = `
     @page { size: A4; margin: 12mm; }
@@ -843,16 +843,21 @@ export default function TripsTab({ currentUser, projects, users, highlightTripId
     }
   };
 
-  const handleTrancheAction = async (trancheId: number, action: 'APPROVE' | 'PAY' | 'REJECT', amount: number) => {
+  const handleTrancheAction = async (
+    trancheId: number,
+    action: 'APPROVE' | 'PAY' | 'REJECT',
+    amount: number,
+    opts?: { skipConfirm?: boolean }
+  ): Promise<boolean> => {
     const label =
       action === 'APPROVE'
-        ? `одобрить недельный транш на ${formatMoney(amount)}`
+        ? `одобрить доплату к командировке на ${formatMoney(amount)}`
         : action === 'PAY'
-          ? `подтвердить выплату недельного транша ${formatMoney(amount)}`
-          : 'отклонить недельный транш';
-    if (!window.confirm(`Подтвердите действие: ${label}?`)) return;
+          ? `подтвердить выплату доплаты ${formatMoney(amount)}`
+          : 'отклонить доплату к командировке';
+    if (!opts?.skipConfirm && !window.confirm(`Подтвердите действие: ${label}?`)) return false;
     const k = `tranche_${trancheId}_${action}`;
-    if (loadingKey === k) return;
+    if (loadingKey === k) return false;
     setLoadingKey(k);
     try {
       const res = await fetch('/api/trips/tranche', {
@@ -862,28 +867,50 @@ export default function TripsTab({ currentUser, projects, users, highlightTripId
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        showToast(data.error || 'Ошибка обновления транша', 'error');
-        return;
+        showToast(data.error || 'Ошибка обновления доплаты', 'error');
+        return false;
       }
-      showToast(action === 'PAY' ? '💳 Транш выплачен и добавлен в бюджет командировки' : '✅ Статус транша обновлён', 'success');
-      fetchData();
+      setTrips((prev) =>
+        prev.map((trp) => ({
+          ...trp,
+          weeklyTranches: Array.isArray(trp.weeklyTranches)
+            ? trp.weeklyTranches.map((tr: any) => (tr.id === trancheId ? { ...tr, ...data } : tr))
+            : trp.weeklyTranches,
+        }))
+      );
+      showToast(
+        action === 'PAY'
+          ? '💳 Доплата выплачена и добавлена в бюджет командировки'
+          : action === 'APPROVE'
+            ? '✅ Доплата одобрена и передана в бухгалтерию'
+            : '✅ Доплата отклонена',
+        'success'
+      );
+      fetchData(true);
+      return true;
     } catch {
       showToast('Ошибка сети', 'error');
+      return false;
     } finally {
       setLoadingKey(null);
     }
   };
 
-  const handleAccommodationAction = async (accomId: number, action: 'APPROVE' | 'PAY' | 'REJECT', amount: number) => {
+  const handleAccommodationAction = async (
+    accomId: number,
+    action: 'APPROVE' | 'PAY' | 'REJECT',
+    amount: number,
+    opts?: { skipConfirm?: boolean }
+  ): Promise<boolean> => {
     const label =
       action === 'APPROVE'
         ? `одобрить проживание на ${amount.toLocaleString('ru-RU')} ₸`
         : action === 'PAY'
           ? `подтвердить оплату проживания ${amount.toLocaleString('ru-RU')} ₸ на счет сотрудника`
           : 'отклонить заявку на проживание';
-    if (!window.confirm(`Подтвердите действие: ${label}?`)) return;
+    if (!opts?.skipConfirm && !window.confirm(`Подтвердите действие: ${label}?`)) return false;
     const k = `accom_${accomId}_${action}`;
-    if (loadingKey === k) return;
+    if (loadingKey === k) return false;
     setLoadingKey(k);
     try {
       const res = await fetch('/api/trips/accommodation', {
@@ -894,12 +921,29 @@ export default function TripsTab({ currentUser, projects, users, highlightTripId
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
         showToast(data.error || 'Ошибка обновления заявки на проживание', 'error');
-        return;
+        return false;
       }
-      showToast(action === 'PAY' ? '💳 Оплачено, сумма добавлена в командировку' : '✅ Статус проживания обновлен', 'success');
-      fetchData();
+      setTrips((prev) =>
+        prev.map((trp) => ({
+          ...trp,
+          accommodationRequests: Array.isArray(trp.accommodationRequests)
+            ? trp.accommodationRequests.map((a: any) => (a.id === accomId ? { ...a, ...data } : a))
+            : trp.accommodationRequests,
+        }))
+      );
+      showToast(
+        action === 'PAY'
+          ? '💳 Оплачено, сумма добавлена в командировку'
+          : action === 'APPROVE'
+            ? '✅ Проживание одобрено и передано в бухгалтерию'
+            : '✅ Статус проживания обновлен',
+        'success'
+      );
+      fetchData(true);
+      return true;
     } catch (err) {
       console.error(err);
+      return false;
     } finally {
       setLoadingKey(null);
     }
@@ -936,10 +980,15 @@ export default function TripsTab({ currentUser, projects, users, highlightTripId
     }
   };
 
-  const updateTripStatus = async (id: number, status: string, actionKey?: string) => {
-    if (!['ADMIN', 'MANAGER', 'ACCOUNTANT', 'CHIEF_ACCOUNTANT'].includes(currentUser?.role)) return;
+  const updateTripStatus = async (
+    id: number,
+    status: string,
+    actionKey?: string,
+    opts?: { skipConfirm?: boolean }
+  ): Promise<boolean> => {
+    if (!['ADMIN', 'MANAGER', 'ACCOUNTANT', 'CHIEF_ACCOUNTANT'].includes(currentUser?.role)) return false;
     const key = actionKey || `trip_${id}_${status}`;
-    if (loadingKey === key) return;
+    if (loadingKey === key) return false;
 
     const tripStatusLabels: Record<string, string> = {
       PENDING_APPROVAL: 'передать командировку на одобрение Директору',
@@ -950,8 +999,8 @@ export default function TripsTab({ currentUser, projects, users, highlightTripId
       REJECTED: 'отклонить командировку',
     };
     const actionLabel = tripStatusLabels[status] || `перевести командировку в статус ${status}`;
-    if (!window.confirm(`Подтвердите действие: ${actionLabel} (Командировка #${id})?`)) {
-      return;
+    if (!opts?.skipConfirm && !window.confirm(`Подтвердите действие: ${actionLabel} (Командировка #${id})?`)) {
+      return false;
     }
 
     setLoadingKey(key);
@@ -961,18 +1010,28 @@ export default function TripsTab({ currentUser, projects, users, highlightTripId
         headers: getAuthHeaders(),
         body: JSON.stringify({ id, status }),
       });
+      const updatedTrip = await res.json().catch(() => ({}));
       if (!res.ok) {
-        const err = await res.json().catch(() => ({}));
-        showToast(err.error || 'Ошибка обновления статуса командировки', 'error');
-        return;
+        showToast(updatedTrip.error || 'Ошибка обновления статуса командировки', 'error');
+        return false;
+      }
+      if (updatedTrip && updatedTrip.id) {
+        setTrips((prev) => prev.map((trp) => (trp.id === id ? { ...trp, ...updatedTrip } : trp)));
       }
       setConfirmedKey(key);
-      showToast('✅ Статус командировки обновлен', 'success');
+      showToast(
+        status === 'APPROVED_BY_DIRECTOR'
+          ? '✅ Командировка одобрена и передана в бухгалтерию'
+          : '✅ Статус командировки обновлен',
+        'success'
+      );
       setTimeout(() => setConfirmedKey((prev) => (prev === key ? null : prev)), 1800);
-      fetchData();
+      fetchData(true);
+      return true;
     } catch (e) {
       console.error(e);
       showToast('Ошибка сети при обновлении командировки', 'error');
+      return false;
     } finally {
       setLoadingKey(null);
     }
@@ -1876,6 +1935,21 @@ export default function TripsTab({ currentUser, projects, users, highlightTripId
                 </div>
 
                 {/* УРОВЕНЬ 2: Единая полоса документов PDF */}
+                {(() => {
+                  const isTripPendingDir =
+                    canFinancialApprove(currentUser) &&
+                    ['PENDING_APPROVAL', 'PENDING', 'PENDING_BUDGET'].includes(t.status);
+                  const tripSub = `Командировка #${t.id} · ${t.project?.name || 'Без проекта'} · ${t.destination} · ${formatMoney(grandTotalBudget)}`;
+                  const tripDirAction = isTripPendingDir
+                    ? {
+                        approveLabel: '✅ Одобрить',
+                        rejectLabel: '❌ Отклонить',
+                        onApprove: () => updateTripStatus(t.id, 'APPROVED_BY_DIRECTOR', `trip_${t.id}_APPROVED_BY_DIRECTOR`, { skipConfirm: true }),
+                        onReject: () => updateTripStatus(t.id, 'REJECTED', `trip_${t.id}_REJECTED`),
+                      }
+                    : null;
+
+                  return (
                 <div className="flex flex-wrap items-center gap-1.5 pt-2.5 border-t border-slate-100 dark:border-slate-800">
                   <button
                     type="button"
@@ -1885,6 +1959,8 @@ export default function TripsTab({ currentUser, projects, users, highlightTripId
                         url: pdfUrl,
                         downloadUrl: pdfUrl,
                         title: `📄 Заявка на командирование #${t.id}`,
+                        subtitle: tripSub,
+                        directorAction: tripDirAction,
                       });
                     }}
                     className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-slate-50 hover:bg-slate-100 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-100 border border-slate-200 dark:border-slate-700 text-xs font-semibold cursor-pointer"
@@ -1895,7 +1971,14 @@ export default function TripsTab({ currentUser, projects, users, highlightTripId
                     <button
                       key={`${t.id}-tkt-${idx}`}
                       type="button"
-                      onClick={() => setPreviewFile({ url: formatTelegramOrFileUrl(url), title: `🎫 Билет #${idx + 1} (Командировка #${t.id})` })}
+                      onClick={() =>
+                        setPreviewFile({
+                          url: formatTelegramOrFileUrl(url),
+                          title: `🎫 Билет #${idx + 1} (Командировка #${t.id})`,
+                          subtitle: tripSub,
+                          directorAction: tripDirAction,
+                        })
+                      }
                       className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-slate-50 hover:bg-slate-100 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-100 border border-slate-200 dark:border-slate-700 text-xs font-semibold cursor-pointer"
                     >
                       🎫 Билеты{t.ticketFileUrls.length > 1 ? ` #${idx + 1}` : ''}
@@ -1907,7 +1990,22 @@ export default function TripsTab({ currentUser, projects, users, highlightTripId
                         <button
                           key={`doc-acc-${acc.id}`}
                           type="button"
-                          onClick={() => setPreviewFile({ url: formatTelegramOrFileUrl(acc.closingReceiptUrl || acc.receiptFileUrl), title: `🏠 Счёт проживания #${idx + 1}` })}
+                          onClick={() =>
+                            setPreviewFile({
+                              url: formatTelegramOrFileUrl(acc.closingReceiptUrl || acc.receiptFileUrl),
+                              title: `🏠 Счёт проживания #${idx + 1}`,
+                              subtitle: `Проживание #${acc.id} · Командировка #${t.id} (${t.destination}) · ${acc.employee?.name || 'Сотрудник'} · ${formatMoney(acc.amount || 0)}`,
+                              directorAction:
+                                canFinancialApprove(currentUser) && acc.status === 'PENDING_DIRECTOR'
+                                  ? {
+                                      approveLabel: '✅ Одобрить',
+                                      rejectLabel: '❌ Отклонить',
+                                      onApprove: () => handleAccommodationAction(acc.id, 'APPROVE', Number(acc.amount) || 0, { skipConfirm: true }),
+                                      onReject: () => handleAccommodationAction(acc.id, 'REJECT', Number(acc.amount) || 0),
+                                    }
+                                  : null,
+                            })
+                          }
                           className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-slate-50 hover:bg-slate-100 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-100 border border-slate-200 dark:border-slate-700 text-xs font-semibold cursor-pointer"
                         >
                           🏠 Счёт проживания{t.accommodationRequests.length > 1 ? ` #${idx + 1}` : ''}
@@ -2073,6 +2171,8 @@ export default function TripsTab({ currentUser, projects, users, highlightTripId
                     });
                   })()}
                 </div>
+                  );
+                })()}
 
                 {/* УРОВЕНЬ 3: Нижняя панель действий без перегруза */}
                 <div className="flex flex-wrap items-center justify-between gap-2 pt-2.5 border-t border-slate-100 dark:border-slate-800">
@@ -2405,64 +2505,88 @@ export default function TripsTab({ currentUser, projects, users, highlightTripId
                                 {loadingKey === `tranche_${tr.id}_PAY` ? <span className="inline-flex items-center gap-1"><InlineClockSpinner /> Подождите...</span> : '💳 Подтвердить оплату'}
                               </button>
                             )}
-                            {trTicketUrl && (
-                              <button
-                                type="button"
-                                onClick={() => setPreviewFile({
-                                  url: formatTelegramOrFileUrl(trTicketUrl),
-                                  downloadUrl: formatTelegramOrFileUrl(trTicketUrl),
-                                  title: `🎫 Билет к доплате #${tr.id}`,
-                                })}
-                                className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-900 dark:text-white border border-slate-300 dark:border-slate-600 hover:bg-slate-200 text-[11px] font-semibold cursor-pointer"
-                              >
-                                🎫 Билет
-                              </button>
-                            )}
-                            {trAccomUrl && (
-                              <button
-                                type="button"
-                                onClick={() => setPreviewFile({
-                                  url: formatTelegramOrFileUrl(trAccomUrl),
-                                  downloadUrl: formatTelegramOrFileUrl(trAccomUrl),
-                                  title: `🏠 Счёт проживания к доплате #${tr.id}`,
-                                })}
-                                className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-900 dark:text-white border border-slate-300 dark:border-slate-600 hover:bg-slate-200 text-[11px] font-semibold cursor-pointer"
-                              >
-                                🏠 Счёт
-                              </button>
-                            )}
-                            <button
-                              type="button"
-                              onClick={async () => {
-                                if (tr.pdfUrl) {
-                                  setPreviewFile({
-                                    url: tr.pdfUrl,
-                                    downloadUrl: tr.pdfUrl,
-                                    title: `📄 Доплата #${tr.id} (${tr.weekLabel})`,
-                                  });
-                                  return;
-                                }
-                                try {
-                                  const res = await fetch(`/api/trips/tranche?pdfId=${tr.id}`, { headers: getAuthHeaders() });
-                                  const d = await res.json().catch(() => ({}));
-                                  if (d.pdfUrl) {
-                                    setPreviewFile({
-                                      url: d.pdfUrl,
-                                      downloadUrl: d.pdfUrl,
-                                      title: `📄 Доплата #${tr.id} (${tr.weekLabel})`,
-                                    });
-                                    fetchData();
-                                  } else {
-                                    showToast('Не удалось сформировать PDF доплаты', 'error');
-                                  }
-                                } catch {
-                                  showToast('Ошибка при открытии PDF доплаты', 'error');
-                                }
-                              }}
-                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-50 hover:bg-slate-100 dark:bg-slate-800 text-slate-900 dark:text-white border border-slate-200 dark:border-slate-700 text-[11px] font-semibold cursor-pointer"
-                            >
-                              📄 PDF
-                            </button>
+                            {(() => {
+                              const trSubtitle = `Доплата #${tr.id} · Командировка #${t.id} (${t.destination})${tr.targetSummary ? ` · ${tr.targetSummary}` : ''} · ${formatMoney(tr.totalAmount || 0)}`;
+                              const trDirAction =
+                                canFinancialApprove(currentUser) && tr.status === 'PENDING_DIRECTOR'
+                                  ? {
+                                      approveLabel: '✅ Одобрить',
+                                      rejectLabel: '❌ Отклонить',
+                                      onApprove: () => handleTrancheAction(tr.id, 'APPROVE', Number(tr.totalAmount) || 0, { skipConfirm: true }),
+                                      onReject: () => handleTrancheAction(tr.id, 'REJECT', Number(tr.totalAmount) || 0),
+                                    }
+                                  : null;
+                              return (
+                                <>
+                                  {trTicketUrl && (
+                                    <button
+                                      type="button"
+                                      onClick={() => setPreviewFile({
+                                        url: formatTelegramOrFileUrl(trTicketUrl),
+                                        downloadUrl: formatTelegramOrFileUrl(trTicketUrl),
+                                        title: `🎫 Билет к доплате #${tr.id}`,
+                                        subtitle: trSubtitle,
+                                        directorAction: trDirAction,
+                                      })}
+                                      className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-900 dark:text-white border border-slate-300 dark:border-slate-600 hover:bg-slate-200 text-[11px] font-semibold cursor-pointer"
+                                    >
+                                      🎫 Билет
+                                    </button>
+                                  )}
+                                  {trAccomUrl && (
+                                    <button
+                                      type="button"
+                                      onClick={() => setPreviewFile({
+                                        url: formatTelegramOrFileUrl(trAccomUrl),
+                                        downloadUrl: formatTelegramOrFileUrl(trAccomUrl),
+                                        title: `🏠 Счёт проживания к доплате #${tr.id}`,
+                                        subtitle: trSubtitle,
+                                        directorAction: trDirAction,
+                                      })}
+                                      className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-900 dark:text-white border border-slate-300 dark:border-slate-600 hover:bg-slate-200 text-[11px] font-semibold cursor-pointer"
+                                    >
+                                      🏠 Счёт
+                                    </button>
+                                  )}
+                                  <button
+                                    type="button"
+                                    onClick={async () => {
+                                      if (tr.pdfUrl) {
+                                        setPreviewFile({
+                                          url: tr.pdfUrl,
+                                          downloadUrl: tr.pdfUrl,
+                                          title: `📄 Доплата #${tr.id} (${tr.weekLabel})`,
+                                          subtitle: trSubtitle,
+                                          directorAction: trDirAction,
+                                        });
+                                        return;
+                                      }
+                                      try {
+                                        const res = await fetch(`/api/trips/tranche?pdfId=${tr.id}`, { headers: getAuthHeaders() });
+                                        const d = await res.json().catch(() => ({}));
+                                        if (d.pdfUrl) {
+                                          setPreviewFile({
+                                            url: d.pdfUrl,
+                                            downloadUrl: d.pdfUrl,
+                                            title: `📄 Доплата #${tr.id} (${tr.weekLabel})`,
+                                            subtitle: trSubtitle,
+                                            directorAction: trDirAction,
+                                          });
+                                          fetchData(true);
+                                        } else {
+                                          showToast('Не удалось сформировать PDF доплаты', 'error');
+                                        }
+                                      } catch {
+                                        showToast('Ошибка при открытии PDF доплаты', 'error');
+                                      }
+                                    }}
+                                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-50 hover:bg-slate-100 dark:bg-slate-800 text-slate-900 dark:text-white border border-slate-200 dark:border-slate-700 text-[11px] font-semibold cursor-pointer"
+                                  >
+                                    📄 PDF
+                                  </button>
+                                </>
+                              );
+                            })()}
                             {canEditOrDelTranche && (
                               <>
                                 <button
@@ -2518,7 +2642,22 @@ export default function TripsTab({ currentUser, projects, users, highlightTripId
                             {ar.receiptFileUrl && (
                               <button
                                 type="button"
-                                onClick={() => setPreviewFile({ url: formatTelegramOrFileUrl(ar.receiptFileUrl), title: `🧾 Чек / документ проживания #${ar.id}` })}
+                                onClick={() =>
+                                  setPreviewFile({
+                                    url: formatTelegramOrFileUrl(ar.receiptFileUrl),
+                                    title: `🧾 Чек / документ проживания #${ar.id}`,
+                                    subtitle: `Проживание #${ar.id} · Командировка #${t.id} (${t.destination}) · ${ar.employee?.name || 'Сотрудник'} · ${formatMoney(ar.amount || 0)}`,
+                                    directorAction:
+                                      canFinancialApprove(currentUser) && ar.status === 'PENDING_DIRECTOR'
+                                        ? {
+                                            approveLabel: '✅ Одобрить',
+                                            rejectLabel: '❌ Отклонить',
+                                            onApprove: () => handleAccommodationAction(ar.id, 'APPROVE', Number(ar.amount) || 0, { skipConfirm: true }),
+                                            onReject: () => handleAccommodationAction(ar.id, 'REJECT', Number(ar.amount) || 0),
+                                          }
+                                        : null,
+                                  })
+                                }
                                 className="inline-flex items-center gap-1 ml-2 px-2 py-0.5 rounded-lg bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-100 border border-slate-200 dark:border-slate-700 hover:bg-slate-50 text-[11px] font-semibold cursor-pointer"
                               >
                                 🧾 Чек

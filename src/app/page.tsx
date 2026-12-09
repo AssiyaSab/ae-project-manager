@@ -10,7 +10,9 @@ import SalesTab from '@/components/SalesTab';
 import ProjectEstimateModal from '@/components/ProjectEstimateModal';
 import { HelpGuideModal } from '@/components/HelpGuideModal';
 import DbLoadingIndicator, { InlineClockSpinner } from '@/components/DbLoadingIndicator';
-import { formatDate, formatDateTime } from '@/lib/formatters';
+import FilePreviewModal, { formatTelegramOrFileUrl, PreviewFileData } from '@/components/FilePreviewModal';
+import { formatDate, formatDateTime, formatMoney } from '@/lib/formatters';
+import { canFinancialApprove } from '@/lib/tripRules';
 
 interface User {
   id: number;
@@ -106,6 +108,7 @@ export default function Home() {
   const [alerts, setAlerts] = useState<Alert[]>([]);
   const [auditLogs, setAuditLogs] = useState<any[]>([]);
   const [supplyPurchases, setSupplyPurchases] = useState<any[]>([]);
+  const [dashboardPreviewFile, setDashboardPreviewFile] = useState<PreviewFileData | null>(null);
   const [expandedProjectIds, setExpandedProjectIds] = useState<number[]>([]);
   
   // Simulator State
@@ -547,7 +550,7 @@ export default function Home() {
       const requests: Promise<any>[] = [
         fetchProjectsAndUsers ? fetch('/api/projects', { headers, cache: 'no-store' }).then(r => r.json()) : Promise.resolve(null),
         fetchProjectsAndUsers ? fetch('/api/users', { headers, cache: 'no-store' }).then(r => r.json()) : Promise.resolve(null),
-        fetch('/api/purchases?limit=15', { headers, cache: 'no-store' }).then(r => r.json()).catch(() => [])
+        fetch('/api/purchases?limit=50', { headers, cache: 'no-store' }).then(r => r.json()).catch(() => [])
       ];
 
       if (isAdmin) {
@@ -580,6 +583,100 @@ export default function Home() {
     } finally {
       setIsInitialLoading(false);
     }
+  };
+
+  const handleDashboardPurchaseDecision = async (
+    pur: any,
+    targetStatus: 'APPROVED_FOR_PAYMENT' | 'APPROVED_EXPENSE' | 'REJECTED',
+    skipConfirm = false
+  ): Promise<boolean> => {
+    if (!skipConfirm && targetStatus === 'REJECTED') {
+      if (!window.confirm(`Отклонить заявку #${pur.id}?`)) return false;
+    }
+    let pinCode: string | undefined;
+    if (targetStatus === 'APPROVED_FOR_PAYMENT' && Number(pur.amount) >= 500000) {
+      const entered = window.prompt(
+        `🔒 Крупная сумма счёта (${formatMoney(Number(pur.amount))} превышает 500 000 ₸).\nВведите ваш персональный 4-значный ПИН-код:`
+      );
+      if (!entered) return false;
+      pinCode = entered.trim();
+    }
+    const pass = adminPassword || localStorage.getItem('ae_admin_password') || '';
+    const login = localStorage.getItem('ae_auth_login') || currentUser?.login || '';
+    try {
+      const res = await fetch('/api/purchases', {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-admin-password': pass,
+          'x-auth-password': pass,
+          'x-auth-login': login,
+        },
+        body: JSON.stringify({ id: pur.id, status: targetStatus, ...(pinCode ? { pinCode } : {}) }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        showToast(data.error || 'Ошибка при обновлении статуса', 'error');
+        return false;
+      }
+      setSupplyPurchases((prev) => prev.map((x) => (x.id === pur.id ? { ...x, ...data } : x)));
+      showToast(
+        targetStatus === 'REJECTED'
+          ? '✅ Заявка отклонена'
+          : '✅ Счёт утверждён и передан в бухгалтерию',
+        'success'
+      );
+      return true;
+    } catch {
+      showToast('Ошибка сети при обновлении статуса', 'error');
+      return false;
+    }
+  };
+
+  const openDashboardInvoicePreview = (pur: any) => {
+    const rawFile = pur.invoiceFileUrl || pur.fileUrl;
+    if (!rawFile) return;
+    const rawInvUrl = String(rawFile).startsWith('data:')
+      ? `/api/purchases/invoice-file?id=${pur.id}`
+      : formatTelegramOrFileUrl(rawFile);
+    const isApproved = [
+      'APPROVED_FOR_PAYMENT',
+      'PAID_AND_ORDERED',
+      'PAID',
+      'POA_ISSUED',
+      'IN_TRANSIT',
+      'PARTIALLY_DELIVERED',
+      'RECEIVED_PENDING_DOCS',
+      'DELIVERED',
+      'COMPLETED',
+    ].includes(pur.status);
+    const cachedStamped = isApproved && pur.stampedFileUrl ? pur.stampedFileUrl : null;
+    const isDirector = canFinancialApprove(currentUser);
+    const subtitle = `Заявка #${pur.id} · ${pur.project?.name || 'Без проекта'} · ${pur.supplierName || pur.requester?.name || 'Поставщик не указан'} · ${Number(pur.amount) > 0 ? formatMoney(Number(pur.amount)) : 'Сумма не указана'}`;
+
+    setDashboardPreviewFile({
+      url: cachedStamped || (isApproved && pur.invoiceFileUrl ? `/api/purchases/invoice-stamped/${pur.id}` : rawInvUrl),
+      downloadUrl: cachedStamped || (isApproved && pur.invoiceFileUrl ? `/api/purchases/invoice-stamped/${pur.id}` : undefined),
+      fallbackUrl: rawInvUrl,
+      title: `📄 Счёт поставщика (Заявка #${pur.id})`,
+      subtitle,
+      directorAction:
+        isDirector && pur.status === 'PENDING_PAYMENT_APPROVAL'
+          ? {
+              approveLabel: '✅ Утвердить к оплате',
+              rejectLabel: '❌ Отклонить',
+              onApprove: () => handleDashboardPurchaseDecision(pur, 'APPROVED_FOR_PAYMENT', true),
+              onReject: () => handleDashboardPurchaseDecision(pur, 'REJECTED', false),
+            }
+          : isDirector && pur.status === 'PENDING_EXPENSE'
+            ? {
+                approveLabel: '✅ Одобрить подотчёт',
+                rejectLabel: '❌ Отклонить',
+                onApprove: () => handleDashboardPurchaseDecision(pur, 'APPROVED_EXPENSE', true),
+                onReject: () => handleDashboardPurchaseDecision(pur, 'REJECTED', false),
+              }
+            : null,
+    });
   };
 
   // Fetch data whenever password changes
@@ -1976,6 +2073,72 @@ export default function Home() {
                 </button>
               </div>
 
+              {/* Счета на утверждение Директора (встроенный просмотрщик + утверждение в 1 клик) */}
+              {canFinancialApprove(currentUser) && (() => {
+                const pendingForDirector = supplyPurchases.filter((pur: any) =>
+                  ['PENDING_PAYMENT_APPROVAL', 'PENDING_EXPENSE'].includes(pur.status)
+                );
+                if (pendingForDirector.length === 0) return null;
+                return (
+                  <section className="mb-4 p-4 rounded-2xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 shadow-xs">
+                    <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+                      <div className="text-sm font-bold text-slate-900 dark:text-white">
+                        ⏳ Счета на утверждение Директора ({pendingForDirector.length})
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => openPurchasesWithFilter('PENDING_GIP')}
+                        className="text-xs font-semibold text-slate-700 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white underline cursor-pointer bg-transparent border-0"
+                      >
+                        Все счета в Закупках ТМЦ →
+                      </button>
+                    </div>
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                      {pendingForDirector.slice(0, 6).map((pur: any) => (
+                        <div
+                          key={`dir-dash-pur-${pur.id}`}
+                          className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 p-3 rounded-xl bg-slate-50 dark:bg-slate-900/70 border border-slate-200 dark:border-slate-700"
+                        >
+                          <div className="min-w-0">
+                            <div className="text-xs sm:text-sm font-bold text-slate-900 dark:text-white truncate">
+                              #{pur.id} · {pur.supplierName || pur.title}
+                            </div>
+                            <div className="text-[11px] sm:text-xs text-slate-600 dark:text-slate-300 truncate mt-0.5">
+                              {pur.project?.name || 'Без проекта'} ·{' '}
+                              <strong className="text-slate-900 dark:text-white tabular-nums">
+                                {Number(pur.amount) > 0 ? formatMoney(Number(pur.amount)) : 'Сумма не указана'}
+                              </strong>
+                            </div>
+                          </div>
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            {(pur.invoiceFileUrl || pur.fileUrl) ? (
+                              <button
+                                type="button"
+                                onClick={() => openDashboardInvoicePreview(pur)}
+                                className="inline-flex items-center justify-center min-h-[38px] px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 dark:bg-white dark:hover:bg-slate-200 text-white dark:text-slate-900 text-xs font-semibold cursor-pointer"
+                              >
+                                📄 Просмотреть счёт
+                              </button>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setHighlightPurchaseId(pur.id);
+                                  setActiveTab('purchases');
+                                }}
+                                className="inline-flex items-center justify-center min-h-[38px] px-3 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-900 dark:text-white border border-slate-300 dark:border-slate-600 text-xs font-semibold cursor-pointer"
+                              >
+                                Открыть заявку
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </section>
+                );
+              })()}
+
               {/* Панель фильтров задач по направлениям */}
               <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center', marginBottom: '14px', padding: '10px 14px', borderRadius: '14px', background: theme === 'dark' ? '#1E293B' : '#FFFFFF', border: '1px solid var(--border-color)' }}>
                 <span style={{ fontSize: '0.8rem', color: 'var(--text-muted)', fontWeight: 600, marginRight: '4px' }}>Раздел задач:</span>
@@ -2511,14 +2674,28 @@ export default function Home() {
                                 <div
                                   key={pur.id}
                                   onClick={() => { setHighlightPurchaseId(pur.id); setActiveTab('purchases'); }}
-                                  style={{ fontSize: '0.75rem', color: 'var(--text-primary)', cursor: 'pointer', display: 'flex', justifyContent: 'space-between', gap: '8px' }}
+                                  style={{ fontSize: '0.75rem', color: 'var(--text-primary)', cursor: 'pointer', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}
                                 >
-                                  <span>#{pur.id} {pur.title}</span>
-                                  {(pur.expectedDeliveryDate || pur.plannedDeliveryDate) && (
-                                    <span style={{ color: '#fbbf24', whiteSpace: 'nowrap' }}>
-                                      🚚 {new Date(pur.expectedDeliveryDate || pur.plannedDeliveryDate).toLocaleDateString('ru-RU')}
-                                    </span>
-                                  )}
+                                  <span className="truncate">#{pur.id} {pur.title}</span>
+                                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', flexShrink: 0 }}>
+                                    {(pur.invoiceFileUrl || pur.fileUrl) && (
+                                      <button
+                                        type="button"
+                                        onClick={(e) => {
+                                          e.stopPropagation();
+                                          openDashboardInvoicePreview(pur);
+                                        }}
+                                        className="px-2 py-0.5 rounded bg-white dark:bg-slate-800 text-slate-900 dark:text-white border border-slate-300 dark:border-slate-600 text-[11px] font-semibold cursor-pointer"
+                                      >
+                                        📄 Счёт
+                                      </button>
+                                    )}
+                                    {(pur.expectedDeliveryDate || pur.plannedDeliveryDate) && (
+                                      <span style={{ color: '#fbbf24', whiteSpace: 'nowrap' }}>
+                                        🚚 {new Date(pur.expectedDeliveryDate || pur.plannedDeliveryDate).toLocaleDateString('ru-RU')}
+                                      </span>
+                                    )}
+                                  </span>
                                 </div>
                               ))}
                             </div>
@@ -3892,6 +4069,11 @@ export default function Home() {
           </div>
         </div>
       )}
+
+      <FilePreviewModal
+        file={dashboardPreviewFile}
+        onClose={() => setDashboardPreviewFile(null)}
+      />
     </div>
   );
 }
