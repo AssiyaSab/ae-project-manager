@@ -1656,6 +1656,25 @@ export async function PATCH(request: Request) {
       }
     }
 
+    const isAuthor = Boolean(currentPurchase.requesterId && currentPurchase.requesterId === user.id);
+    const isPurchasePaidOrClosed =
+      currentPurchase.paidAt !== null ||
+      ['PAID', 'PAID_AND_ORDERED', 'POA_ISSUED', 'IN_TRANSIT', 'PARTIALLY_DELIVERED', 'RECEIVED_PENDING_DOCS', 'DELIVERED', 'AWAITING_ACT', 'COMPLETED', 'PAID_EXPENSE'].includes(currentPurchase.status);
+    if (
+      isPurchasePaidOrClosed &&
+      !['ADMIN', 'CHIEF_ACCOUNTANT'].includes(user.role) &&
+      !isChiefAccountantUser(user) &&
+      isAuthor &&
+      status === undefined &&
+      !hasPoaPayload &&
+      (title !== undefined || amount !== undefined || projectId !== undefined || fileUrl !== undefined)
+    ) {
+      return NextResponse.json(
+        { error: 'Редактирование оплаченной заявки доступно только Директору, Админу или Главному бухгалтеру' },
+        { status: 403 }
+      );
+    }
+
     const data: any = {};
     if (status !== undefined) data.status = status;
     if (discipline !== undefined && ['KIP', 'ELECTRO', 'GENERAL'].includes(discipline)) data.discipline = discipline;
@@ -1715,7 +1734,7 @@ export async function PATCH(request: Request) {
     if (plannedDeliveryDate !== undefined) data.plannedDeliveryDate = plannedDeliveryDate ? new Date(plannedDeliveryDate) : null;
     if (expectedDeliveryDate !== undefined) data.expectedDeliveryDate = expectedDeliveryDate ? new Date(expectedDeliveryDate) : null;
     if (supplyComment !== undefined) data.supplyComment = supplyComment;
-    if (invoiceComment !== undefined && ['MANAGER', 'SUPPLY', 'ADMIN', 'ACCOUNTANT', 'CHIEF_ACCOUNTANT'].includes(user.role)) {
+    if (invoiceComment !== undefined && (['MANAGER', 'SUPPLY', 'ADMIN', 'ACCOUNTANT', 'CHIEF_ACCOUNTANT'].includes(user.role) || currentPurchase.requesterId === user.id)) {
       data.invoiceComment = invoiceComment ? String(invoiceComment).trim() : null;
     }
     if (invoiceFileUrl !== undefined) {
@@ -2415,25 +2434,27 @@ export async function DELETE(request: Request) {
 
     const isAuthor = Boolean(existing.requesterId && existing.requesterId === user.id);
     const hasPaidInvoice = (existing.invoices || []).some((inv) => inv.status === 'PAID' || inv.paidAt !== null);
-    const authorDeletableStatuses = [
-      'NEW',
-      'PENDING_DEPARTMENT_HEAD',
-      'PENDING_APPROVAL',
-      'PENDING',
-      'IN_SUPPLY',
-      'IN_PROCUREMENT',
-      'PENDING_PAYMENT_APPROVAL',
-      'REJECTED',
-    ];
+    const isPaidOrClosed = [
+      'PAID',
+      'PAID_AND_ORDERED',
+      'POA_ISSUED',
+      'IN_TRANSIT',
+      'PARTIALLY_DELIVERED',
+      'RECEIVED_PENDING_DOCS',
+      'DELIVERED',
+      'AWAITING_ACT',
+      'COMPLETED',
+      'PAID_EXPENSE',
+    ].includes(existing.status);
     const canAuthorDelete =
       isAuthor &&
-      authorDeletableStatuses.includes(existing.status) &&
+      !isPaidOrClosed &&
       !hasPaidInvoice &&
       existing.paidAt === null;
 
-    if (user.role !== 'ADMIN' && !canAuthorDelete) {
+    if (user.role !== 'ADMIN' && !isChiefAccountantUser(user) && !canAuthorDelete) {
       return NextResponse.json(
-        { error: 'Удалить заявку может только Директор или её автор до утверждения к оплате и оплаты' },
+        { error: 'Удалить заявку может только Директор, Главбух или её автор до оплаты' },
         { status: 403 }
       );
     }

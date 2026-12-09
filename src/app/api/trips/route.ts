@@ -373,16 +373,19 @@ export async function POST(request: Request) {
     const dept = ['KIPIA', 'ELECTRIC', 'GENERAL'].includes(department)
       ? department
       : (user.role === 'MANAGER' && (userDept === 'KIPIA' || userDept === 'ELECTRIC') ? userDept : 'GENERAL');
+    const isDirectorDirect = canFinancialApprove(user);
     const isDeptHeadDirect =
       user.role === 'MANAGER' &&
       (dept === 'KIPIA' || dept === 'ELECTRIC') &&
       canApproveTripDepartment(user as any, dept);
-    const needsDeptHead = (dept === 'KIPIA' || dept === 'ELECTRIC') && !canFinancialApprove(user) && !isDeptHeadDirect;
-    const initialStatus = isDeptHeadDirect
-      ? 'APPROVED_BY_DIRECTOR'
-      : needsDeptHead
-        ? 'PENDING_DEPARTMENT_HEAD'
-        : 'PENDING_APPROVAL';
+    const needsDeptHead = (dept === 'KIPIA' || dept === 'ELECTRIC') && !isDirectorDirect && !isDeptHeadDirect;
+    const initialStatus = isDirectorDirect
+      ? 'DOCS_READY'
+      : isDeptHeadDirect
+        ? 'APPROVED_BY_DIRECTOR'
+        : needsDeptHead
+          ? 'PENDING_DEPARTMENT_HEAD'
+          : 'PENDING_APPROVAL';
     const now = new Date();
     const groupId = targetEmployeeIds.length > 1 ? `GRP-${Date.now()}` : null;
 
@@ -449,13 +452,21 @@ export async function POST(request: Request) {
               },
             }
           : {}),
-        ...(isDeptHeadDirect
+        ...(isDirectorDirect
           ? {
-              deptHeadApprovedAt: now,
-              deptHeadName: (user as any).name || 'Руководитель направления',
+              directorApprovedAt: now,
               approvedAt: now,
+              approvedById: user.id > 0 && user.id !== 999 ? user.id : null,
+              approvedByName: `${(user as any).title ? `${(user as any).title} ` : ''}${(user as any).name || 'Директор'}`.trim(),
+              directorName: (user as any).name || 'Директор',
             }
-          : {}),
+          : isDeptHeadDirect
+            ? {
+                deptHeadApprovedAt: now,
+                deptHeadName: (user as any).name || 'Руководитель направления',
+                approvedAt: now,
+              }
+            : {}),
       },
       include: {
         employee: true,
@@ -1179,23 +1190,15 @@ export async function DELETE(request: Request) {
     }
 
     const isAuthor = Boolean(existing.employeeId && existing.employeeId === user.id);
-    const authorDeletableStatuses = [
-      'PENDING_DEPARTMENT_HEAD',
-      'PENDING_APPROVAL',
-      'PENDING',
-      'PENDING_BUDGET',
-      'APPROVED_BY_DIRECTOR',
-      'REJECTED',
-    ];
-    const canAuthorDelete = isAuthor && authorDeletableStatuses.includes(existing.status) && !existing.orderNumber;
+    const canAuthorDelete = isAuthor && !['PAID', 'DOCS_SUBMITTED', 'COMPLETED'].includes(existing.status);
     const canManagerDelete =
       user.role === 'MANAGER' &&
       (canApproveTripDepartment(user as any, existing.department) || existing.employeeId === user.id) &&
-      !['PAID', 'DOCS_SUBMITTED'].includes(existing.status);
+      !['PAID', 'DOCS_SUBMITTED', 'COMPLETED'].includes(existing.status);
 
-    if (user.role !== 'ADMIN' && !canAuthorDelete && !canManagerDelete) {
+    if (user.role !== 'ADMIN' && !isChiefAccountantUser(user) && !canAuthorDelete && !canManagerDelete) {
       return NextResponse.json(
-        { error: 'Удалить командировку может только Директор, руководитель направления (до оплаты) или автор до выпуска приказа' },
+        { error: 'Удалить командировку может только Директор, Главбух, руководитель направления или автор до оплаты' },
         { status: 403 }
       );
     }

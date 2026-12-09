@@ -54,7 +54,7 @@ export async function POST(request: Request) {
 
     if (!['APPROVED_BY_DIRECTOR', 'DOCS_READY', 'APPROVED_FOR_PAYMENT', 'APPROVED', 'PAID'].includes(trip.status)) {
       return NextResponse.json(
-        { error: 'Запрос недельного транша доступен только после одобрения основной командировки Директором' },
+        { error: 'Запрос доплаты к командировке доступен только после одобрения основной командировки' },
         { status: 400 }
       );
     }
@@ -63,67 +63,106 @@ export async function POST(request: Request) {
       trip.employeeId === user.id ||
       trip.participants.some((p) => p.employeeId === user.id);
     if (!isParticipant && !['ADMIN', 'MANAGER', 'ACCOUNTANT', 'CHIEF_ACCOUNTANT'].includes(user.role)) {
-      return NextResponse.json({ error: 'Недостаточно прав для запроса недельного транша' }, { status: 403 });
+      return NextResponse.json({ error: 'Недостаточно прав для запроса доплаты к командировке' }, { status: 403 });
     }
 
-    const numDays = Math.max(1, Number(daysCount) || 7);
+    const numDays = Math.max(0, Number(daysCount) || 0);
     const numDaily = Math.max(0, parseMoney(dailyAllowance));
     const numAccom = Math.max(0, parseMoney(accommodationCost));
     const numOther = Math.max(0, parseMoney(otherExpenses));
     const totalAmount = Math.round((numDaily + numAccom + numOther) * 100) / 100;
 
     if (totalAmount <= 0) {
-      return NextResponse.json({ error: 'Общая сумма транша должна быть больше 0 ₸' }, { status: 400 });
+      return NextResponse.json({ error: 'Общая сумма доплаты должна быть больше 0 ₸' }, { status: 400 });
     }
+
+    const isDirectorAutoApprove = canFinancialApprove(user);
+    const dirSig = isDirectorAutoApprove
+      ? formatDirectorSignature((user as any).name, (user as any).title)
+      : null;
 
     const tranche = await prisma.tripWeeklyTranche.create({
       data: {
         tripId: trip.id,
         requesterId: user.id && user.id > 0 && user.id !== 999 ? user.id : trip.employeeId,
-        weekLabel: String(weekLabel || `Неделя (${numDays} дн.)`).trim(),
+        weekLabel: String(weekLabel || (numDays > 0 ? `Доплата (+${numDays} дн.)` : 'Доплата к командировке')).trim(),
         daysCount: numDays,
         dailyAllowance: numDaily,
         accommodationCost: numAccom,
         otherExpenses: numOther,
         totalAmount,
         comment: comment ? String(comment).trim() : null,
-        status: 'PENDING_DIRECTOR',
+        status: isDirectorAutoApprove ? 'APPROVED_BY_DIRECTOR' : 'PENDING_DIRECTOR',
+        ...(isDirectorAutoApprove
+          ? {
+              directorApprovedAt: new Date(),
+              approvedById: user.id > 0 && user.id !== 999 ? user.id : null,
+              approvedByName: dirSig,
+            }
+          : {}),
       },
       include: { requester: { select: { id: true, name: true } } },
     });
 
     try {
-      const directors = await prisma.user.findMany({
-        where: { role: 'ADMIN', telegramId: { not: null }, isActive: true },
-      });
-      const msg =
-        `💵 *Запрос недельного транша #${tranche.id} по командировке #${trip.id}*\n\n` +
-        `• *Проект:* ${trip.project?.name || 'Не указан'}\n` +
-        `• *Маршрут:* ${trip.destination}\n` +
-        `• *Период:* ${tranche.weekLabel} (${tranche.daysCount} дн.)\n` +
-        `• *Инициатор:* ${tranche.requester?.name || (user as any).name || 'Руководитель'}\n` +
-        `• *Суточные:* ${numDaily.toLocaleString('ru-RU')} ₸\n` +
-        (numAccom > 0 ? `• *Проживание:* ${numAccom.toLocaleString('ru-RU')} ₸\n` : '') +
-        (numOther > 0 ? `• *Прочие расходы:* ${numOther.toLocaleString('ru-RU')} ₸\n` : '') +
-        `• *Итого к выдаче:* *${totalAmount.toLocaleString('ru-RU')} ₸*\n` +
-        (tranche.comment ? `• *Комментарий:* ${tranche.comment}\n` : '') +
-        `\n👉 Утвердить выдачу недельного транша?`;
-      const kb = {
-        inline_keyboard: [[
-          { text: '✅ Одобрить транш', callback_data: `trip_tranche_approve_${tranche.id}` },
-          { text: '❌ Отклонить', callback_data: `trip_tranche_reject_${tranche.id}` },
-        ]],
-      };
-      for (const d of directors) {
-        if (d.telegramId) {
-          await sendTelegramMessage(d.telegramId, msg, { parse_mode: 'Markdown', reply_markup: kb });
+      if (isDirectorAutoApprove) {
+        const chiefAccs = await prisma.user.findMany({
+          where: {
+            OR: [
+              { role: 'CHIEF_ACCOUNTANT' },
+              { role: 'ACCOUNTANT', title: { contains: 'главн', mode: 'insensitive' } },
+            ],
+            telegramId: { not: null },
+          },
+        });
+        const msg =
+          `💵✅ *Доплата к командировке #${tranche.id} (${dirSig}) передана в оплату!*\n\n` +
+          `• *Командировка:* #${trip.id} (${trip.destination})\n` +
+          `• *Назначение:* ${tranche.weekLabel}\n` +
+          `• *Сумма к выплате:* *${totalAmount.toLocaleString('ru-RU')} ₸*\n` +
+          (tranche.comment ? `• *Комментарий:* ${tranche.comment}\n` : '') +
+          `\n👉 Подтвердите перечисление средств:`;
+        const kb = {
+          inline_keyboard: [[{ text: '💳 Выплатить доплату', callback_data: `trip_tranche_pay_${tranche.id}` }]],
+        };
+        for (const ca of chiefAccs) {
+          if (ca.telegramId) {
+            await sendTelegramMessage(ca.telegramId, msg, { parse_mode: 'Markdown', reply_markup: kb });
+          }
+        }
+      } else {
+        const directors = await prisma.user.findMany({
+          where: { role: 'ADMIN', telegramId: { not: null }, isActive: true },
+        });
+        const msg =
+          `💵 *Запрос доплаты #${tranche.id} по командировке #${trip.id}*\n\n` +
+          `• *Проект:* ${trip.project?.name || 'Не указан'}\n` +
+          `• *Маршрут:* ${trip.destination}\n` +
+          `• *Назначение:* ${tranche.weekLabel}\n` +
+          `• *Инициатор:* ${tranche.requester?.name || (user as any).name || 'Сотрудник'}\n` +
+          (numDaily > 0 ? `• *Доп. суточные (${numDays} дн.):* ${numDaily.toLocaleString('ru-RU')} ₸\n` : '') +
+          (numAccom > 0 ? `• *Проживание:* ${numAccom.toLocaleString('ru-RU')} ₸\n` : '') +
+          (numOther > 0 ? `• *Билет / проезд:* ${numOther.toLocaleString('ru-RU')} ₸\n` : '') +
+          `• *Итого к доплате:* *${totalAmount.toLocaleString('ru-RU')} ₸*\n` +
+          (tranche.comment ? `• *Комментарий:* ${tranche.comment}\n` : '') +
+          `\n👉 Утвердить доплату к командировке?`;
+        const kb = {
+          inline_keyboard: [[
+            { text: '✅ Одобрить доплату', callback_data: `trip_tranche_approve_${tranche.id}` },
+            { text: '❌ Отклонить', callback_data: `trip_tranche_reject_${tranche.id}` },
+          ]],
+        };
+        for (const d of directors) {
+          if (d.telegramId) {
+            await sendTelegramMessage(d.telegramId, msg, { parse_mode: 'Markdown', reply_markup: kb });
+          }
         }
       }
     } catch (tgErr) {
       console.error('TG notify tranche POST error:', tgErr);
     }
 
-    await createAuditLog(user.id || null, 'CREATE_TRIP_TRANCHE', `Запрошен недельный транш #${tranche.id} к командировке #${trip.id} (${totalAmount} ₸)`);
+    await createAuditLog(user.id || null, 'CREATE_TRIP_TRANCHE', `Запрошена доплата #${tranche.id} к командировке #${trip.id} (${totalAmount} ₸)`);
     const bakedUrl = await generateAndSaveTranchePdf(tranche.id).catch(() => null);
     return NextResponse.json({ ...tranche, ...(bakedUrl ? { pdfUrl: bakedUrl } : {}) });
   } catch (error) {
@@ -151,6 +190,48 @@ export async function PATCH(request: Request) {
     });
     if (!tranche) {
       return NextResponse.json({ error: 'Недельный транш не найден' }, { status: 404 });
+    }
+
+    if (action === 'EDIT') {
+      const isAuthor =
+        Boolean(tranche.requesterId && tranche.requesterId === user.id) ||
+        Boolean(tranche.trip?.employeeId && tranche.trip.employeeId === user.id);
+      const canEdit =
+        ['ADMIN', 'DIRECTOR'].includes(user.role) ||
+        isChiefAccountantUser(user) ||
+        (isAuthor && tranche.status !== 'PAID');
+      if (!canEdit) {
+        return NextResponse.json(
+          { error: 'Редактировать доплату может только автор до оплаты или Администратор / Главбух' },
+          { status: 403 }
+        );
+      }
+
+      const numDays = body.daysCount !== undefined ? Math.max(0, Number(body.daysCount) || 0) : tranche.daysCount;
+      const numDaily = body.dailyAllowance !== undefined ? Math.max(0, parseMoney(body.dailyAllowance)) : tranche.dailyAllowance;
+      const numAccom = body.accommodationCost !== undefined ? Math.max(0, parseMoney(body.accommodationCost)) : tranche.accommodationCost;
+      const numOther = body.otherExpenses !== undefined ? Math.max(0, parseMoney(body.otherExpenses)) : tranche.otherExpenses;
+      const totalAmount = Math.round((numDaily + numAccom + numOther) * 100) / 100;
+      if (totalAmount <= 0) {
+        return NextResponse.json({ error: 'Общая сумма доплаты должна быть больше 0 ₸' }, { status: 400 });
+      }
+
+      const updated = await prisma.tripWeeklyTranche.update({
+        where: { id: tranche.id },
+        data: {
+          ...(body.weekLabel !== undefined ? { weekLabel: String(body.weekLabel).trim() || tranche.weekLabel } : {}),
+          daysCount: numDays,
+          dailyAllowance: numDaily,
+          accommodationCost: numAccom,
+          otherExpenses: numOther,
+          totalAmount,
+          ...(body.comment !== undefined ? { comment: body.comment ? String(body.comment).trim() : null } : {}),
+        },
+        include: { requester: { select: { id: true, name: true } } },
+      });
+      await createAuditLog(user.id || null, 'EDIT_TRIP_TRANCHE', `Изменена доплата #${tranche.id} (${totalAmount} ₸)`);
+      const bakedUrl = await generateAndSaveTranchePdf(tranche.id).catch(() => null);
+      return NextResponse.json({ ...updated, ...(bakedUrl ? { pdfUrl: bakedUrl } : {}) });
     }
 
     if (action === 'APPROVE') {
@@ -301,11 +382,11 @@ export async function DELETE(request: Request) {
       Boolean(existing.requesterId && existing.requesterId === user.id) ||
       Boolean(existing.trip?.employeeId && existing.trip.employeeId === user.id);
     const canDelete =
-      ['ADMIN', 'DIRECTOR'].includes(user.role) || (isAuthor && existing.status !== 'PAID');
+      ['ADMIN', 'DIRECTOR'].includes(user.role) || isChiefAccountantUser(user) || (isAuthor && existing.status !== 'PAID');
 
     if (!canDelete) {
       return NextResponse.json(
-        { error: 'Удалить недельный транш может только Администратор/Директор или автор до оплаты' },
+        { error: 'Удалить доплату может только Администратор/Главбух или автор до оплаты' },
         { status: 403 }
       );
     }

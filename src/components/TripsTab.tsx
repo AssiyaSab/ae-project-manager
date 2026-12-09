@@ -135,13 +135,18 @@ export default function TripsTab({ currentUser, projects, users, highlightTripId
   const [newCommentText, setNewCommentText] = useState('');
   const [isSubmittingComment, setIsSubmittingComment] = useState(false);
 
-  // Модальное окно «💵 Запросить транш на неделю (суточные + жилье)»
+  // Модальное окно «➕ Запросить доплату к командировке»
   const [trancheModalTrip, setTrancheModalTrip] = useState<any>(null);
+  const [editingTrancheId, setEditingTrancheId] = useState<number | null>(null);
   const [trancheWeekLabel, setTrancheWeekLabel] = useState('');
-  const [trancheDays, setTrancheDays] = useState('7');
-  const [trancheDailyAllowance, setTrancheDailyAllowance] = useState('');
+  const [trancheNewEndDate, setTrancheNewEndDate] = useState('');
+  const [trancheDays, setTrancheDays] = useState('0');
+  const [trancheDailyAllowance, setTrancheDailyAllowance] = useState('0');
   const [trancheAccomCost, setTrancheAccomCost] = useState('');
   const [trancheOtherCost, setTrancheOtherCost] = useState('');
+  const [trancheTicketFileUrl, setTrancheTicketFileUrl] = useState('');
+  const [trancheAccomFileUrl, setTrancheAccomFileUrl] = useState('');
+  const [isUploadingTrancheFile, setIsUploadingTrancheFile] = useState(false);
   const [trancheComment, setTrancheComment] = useState('');
   const [isSubmittingTranche, setIsSubmittingTranche] = useState(false);
 
@@ -612,50 +617,93 @@ export default function TripsTab({ currentUser, projects, users, highlightTripId
     }
   };
 
-  const openTrancheModal = (t: any) => {
-    const pCount = Math.max(1, Array.isArray(t.participants) && t.participants.length > 0 ? t.participants.length : 1);
-    const rate = Number(t.dailyAllowanceRate) || rates.standardRate || 10000;
-    const nonRejectedCount = Array.isArray(t.weeklyTranches)
-      ? t.weeklyTranches.filter((tr: any) => tr.status !== 'REJECTED').length
-      : 0;
-    const nextPeriod = getNextMondayTranchePeriod(t.startDate, t.endDate, nonRejectedCount);
+  const openTrancheModal = (t: any, existingTranche?: any) => {
     setTrancheModalTrip(t);
-    setTrancheDays(String(nextPeriod.days));
-    setTrancheDailyAllowance(String(Math.round(rate * nextPeriod.days * pCount * 100) / 100));
-    setTrancheAccomCost('');
-    setTrancheOtherCost('');
-    setTrancheComment('');
-    setTrancheWeekLabel(nextPeriod.label);
+    setEditingTrancheId(existingTranche?.id || null);
+    setTrancheNewEndDate('');
+    setTrancheTicketFileUrl('');
+    setTrancheAccomFileUrl('');
+    if (existingTranche) {
+      setTrancheDays(String(existingTranche.daysCount ?? 0));
+      setTrancheDailyAllowance(String(existingTranche.dailyAllowance ?? 0));
+      setTrancheAccomCost(existingTranche.accommodationCost > 0 ? String(existingTranche.accommodationCost) : '');
+      setTrancheOtherCost(existingTranche.otherExpenses > 0 ? String(existingTranche.otherExpenses) : '');
+      setTrancheComment(existingTranche.comment || '');
+      setTrancheWeekLabel(existingTranche.weekLabel || 'Доплата к командировке');
+    } else {
+      setTrancheDays('0');
+      setTrancheDailyAllowance('0');
+      setTrancheAccomCost('');
+      setTrancheOtherCost('');
+      setTrancheComment('');
+      setTrancheWeekLabel('');
+    }
   };
 
   const handleTrancheSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!trancheModalTrip || isSubmittingTranche) return;
+    if (!trancheModalTrip || isSubmittingTranche || isUploadingTrancheFile) return;
+
+    const numDays = Math.max(0, Number(trancheDays) || 0);
+    const numDaily = Math.max(0, Number(trancheDailyAllowance) || 0);
+    const numAccom = Math.max(0, Number(trancheAccomCost) || 0);
+    const numOther = Math.max(0, Number(trancheOtherCost) || 0);
+    if (numDaily + numAccom + numOther <= 0) {
+      showToast('Укажите сумму хотя бы по одному пункту доплаты', 'error');
+      return;
+    }
+
+    const parts: string[] = [];
+    if (numOther > 0) parts.push('Обратный билет / проезд');
+    if (numDays > 0 || numDaily > 0) {
+      parts.push(
+        trancheNewEndDate
+          ? `Продление до ${formatDate(trancheNewEndDate)} (+${numDays} дн.)`
+          : `Продление (+${numDays} дн.)`
+      );
+    }
+    if (numAccom > 0) parts.push('Проживание (по факту)');
+    const autoLabel = trancheWeekLabel.trim() || parts.join(' + ') || 'Доплата к командировке';
+
+    const fileNotes = [
+      trancheTicketFileUrl ? `Билет: ${trancheTicketFileUrl}` : '',
+      trancheAccomFileUrl ? `Счёт проживания: ${trancheAccomFileUrl}` : '',
+    ].filter(Boolean);
+    const combinedComment = [trancheComment.trim(), ...fileNotes].filter(Boolean).join('\n');
+
     setIsSubmittingTranche(true);
     try {
+      const isEdit = Boolean(editingTrancheId);
       const res = await fetch('/api/trips/tranche', {
-        method: 'POST',
+        method: isEdit ? 'PATCH' : 'POST',
         headers: getAuthHeaders(),
         body: JSON.stringify({
-          tripId: trancheModalTrip.id,
-          weekLabel: trancheWeekLabel.trim() || `Неделя (${trancheDays || 7} дн.)`,
-          daysCount: Number(trancheDays) || 7,
-          dailyAllowance: Number(trancheDailyAllowance) || 0,
-          accommodationCost: Number(trancheAccomCost) || 0,
-          otherExpenses: Number(trancheOtherCost) || 0,
-          comment: trancheComment.trim() || null,
+          ...(isEdit ? { id: editingTrancheId, action: 'EDIT' } : { tripId: trancheModalTrip.id }),
+          weekLabel: autoLabel,
+          daysCount: numDays,
+          dailyAllowance: numDaily,
+          accommodationCost: numAccom,
+          otherExpenses: numOther,
+          comment: combinedComment || null,
         }),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        showToast(data.error || 'Не удалось создать недельный транш', 'error');
+        showToast(data.error || 'Не удалось сохранить доплату', 'error');
         return;
       }
-      showToast('✅ Запрос недельного транша отправлен Директору', 'success');
+      if (isEdit) {
+        showToast('✅ Доплата к командировке обновлена', 'success');
+      } else if (canFinancialApprove(currentUser)) {
+        showToast('✅ Доплата утверждена и передана бухгалтерии на оплату', 'success');
+      } else {
+        showToast('✅ Запрос доплаты отправлен Директору', 'success');
+      }
       setTrancheModalTrip(null);
+      setEditingTrancheId(null);
       fetchData();
     } catch {
-      showToast('Ошибка сети при создании транша', 'error');
+      showToast('Ошибка сети при сохранении доплаты', 'error');
     } finally {
       setIsSubmittingTranche(false);
     }
@@ -1636,264 +1684,212 @@ export default function TripsTab({ currentUser, projects, users, highlightTripId
               { label: 'Документы сданы', done: ['DOCS_SUBMITTED', 'COMPLETED'].includes(t.status) },
             ];
 
+            const topUpsSum = Array.isArray(t.weeklyTranches)
+              ? t.weeklyTranches.filter((tr: any) => tr.status !== 'REJECTED').reduce((s: number, tr: any) => s + (Number(tr.totalAmount) || 0), 0)
+              : 0;
+            const accomSum = Array.isArray(t.accommodationRequests)
+              ? t.accommodationRequests.filter((a: any) => a.status !== 'REJECTED').reduce((s: number, a: any) => s + (Number(a.amount) || 0), 0)
+              : 0;
+            const grandTotalBudget = Math.round((displayBudget + topUpsSum + accomSum) * 100) / 100;
+            const fullBreakdown = [
+              breakdown,
+              topUpsSum > 0 ? `доплаты: ${formatMoney(topUpsSum)}` : '',
+              accomSum > 0 ? `жильё (факт): ${formatMoney(accomSum)}` : '',
+            ].filter(Boolean).join(' · ');
+
             return (
               <div
                 key={t.id}
                 id={`trip-row-${t.id}`}
-                className={`transition-all ${activeHighlightTripId === t.id ? 'ring-2 ring-slate-900 dark:ring-white shadow-md' : ''}`}
-                style={{
-                  padding: '14px 16px',
-                  borderRadius: '10px',
-                  background: 'rgba(255,255,255,0.025)',
-                  border: '1px solid var(--border-color)',
-                  display: 'flex',
-                  flexDirection: 'column',
-                  gap: '10px',
-                }}
+                className={`bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 shadow-xs flex flex-col gap-3 transition-all ${activeHighlightTripId === t.id ? 'ring-2 ring-slate-900 dark:ring-white shadow-md' : ''}`}
               >
-                {/* Шапка карточки */}
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: '10px' }}>
-                  <div>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-                      <span style={{ fontWeight: 700, fontSize: '0.95rem', color: 'var(--text-primary)' }}>
-                        Командировка #{t.id} — {(() => {
+                {/* УРОВЕНЬ 1: Шапка карточки */}
+                <div className="flex flex-col md:flex-row md:items-start justify-between gap-3">
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-bold text-sm sm:text-base text-slate-900 dark:text-white">
+                        #{t.id} · {(() => {
                           const pNames = Array.isArray(t.participants) && t.participants.length > 0
-                            ? t.participants.map((pt: any) => pt.employee?.name).filter(Boolean)
-                            : (t.employee?.name ? [t.employee.name] : []);
+                            ? t.participants.map((pt: any) => `${pt.employee?.name || 'Сотрудник'}${pt.employee?.title ? ` (${pt.employee.title})` : ''}`)
+                            : (t.employee?.name ? [`${t.employee.name}${t.employee?.title ? ` (${t.employee.title})` : ''}`] : []);
                           if (pNames.length === 0) return 'Сотрудник';
                           return pNames.length > 3
                             ? `${pNames.slice(0, 3).join(', ')} + ещё ${pNames.length - 3} чел.`
                             : pNames.join(', ');
                         })()}
                       </span>
-                      {t.allowanceMode === 'WEEKLY' && (
-                        <span className="text-[11px] px-2 py-0.5 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700 font-semibold">
-                          📅 Понедельно (1-я нед.: {Math.min(7, t.daysCount || 1)} дн. из {t.daysCount || 1} дн.)
-                        </span>
-                      )}
-                      <span className="text-[11px] px-2 py-0.5 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700 font-semibold">
-                        {t.department === 'KIPIA' ? '🔧 КИПиА' : t.department === 'ELECTRIC' ? '⚡ Электрика' : '🏢 Общие'}
-                      </span>
-                      {t.project?.name && (
-                        <span className="text-[11px] px-2 py-0.5 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700 font-semibold">
-                          📁 {t.project.name}
-                        </span>
-                      )}
                     </div>
-                    <div style={{ fontSize: '0.84rem', color: 'var(--text-secondary)', marginTop: '4px' }}>
-                      📍 <strong>{t.destination}</strong> • 📅 с {formatDate(t.startDate)} по {formatDate(t.endDate)} ({t.daysCount || 1} дн.)
+                    <div className="text-xs sm:text-sm text-slate-600 dark:text-slate-300 mt-1 flex flex-wrap items-center gap-x-2 gap-y-1">
+                      <span className="font-semibold text-slate-900 dark:text-white">{t.destination}</span>
+                      <span>·</span>
+                      <span>{formatDate(t.startDate)} – {formatDate(t.endDate)}</span>
+                      <span>·</span>
+                      <span>{t.daysCount || 1} дн.</span>
+                      <span>·</span>
+                      <span>{t.department === 'KIPIA' ? 'КИПиА' : t.department === 'ELECTRIC' ? 'Электрика' : 'Общее'}</span>
+                      {t.project?.name && (
+                        <>
+                          <span>·</span>
+                          <span>{t.project.name}</span>
+                        </>
+                      )}
                     </div>
                     {t.purpose && (
-                      <div style={{ fontSize: '0.8rem', color: 'var(--text-muted)', marginTop: '3px' }}>
+                      <div className="text-xs text-slate-500 dark:text-slate-400 mt-1">
                         Цель: {t.purpose}
                       </div>
                     )}
-                    {t.participants && t.participants.length > 1 && (
-                      <div style={{ fontSize: '0.78rem', color: '#38bdf8', marginTop: '4px' }}>
-                        👥 Участники ({t.participants.length} чел.): {t.participants.map((pt: any) => pt.employee?.name).filter(Boolean).join(', ')}
-                      </div>
-                    )}
-                    {Array.isArray(t.ticketFileUrls) && t.ticketFileUrls.length > 0 && (
-                      <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', marginTop: '5px' }}>
-                        {t.ticketFileUrls.map((url: string, idx: number) => (
-                          <button
-                            key={`${t.id}-tkt-${idx}`}
-                            type="button"
-                            onClick={() => setPreviewFile({ url: formatTelegramOrFileUrl(url), title: `🎫 Билет #${idx + 1} (Командировка #${t.id})` })}
-                            className="inline-btn"
-                            style={{ background: 'rgba(56, 189, 248, 0.14)', color: '#38bdf8', fontSize: '0.72rem', padding: '2px 8px' }}
-                          >
-                            🎫 Билет #{idx + 1}
-                          </button>
-                        ))}
-                      </div>
-                    )}
                     {t.orderNumber && (
-                      <div style={{ fontSize: '0.76rem', color: '#a78bfa', marginTop: '4px', fontWeight: 600 }}>
-                        📜 Приказ №{t.orderNumber} {t.certificateNumber ? `• Удостоверение №${t.certificateNumber}` : ''}
+                      <div className="text-xs text-slate-700 dark:text-slate-300 mt-1 font-medium">
+                        Приказ №{t.orderNumber} {t.certificateNumber ? `· Удостоверение №${t.certificateNumber}` : ''}
                       </div>
                     )}
                     {(t.approvedByName || t.directorName) && (t.directorApprovedAt || t.approvedAt) && (
-                      <div style={{ fontSize: '0.74rem', color: '#34d399', marginTop: '4px', fontWeight: 600 }}>
+                      <div className="text-xs text-slate-600 dark:text-slate-300 mt-1 font-medium">
                         ✅ Утверждено: {formatDirectorSignature(t.approvedByName || t.directorName)} ({formatShortDateTime(t.directorApprovedAt || t.approvedAt)})
                       </div>
                     )}
                   </div>
 
-                  <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: '6px' }}>
-                    <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-slate-100 border border-slate-200 dark:border-slate-700 whitespace-nowrap">
-                      <span className="w-2 h-2 rounded-full shrink-0" style={{ background: info.dot }} />
-                      {info.label}
-                    </span>
-                    {!['REJECTED', 'DOCS_SUBMITTED'].includes(t.status) && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setAccomModalTrip(t);
-                          setAccomAmount('');
-                          setAccomDays('');
-                          setAccomComment('');
-                          setAccomReceiptUrl('');
-                          setAccomPaymentMode('ADVANCE');
-                          setAccomVerifyError('');
-                        }}
-                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-100 border border-slate-200 dark:border-slate-700 hover:bg-slate-50 text-xs font-semibold cursor-pointer"
-                      >
-                        🏠 Заявка на проживание (по факту)
-                      </button>
-                    )}
-
+                  <div className="flex flex-row md:flex-col items-center md:items-end justify-between gap-2 shrink-0">
                     {isAccountingOrAdmin && (
-                      <div style={{ textAlign: 'right' }} title={breakdown}>
-                        <div className="tabular-nums" style={{ fontWeight: 700, fontSize: '0.95rem', color: '#10b981' }}>
-                          {formatMoney(displayBudget)}
+                      <div className="md:text-right" title={fullBreakdown}>
+                        <div className="text-base sm:text-lg font-extrabold text-slate-900 dark:text-white tabular-nums">
+                          {formatMoney(grandTotalBudget)}
                         </div>
-                        <div className="tabular-nums" style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>{breakdown}</div>
+                        <div className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">{fullBreakdown}</div>
                       </div>
                     )}
+                    <span className="inline-flex items-center px-2.5 py-1 rounded-full text-xs font-semibold bg-slate-100 dark:bg-slate-800 text-slate-900 dark:text-white border border-slate-300 dark:border-slate-700 whitespace-nowrap">
+                      {info.label}
+                    </span>
                   </div>
                 </div>
 
-                {/* Хронологический таймлайн (для всех ролей) */}
-                <div style={{ fontSize: '0.73rem', color: 'var(--text-muted)', display: 'flex', gap: '6px', flexWrap: 'wrap', alignItems: 'center' }}>
-                  <span>⏱️</span>
+                {/* Хронологический таймлайн */}
+                <div className="text-[11px] text-slate-500 dark:text-slate-400 flex flex-wrap items-center gap-1.5">
                   {timelineStages.map((st, idx) => (
                     <React.Fragment key={st.label}>
-                      <span style={{ color: st.done ? '#38bdf8' : 'var(--text-muted)', fontWeight: st.done ? 600 : 400, opacity: st.done ? 1 : 0.55 }}>
+                      <span className={st.done ? 'text-slate-900 dark:text-white font-semibold' : 'text-slate-400 dark:text-slate-500'}>
                         {st.done ? '✓ ' : ''}{st.label}{st.date ? ` (${formatShortDateTime(st.date)})` : ''}
                       </span>
-                      {idx < timelineStages.length - 1 && <span style={{ opacity: 0.4 }}>→</span>}
+                      {idx < timelineStages.length - 1 && <span className="opacity-40">→</span>}
                     </React.Fragment>
                   ))}
                 </div>
 
-                {/* Документы и действия строго по ролям */}
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px', paddingTop: '8px', borderTop: '1px dashed var(--border-color)' }}>
-                  <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center' }}>
+                {/* УРОВЕНЬ 2: Единая полоса документов PDF */}
+                <div className="flex flex-wrap items-center gap-1.5 pt-2.5 border-t border-slate-100 dark:border-slate-800">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const pdfUrl = t.requestPdfUrl || `/api/trips/request-pdf/${t.id}`;
+                      setPreviewFile({
+                        url: pdfUrl,
+                        downloadUrl: pdfUrl,
+                        title: `📄 Заявка на командирование #${t.id}`,
+                      });
+                    }}
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-slate-50 hover:bg-slate-100 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-100 border border-slate-200 dark:border-slate-700 text-xs font-semibold cursor-pointer"
+                  >
+                    📄 Заявка
+                  </button>
+                  {Array.isArray(t.ticketFileUrls) && t.ticketFileUrls.map((url: string, idx: number) => (
                     <button
-                      onClick={() => {
-                        const pdfUrl = t.requestPdfUrl || `/api/trips/request-pdf/${t.id}`;
-                        setPreviewFile({
-                          url: pdfUrl,
-                          downloadUrl: pdfUrl,
-                          title: `📄 Заявка на командирование #${t.id}`,
-                        });
-                      }}
-                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 text-slate-900 dark:text-white border border-slate-200 dark:border-slate-700 text-xs font-semibold cursor-pointer"
+                      key={`${t.id}-tkt-${idx}`}
+                      type="button"
+                      onClick={() => setPreviewFile({ url: formatTelegramOrFileUrl(url), title: `🎫 Билет #${idx + 1} (Командировка #${t.id})` })}
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-slate-50 hover:bg-slate-100 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-100 border border-slate-200 dark:border-slate-700 text-xs font-semibold cursor-pointer"
                     >
-                      📄 Заявка на командирование
+                      🎫 Билеты{t.ticketFileUrls.length > 1 ? ` #${idx + 1}` : ''}
                     </button>
-                    {['APPROVED_BY_DIRECTOR', 'DOCS_READY', 'PAID', 'DOCS_SUBMITTED', 'APPROVED_FOR_PAYMENT', 'APPROVED', 'COMPLETED'].includes(t.status) ? (() => {
-                      const rawParts = Array.isArray(t.participants) && t.participants.length > 0
-                        ? t.participants
-                        : [{
-                            id: null,
-                            employeeId: t.employeeId,
-                            employee: t.employee,
-                            status: ['DOCS_READY', 'PAID', 'DOCS_SUBMITTED', 'APPROVED_FOR_PAYMENT', 'APPROVED', 'COMPLETED'].includes(t.status) ? 'DOCS_READY' : 'PENDING',
-                            orderNumber: t.orderNumber,
-                            certificateNumber: t.certificateNumber,
-                            totalBudget: t.totalBudget || t.budget || 0,
-                          }];
-                      const isLegacyTripDocsReady = ['DOCS_READY', 'PAID', 'DOCS_SUBMITTED', 'APPROVED_FOR_PAYMENT', 'APPROVED', 'COMPLETED'].includes(t.status);
-                      const readyCount = rawParts.filter((pt: any) => pt.status === 'DOCS_READY' || (!pt.id && isLegacyTripDocsReady) || (rawParts.length === 1 && isLegacyTripDocsReady && !pt.orderNumber && t.orderNumber)).length;
-                      return (
-                        <div style={{ width: '100%', display: 'flex', flexDirection: 'column', gap: '6px', marginTop: '4px' }}>
-                          {rawParts.length > 1 && (
-                            <div style={{ fontSize: '0.75rem', fontWeight: 700, color: readyCount === rawParts.length ? '#34d399' : '#60a5fa' }}>
-                              📋 Оформление по участникам: Принято {readyCount} из {rawParts.length}
-                            </div>
-                          )}
-                          {rawParts.map((pt: any, pIdx: number) => {
-                            const isPartReady =
-                              pt.status === 'DOCS_READY' ||
-                              (rawParts.length === 1 && isLegacyTripDocsReady && Boolean(pt.orderNumber || t.orderNumber));
-                            const partTripData = {
-                              ...t,
-                              employee: pt.employee || t.employee,
-                              orderNumber: pt.orderNumber || t.orderNumber,
-                              certificateNumber: pt.certificateNumber || t.certificateNumber,
-                            };
-                            return (
-                              <div
-                                key={pt.id || `legacy-${pt.employeeId}-${pIdx}`}
-                                style={{
-                                  display: 'flex',
-                                  justifyContent: 'space-between',
-                                  alignItems: 'center',
-                                  flexWrap: 'wrap',
-                                  gap: '8px',
-                                  padding: '6px 10px',
-                                  borderRadius: '8px',
-                                  background: isPartReady ? 'rgba(59, 130, 246, 0.08)' : 'var(--bg-input)',
-                                  border: isPartReady ? '1px solid rgba(59, 130, 246, 0.25)' : '1px solid var(--border-color)',
-                                }}
-                              >
-                                <div style={{ fontSize: '0.78rem' }}>
-                                  <strong style={{ color: 'var(--text-primary)' }}>{pt.employee?.name || 'Сотрудник'}</strong>
-                                  {pt.employee?.title && <span style={{ color: 'var(--text-muted)', marginLeft: '5px' }}>({pt.employee.title})</span>}
-                                  {isPartReady && (
-                                    <span style={{ color: 'var(--accent-cyan)', marginLeft: '8px', fontSize: '0.74rem', fontWeight: 600 }}>
-                                      Приказ №{partTripData.orderNumber || '____'} • Удост. №{partTripData.certificateNumber || '____'}
-                                      {isAccountingOrAdmin && (pt.totalBudget > 0 || t.totalBudget > 0) ? ` • ${formatMoney(pt.totalBudget > 0 ? pt.totalBudget : t.totalBudget)}` : ''}
-                                    </span>
-                                  )}
-                                </div>
-                                <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', alignItems: 'center' }}>
-                                  {isPartReady ? (
-                                    <>
-                                      <button
-                                        type="button"
-                                        onClick={() => generateTripPDF(partTripData)}
-                                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-100 border border-slate-200 dark:border-slate-700 hover:bg-slate-50 text-xs font-semibold cursor-pointer"
-                                      >
-                                        📄 Приказ (PDF)
-                                      </button>
-                                      <button
-                                        type="button"
-                                        onClick={() => generateTripCertificatePDF(partTripData)}
-                                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-100 border border-slate-200 dark:border-slate-700 hover:bg-slate-50 text-xs font-semibold cursor-pointer"
-                                      >
-                                        📄 Удостоверение (PDF)
-                                      </button>
-                                    </>
-                                  ) : isAccountingOrAdmin && ['APPROVED_BY_DIRECTOR', 'DOCS_READY'].includes(t.status) ? (
-                                    <button
-                                      type="button"
-                                      onClick={() => openInWorkModalForParticipant(t, pt, pIdx)}
-                                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold cursor-pointer"
-                                    >
-                                      ⚙️ Принять в работу
-                                    </button>
-                                  ) : (
-                                    <span style={{ fontSize: '0.73rem', color: 'var(--text-muted)' }}>⏳ Ожидает оформления</span>
-                                  )}
-                                </div>
-                              </div>
-                            );
-                          })}
-                          {t.advanceReportFileUrl && isAccountingOrAdmin && (
-                            <div>
-                              <button
-                                type="button"
-                                onClick={() => setPreviewFile({ url: formatTelegramOrFileUrl(t.advanceReportFileUrl), title: `📎 Авансовый отчет (Командировка #${t.id})` })}
-                                className="inline-btn"
-                                style={{ background: 'rgba(20, 184, 166, 0.16)', color: '#2dd4bf', fontSize: '0.75rem', padding: '5px 10px' }}
-                              >
-                                📎 Скан авансового отчета
-                              </button>
-                            </div>
-                          )}
-                        </div>
-                      );
-                    })() : (
-                      <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>
-                        ⏳ Приказ и удостоверение будут доступны после утверждения и оформления бухгалтерией
-                      </span>
+                  ))}
+                  {Array.isArray(t.accommodationRequests) &&
+                    t.accommodationRequests.map((acc: any, idx: number) =>
+                      acc.receiptFileUrl || acc.closingReceiptUrl ? (
+                        <button
+                          key={`doc-acc-${acc.id}`}
+                          type="button"
+                          onClick={() => setPreviewFile({ url: formatTelegramOrFileUrl(acc.closingReceiptUrl || acc.receiptFileUrl), title: `🏠 Счёт проживания #${idx + 1}` })}
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-slate-50 hover:bg-slate-100 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-100 border border-slate-200 dark:border-slate-700 text-xs font-semibold cursor-pointer"
+                        >
+                          🏠 Счёт проживания{t.accommodationRequests.length > 1 ? ` #${idx + 1}` : ''}
+                        </button>
+                      ) : null
                     )}
-                  </div>
+                  {t.advanceReportFileUrl && (
+                    <button
+                      type="button"
+                      onClick={() => setPreviewFile({ url: formatTelegramOrFileUrl(t.advanceReportFileUrl), title: `📎 Авансовый отчет (Командировка #${t.id})` })}
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-slate-50 hover:bg-slate-100 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-100 border border-slate-200 dark:border-slate-700 text-xs font-semibold cursor-pointer"
+                    >
+                      📎 Авансовый отчёт
+                    </button>
+                  )}
+                  {['APPROVED_BY_DIRECTOR', 'DOCS_READY', 'PAID', 'DOCS_SUBMITTED', 'APPROVED_FOR_PAYMENT', 'APPROVED', 'COMPLETED'].includes(t.status) && (() => {
+                    const rawParts = Array.isArray(t.participants) && t.participants.length > 0
+                      ? t.participants
+                      : [{
+                          id: null,
+                          employeeId: t.employeeId,
+                          employee: t.employee,
+                          status: ['DOCS_READY', 'PAID', 'DOCS_SUBMITTED', 'APPROVED_FOR_PAYMENT', 'APPROVED', 'COMPLETED'].includes(t.status) ? 'DOCS_READY' : 'PENDING',
+                          orderNumber: t.orderNumber,
+                          certificateNumber: t.certificateNumber,
+                          totalBudget: t.totalBudget || t.budget || 0,
+                        }];
+                    const isLegacyTripDocsReady = ['DOCS_READY', 'PAID', 'DOCS_SUBMITTED', 'APPROVED_FOR_PAYMENT', 'APPROVED', 'COMPLETED'].includes(t.status);
+                    return rawParts.map((pt: any, pIdx: number) => {
+                      const isPartReady =
+                        pt.status === 'DOCS_READY' ||
+                        (rawParts.length === 1 && isLegacyTripDocsReady && Boolean(pt.orderNumber || t.orderNumber));
+                      const partTripData = {
+                        ...t,
+                        employee: pt.employee || t.employee,
+                        orderNumber: pt.orderNumber || t.orderNumber,
+                        certificateNumber: pt.certificateNumber || t.certificateNumber,
+                      };
+                      const empLabel = rawParts.length > 1 && pt.employee?.name ? ` (${pt.employee.name.split(' ')[0]})` : '';
+                      if (isPartReady) {
+                        return (
+                          <React.Fragment key={pt.id || `doc-part-${pIdx}`}>
+                            <button
+                              type="button"
+                              onClick={() => generateTripPDF(partTripData)}
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-slate-50 hover:bg-slate-100 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-100 border border-slate-200 dark:border-slate-700 text-xs font-semibold cursor-pointer"
+                            >
+                              📄 Приказ{empLabel}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => generateTripCertificatePDF(partTripData)}
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-slate-50 hover:bg-slate-100 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-100 border border-slate-200 dark:border-slate-700 text-xs font-semibold cursor-pointer"
+                            >
+                              📄 Удостоверение{empLabel}
+                            </button>
+                          </React.Fragment>
+                        );
+                      }
+                      if (isAccountingOrAdmin && ['APPROVED_BY_DIRECTOR', 'DOCS_READY'].includes(t.status)) {
+                        return (
+                          <button
+                            key={pt.id || `doc-work-${pIdx}`}
+                            type="button"
+                            onClick={() => openInWorkModalForParticipant(t, pt, pIdx)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-slate-900 dark:bg-white text-white dark:text-slate-900 text-xs font-semibold cursor-pointer"
+                          >
+                            ⚙️ Принять в работу{empLabel}
+                          </button>
+                        );
+                      }
+                      return null;
+                    });
+                  })()}
+                </div>
 
-                  <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', alignItems: 'center' }}>
+                {/* УРОВЕНЬ 3: Нижняя панель действий без перегруза */}
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-2.5 border-t border-slate-100 dark:border-slate-800">
+                  <div className="flex flex-wrap items-center gap-2">
                     {t.status === 'PENDING_DEPARTMENT_HEAD' && canApproveTripDepartment(currentUser, t.department) && (
                       <>
                         {(() => {
@@ -2010,24 +2006,6 @@ export default function TripsTab({ currentUser, projects, users, highlightTripId
                       </button>
                     )}
 
-                    {!['REJECTED', 'DOCS_SUBMITTED'].includes(t.status) && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setAccomModalTrip(t);
-                          setAccomAmount('');
-                          setAccomDays('');
-                          setAccomComment('');
-                          setAccomReceiptUrl('');
-                          setAccomPaymentMode('ADVANCE');
-                          setAccomVerifyError('');
-                        }}
-                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-100 border border-slate-200 dark:border-slate-700 hover:bg-slate-50 text-xs font-semibold cursor-pointer"
-                      >
-                        🏠 Заявка на проживание (по факту)
-                      </button>
-                    )}
-
                     {['APPROVED_BY_DIRECTOR', 'DOCS_READY', 'APPROVED_FOR_PAYMENT', 'APPROVED', 'PAID'].includes(t.status) &&
                       (currentUser?.role === 'ADMIN' ||
                         currentUser?.role === 'MANAGER' ||
@@ -2036,9 +2014,9 @@ export default function TripsTab({ currentUser, projects, users, highlightTripId
                       <button
                         type="button"
                         onClick={() => openTrancheModal(t)}
-                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-100 border border-slate-200 dark:border-slate-700 hover:bg-slate-50 text-xs font-semibold cursor-pointer"
+                        className="inline-flex items-center gap-1 min-h-[38px] px-3 py-1.5 rounded-lg bg-white dark:bg-slate-800 text-slate-900 dark:text-white border border-slate-300 dark:border-slate-600 hover:bg-slate-50 dark:hover:bg-slate-700 text-xs font-semibold cursor-pointer"
                       >
-                        💵 Запросить транш на неделю
+                        ➕ Запросить доплату
                       </button>
                     )}
 
@@ -2059,9 +2037,12 @@ export default function TripsTab({ currentUser, projects, users, highlightTripId
                     })()}
 
                     {(isAccountingOrAdmin ||
+                      (currentUser?.id &&
+                        currentUser.id === t.employeeId &&
+                        !['PAID', 'DOCS_SUBMITTED', 'COMPLETED'].includes(t.status)) ||
                       (currentUser?.role === 'MANAGER' &&
                         (canApproveTripDepartment(currentUser, t.department) || currentUser?.id === t.employeeId) &&
-                        !['PAID', 'DOCS_SUBMITTED'].includes(t.status))) && (
+                        !['PAID', 'DOCS_SUBMITTED', 'COMPLETED'].includes(t.status))) && (
                       <button
                         onClick={() => {
                           const rawParts =
@@ -2127,13 +2108,13 @@ export default function TripsTab({ currentUser, projects, users, highlightTripId
                       </button>
                     )}
                     {(currentUser?.role === 'ADMIN' ||
+                      isChiefAccountantOrAdmin ||
                       (currentUser?.role === 'MANAGER' &&
                         (canApproveTripDepartment(currentUser, t.department) || currentUser?.id === t.employeeId) &&
-                        !['PAID', 'DOCS_SUBMITTED'].includes(t.status)) ||
+                        !['PAID', 'DOCS_SUBMITTED', 'COMPLETED'].includes(t.status)) ||
                       (currentUser?.id &&
                         currentUser.id === t.employeeId &&
-                        ['PENDING_DEPARTMENT_HEAD', 'PENDING_APPROVAL', 'PENDING', 'PENDING_BUDGET', 'APPROVED_BY_DIRECTOR', 'REJECTED'].includes(t.status) &&
-                        !t.orderNumber)) && (
+                        !['PAID', 'DOCS_SUBMITTED', 'COMPLETED'].includes(t.status))) && (
                       <button
                         onClick={() => handleDeleteTrip(t.id)}
                         className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-800 text-rose-600 border border-rose-200 dark:border-rose-800 hover:bg-rose-50 text-xs font-semibold cursor-pointer"
@@ -2145,49 +2126,52 @@ export default function TripsTab({ currentUser, projects, users, highlightTripId
                   </div>
                 </div>
 
-                {/* Заявки на недельные транши */}
+                {/* Доплаты к командировке */}
                 {['APPROVED_BY_DIRECTOR', 'DOCS_READY', 'APPROVED_FOR_PAYMENT', 'APPROVED', 'PAID', 'DOCS_SUBMITTED', 'COMPLETED'].includes(t.status) &&
                   Array.isArray(t.weeklyTranches) &&
                   t.weeklyTranches.length > 0 && (
-                  <div style={{ marginTop: '8px', padding: '10px 12px', borderRadius: '8px', background: 'rgba(16, 185, 129, 0.06)', border: '1px solid rgba(16, 185, 129, 0.25)', display: 'flex', flexDirection: 'column', gap: '6px' }}>
-                    <div style={{ fontSize: '0.78rem', fontWeight: 700, color: '#34d399' }}>
-                      💵 Недельные транши ({t.weeklyTranches.length}):
+                  <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 flex flex-col gap-2">
+                    <div className="text-xs font-bold text-slate-900 dark:text-white">
+                      💵 Доплаты к командировке ({t.weeklyTranches.length}):
                     </div>
                     {t.weeklyTranches.map((tr: any) => {
                       const canSeeTrancheSum = isAccountingOrAdmin || currentUser?.role === 'MANAGER' || tr.requesterId === currentUser?.id;
+                      const isTrancheAuthor = tr.requesterId === currentUser?.id || t.employeeId === currentUser?.id;
+                      const canEditOrDelTranche =
+                        ['ADMIN', 'DIRECTOR'].includes(currentUser?.role || '') ||
+                        isChiefAccountantOrAdmin ||
+                        (isTrancheAuthor && tr.status !== 'PAID');
                       return (
-                        <div key={tr.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px', fontSize: '0.78rem', padding: '6px 8px', borderRadius: '6px', background: 'rgba(255,255,255,0.03)' }}>
-                          <div>
-                            <strong>{tr.weekLabel}</strong> ({tr.daysCount} дн.)
+                        <div key={tr.id} className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 p-2.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs">
+                          <div className="min-w-0">
+                            <div className="font-semibold text-slate-900 dark:text-white">
+                              {tr.weekLabel}{tr.daysCount > 0 ? ` (${tr.daysCount} дн.)` : ''}
+                              {canSeeTrancheSum && (
+                                <span className="ml-1.5 font-extrabold tabular-nums">— {formatMoney(tr.totalAmount || 0)}</span>
+                              )}
+                            </div>
                             {canSeeTrancheSum && (
-                              <> — <strong className="tabular-nums">{formatMoney(tr.totalAmount || 0)}</strong> (сут.: {formatMoney(tr.dailyAllowance || 0)}{tr.accommodationCost > 0 ? `, жильё: ${formatMoney(tr.accommodationCost)}` : ''}{tr.otherExpenses > 0 ? `, проч.: ${formatMoney(tr.otherExpenses)}` : ''})</>
+                              <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 tabular-nums">
+                                суточные: {formatMoney(tr.dailyAllowance || 0)}
+                                {tr.accommodationCost > 0 ? ` · жильё: ${formatMoney(tr.accommodationCost)}` : ''}
+                                {tr.otherExpenses > 0 ? ` · билет/проезд: ${formatMoney(tr.otherExpenses)}` : ''}
+                              </div>
                             )}
-                            {tr.comment ? ` • ${tr.comment}` : ''}
+                            {tr.comment && (
+                              <div className="text-[11px] text-slate-600 dark:text-slate-300 mt-0.5 whitespace-pre-wrap">{tr.comment}</div>
+                            )}
                             {tr.approvedByName && tr.directorApprovedAt && (
-                              <div style={{ fontSize: '0.7rem', color: '#34d399', fontWeight: 600, marginTop: '2px' }}>
+                              <div className="text-[11px] text-slate-700 dark:text-slate-300 font-medium mt-0.5">
                                 ✅ Утверждено: {formatDirectorSignature(tr.approvedByName)} ({formatShortDateTime(tr.directorApprovedAt)})
                               </div>
                             )}
                           </div>
-                          <div style={{ display: 'flex', gap: '6px', alignItems: 'center', flexWrap: 'wrap' }}>
-                            <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-slate-100 border border-slate-200 dark:border-slate-700 whitespace-nowrap">
-                              <span
-                                className="w-1.5 h-1.5 rounded-full shrink-0"
-                                style={{
-                                  background:
-                                    tr.status === 'PAID'
-                                      ? '#10b981'
-                                      : tr.status === 'APPROVED_BY_DIRECTOR'
-                                        ? '#3b82f6'
-                                        : tr.status === 'REJECTED'
-                                          ? '#ef4444'
-                                          : '#f59e0b',
-                                }}
-                              />
+                          <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                            <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold bg-slate-100 dark:bg-slate-800 text-slate-900 dark:text-white border border-slate-300 dark:border-slate-700 whitespace-nowrap">
                               {tr.status === 'PAID'
-                                ? 'Выплачено'
+                                ? 'Оплачено'
                                 : tr.status === 'APPROVED_BY_DIRECTOR'
-                                  ? 'Одобрено директором'
+                                  ? 'На оплате у Бухгалтерии'
                                   : tr.status === 'REJECTED'
                                     ? 'Отклонено'
                                     : 'Ждёт директора'}
@@ -2198,15 +2182,15 @@ export default function TripsTab({ currentUser, projects, users, highlightTripId
                                   type="button"
                                   disabled={loadingKey === `tranche_${tr.id}_APPROVE`}
                                   onClick={() => handleTrancheAction(tr.id, 'APPROVE', tr.totalAmount)}
-                                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-[11px] font-semibold cursor-pointer"
+                                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-900 dark:bg-white text-white dark:text-slate-900 text-[11px] font-semibold cursor-pointer"
                                 >
-                                  {loadingKey === `tranche_${tr.id}_APPROVE` ? <span className="inline-flex items-center gap-1"><InlineClockSpinner /> Подождите...</span> : '✅ Одобрить транш'}
+                                  {loadingKey === `tranche_${tr.id}_APPROVE` ? <span className="inline-flex items-center gap-1"><InlineClockSpinner /> Подождите...</span> : '✅ Одобрить'}
                                 </button>
                                 <button
                                   type="button"
                                   disabled={loadingKey === `tranche_${tr.id}_REJECT`}
                                   onClick={() => handleTrancheAction(tr.id, 'REJECT', tr.totalAmount)}
-                                  className="inline-flex items-center justify-center px-2 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 text-rose-600 border border-slate-200 dark:border-slate-700 hover:bg-rose-50 text-[11px] font-semibold cursor-pointer"
+                                  className="inline-flex items-center justify-center px-2 py-1 rounded-lg bg-white dark:bg-slate-800 text-rose-600 border border-slate-300 dark:border-slate-600 hover:bg-rose-50 text-[11px] font-semibold cursor-pointer"
                                   title="Отклонить"
                                 >
                                   {loadingKey === `tranche_${tr.id}_REJECT` ? <InlineClockSpinner /> : '✕'}
@@ -2218,7 +2202,7 @@ export default function TripsTab({ currentUser, projects, users, highlightTripId
                                 type="button"
                                 disabled={loadingKey === `tranche_${tr.id}_PAY`}
                                 onClick={() => handleTrancheAction(tr.id, 'PAY', tr.totalAmount)}
-                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-[11px] font-semibold cursor-pointer disabled:opacity-60"
+                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-900 dark:bg-white text-white dark:text-slate-900 text-[11px] font-semibold cursor-pointer disabled:opacity-60"
                               >
                                 {loadingKey === `tranche_${tr.id}_PAY` ? <span className="inline-flex items-center gap-1"><InlineClockSpinner /> Подождите...</span> : '💳 Подтвердить оплату'}
                               </button>
@@ -2230,7 +2214,7 @@ export default function TripsTab({ currentUser, projects, users, highlightTripId
                                   setPreviewFile({
                                     url: tr.pdfUrl,
                                     downloadUrl: tr.pdfUrl,
-                                    title: `📄 Заявка на недельный транш #${tr.id} (${tr.weekLabel})`,
+                                    title: `📄 Доплата #${tr.id} (${tr.weekLabel})`,
                                   });
                                   return;
                                 }
@@ -2241,31 +2225,39 @@ export default function TripsTab({ currentUser, projects, users, highlightTripId
                                     setPreviewFile({
                                       url: d.pdfUrl,
                                       downloadUrl: d.pdfUrl,
-                                      title: `📄 Заявка на недельный транш #${tr.id} (${tr.weekLabel})`,
+                                      title: `📄 Доплата #${tr.id} (${tr.weekLabel})`,
                                     });
                                     fetchData();
                                   } else {
-                                    showToast('Не удалось сформировать PDF транша', 'error');
+                                    showToast('Не удалось сформировать PDF доплаты', 'error');
                                   }
                                 } catch {
-                                  showToast('Ошибка при открытии PDF транша', 'error');
+                                  showToast('Ошибка при открытии PDF доплаты', 'error');
                                 }
                               }}
-                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-100 border border-slate-200 dark:border-slate-700 hover:bg-slate-50 text-[11px] font-semibold cursor-pointer"
+                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-50 hover:bg-slate-100 dark:bg-slate-800 text-slate-900 dark:text-white border border-slate-200 dark:border-slate-700 text-[11px] font-semibold cursor-pointer"
                             >
-                              📄 Заявка на транш (PDF)
+                              📄 PDF
                             </button>
-                            {(['ADMIN', 'DIRECTOR'].includes(currentUser?.role || '') ||
-                              ((tr.requesterId === currentUser?.id || t.employeeId === currentUser?.id) &&
-                                tr.status !== 'PAID')) && (
-                              <button
-                                type="button"
-                                onClick={() => handleDeleteTranche(tr.id)}
-                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white dark:bg-slate-800 text-rose-600 border border-rose-200 dark:border-rose-800 hover:bg-rose-50 text-[11px] font-semibold cursor-pointer"
-                                title="Удалить недельный транш"
-                              >
-                                🗑️ Удалить
-                              </button>
+                            {canEditOrDelTranche && (
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={() => openTrancheModal(t, tr)}
+                                  className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-white dark:bg-slate-800 text-slate-900 dark:text-white border border-slate-300 dark:border-slate-600 hover:bg-slate-100 text-[11px] font-semibold cursor-pointer"
+                                  title="Редактировать доплату"
+                                >
+                                  ✏️
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleDeleteTranche(tr.id)}
+                                  className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-white dark:bg-slate-800 text-rose-600 border border-rose-200 dark:border-rose-800 hover:bg-rose-50 text-[11px] font-semibold cursor-pointer"
+                                  title="Удалить доплату"
+                                >
+                                  🗑️
+                                </button>
+                              </>
                             )}
                           </div>
                         </div>
@@ -3124,100 +3116,210 @@ export default function TripsTab({ currentUser, projects, users, highlightTripId
       {trancheModalTrip && (() => {
         const tPCount = Math.max(1, Array.isArray(trancheModalTrip.participants) && trancheModalTrip.participants.length > 0 ? trancheModalTrip.participants.length : 1);
         const tRate = Number(trancheModalTrip.dailyAllowanceRate) || rates.standardRate || 10000;
-        const tNumDays = Math.max(1, Number(trancheDays) || 0);
+        const tNumDays = Math.max(0, Number(trancheDays) || 0);
+        const totalTopUp = (Number(trancheDailyAllowance) || 0) + (Number(trancheAccomCost) || 0) + (Number(trancheOtherCost) || 0);
         return (
-        <div style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, background: 'rgba(0,0,0,0.65)', display: 'flex', justifyContent: 'center', alignItems: 'center', zIndex: 1000, padding: '16px' }}>
-          <div className="form-card" style={{ width: '500px', maxWidth: '100%', background: 'var(--bg-card)', border: '1px solid var(--border-color)' }}>
-            <h3 style={{ marginTop: 0, marginBottom: '6px' }}>💵 Запросить транш на следующую неделю</h3>
-            <p style={{ fontSize: '0.82rem', color: 'var(--text-muted)', marginTop: 0, marginBottom: '12px' }}>
-              Командировка #{trancheModalTrip.id} • {trancheModalTrip.destination} (1-я неделя уже включена в основную заявку)
-            </p>
-            <form onSubmit={handleTrancheSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
-              <div style={{ display: 'flex', gap: '8px' }}>
-                <div style={{ flex: 2 }}>
-                  <label style={{ display: 'block', fontSize: '0.75rem', color: 'var(--text-muted)', marginBottom: '4px' }}>Период новой недели *</label>
-                  <input
-                    className="form-input"
-                    placeholder="Напр.: с 14.12 по 20.12.2026"
-                    value={trancheWeekLabel}
-                    onChange={(e) => setTrancheWeekLabel(e.target.value)}
-                    required
-                  />
+          <div
+            onClick={(e) => { if (e.target === e.currentTarget && !isSubmittingTranche) setTrancheModalTrip(null); }}
+            className="fixed inset-0 z-[1000] bg-black/65 flex items-end md:items-center justify-center p-0 md:p-4"
+          >
+            <div className="w-full md:max-w-[540px] max-h-[92dvh] overflow-y-auto bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 border border-slate-200 dark:border-slate-700 rounded-t-3xl md:rounded-2xl p-5 shadow-2xl">
+              <div className="flex justify-between items-start gap-2 mb-3">
+                <div>
+                  <h3 className="m-0 text-base font-bold text-slate-900 dark:text-white">
+                    {editingTrancheId ? `✏️ Редактировать доплату #${editingTrancheId}` : `➕ Запрос доплаты к командировке #${trancheModalTrip.id}`}
+                  </h3>
+                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 mb-0">
+                    {trancheModalTrip.destination} · {formatDate(trancheModalTrip.startDate)} – {formatDate(trancheModalTrip.endDate)}
+                  </p>
                 </div>
-                <div style={{ flex: 1 }}>
-                  <label style={{ display: 'block', fontSize: '0.75rem', color: 'var(--text-muted)', marginBottom: '4px' }}>Дней *</label>
-                  <input
-                    className="form-input"
-                    type="number"
-                    min="1"
-                    value={trancheDays}
-                    onChange={(e) => {
-                      const d = e.target.value;
-                      setTrancheDays(d);
-                      const numD = Math.max(1, Number(d) || 0);
-                      setTrancheDailyAllowance(String(Math.round(tRate * numD * tPCount * 100) / 100));
-                    }}
-                    required
-                  />
-                </div>
-              </div>
-              <div>
-                <label style={{ display: 'block', fontSize: '0.75rem', color: 'var(--text-primary)', fontWeight: 600, marginBottom: '4px' }}>
-                  1. Суточные за новую неделю (₸) · <span style={{ fontWeight: 400, color: 'var(--text-muted)' }}>{tNumDays} дн. × {tRate.toLocaleString('ru-RU')} ₸ × {tPCount} чел.</span>
-                </label>
-                <input
-                  className="form-input"
-                  type="number"
-                  step="0.01"
-                  min="0"
-                  value={trancheDailyAllowance}
-                  onChange={(e) => setTrancheDailyAllowance(e.target.value)}
-                />
-              </div>
-              <div style={{ display: 'flex', gap: '8px' }}>
-                <div style={{ flex: 1.4 }}>
-                  <label style={{ display: 'block', fontSize: '0.75rem', color: 'var(--text-primary)', fontWeight: 600, marginBottom: '4px' }}>2. Проживание на новую неделю (по факту / план, ₸)</label>
-                  <input
-                    className="form-input"
-                    type="number"
-                    step="0.01"
-                    min="0"
-                    placeholder="0 — если жильё уже оплачено"
-                    value={trancheAccomCost}
-                    onChange={(e) => setTrancheAccomCost(e.target.value)}
-                  />
-                </div>
-                <div style={{ flex: 1 }}>
-                  <label style={{ display: 'block', fontSize: '0.75rem', color: 'var(--text-muted)', marginBottom: '4px' }}>Прочие расходы (₸)</label>
-                  <input
-                    className="form-input"
-                    type="number"
-                    step="0.01"
-                    min="0"
-                    placeholder="0"
-                    value={trancheOtherCost}
-                    onChange={(e) => setTrancheOtherCost(e.target.value)}
-                  />
-                </div>
-              </div>
-              <input
-                className="form-input"
-                placeholder="Комментарий (квартира, детали)"
-                value={trancheComment}
-                onChange={(e) => setTrancheComment(e.target.value)}
-              />
-              <div style={{ fontSize: '0.86rem', fontWeight: 700, color: 'var(--text-primary)' }}>
-                Итого к выдаче: {formatMoney((Number(trancheDailyAllowance) || 0) + (Number(trancheAccomCost) || 0) + (Number(trancheOtherCost) || 0))}
-              </div>
-              <div style={{ display: 'flex', gap: '10px', marginTop: '6px' }}>
-                <button type="button" className="inline-btn" onClick={() => setTrancheModalTrip(null)}>Отмена</button>
-                <button type="submit" disabled={isSubmittingTranche} className="btn-submit" style={{ background: '#111827', color: '#fff' }}>
-                  {isSubmittingTranche ? '⏳ Отправка...' : '💵 Отправить Директору'}
+                <button
+                  type="button"
+                  onClick={() => setTrancheModalTrip(null)}
+                  className="w-8 h-8 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-900 dark:text-white border border-slate-300 dark:border-slate-600 font-bold cursor-pointer"
+                >
+                  ✕
                 </button>
               </div>
-            </form>
+
+              <form onSubmit={handleTrancheSubmit} className="flex flex-col gap-3">
+                {/* 1. Обратный билет / Проезд */}
+                <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 flex flex-col gap-2">
+                  <div className="text-xs font-bold text-slate-900 dark:text-white">1. 🎫 Обратный билет / Проезд</div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <input
+                      className="form-input"
+                      type="number"
+                      step="0.01"
+                      min="0"
+                      placeholder="Сумма (₸), напр. 25000"
+                      value={trancheOtherCost}
+                      onChange={(e) => setTrancheOtherCost(e.target.value)}
+                    />
+                    <input
+                      type="file"
+                      accept=".pdf,image/*"
+                      disabled={isUploadingTrancheFile}
+                      onChange={async (e) => {
+                        const f = e.target.files?.[0];
+                        if (!f) return;
+                        setIsUploadingTrancheFile(true);
+                        try {
+                          const url = await uploadFileCompressed(f, 'trip-tickets', getAuthHeaders());
+                          setTrancheTicketFileUrl(url);
+                          showToast('📎 Файл билета загружен', 'success');
+                        } catch {
+                          showToast('Ошибка загрузки файла билета', 'error');
+                        } finally {
+                          setIsUploadingTrancheFile(false);
+                        }
+                      }}
+                      className="text-xs text-slate-700 dark:text-slate-300 file:mr-2 file:py-1.5 file:px-2.5 file:rounded-lg file:border file:border-slate-300 dark:file:border-slate-600 file:bg-white dark:file:bg-slate-800 file:text-slate-900 dark:file:text-white file:text-xs file:font-semibold"
+                    />
+                  </div>
+                  {trancheTicketFileUrl && <div className="text-[11px] font-semibold text-slate-700 dark:text-slate-300">✅ Файл билета/квитанции прикреплён</div>}
+                </div>
+
+                {/* 2. Продление срока командировки (Доп. суточные) */}
+                <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 flex flex-col gap-2">
+                  <div className="text-xs font-bold text-slate-900 dark:text-white">
+                    2. 📅 Продление срока командировки (Доп. суточные)
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                    <div>
+                      <label className="block text-[11px] text-slate-500 dark:text-slate-400 mb-1">Новая дата возвращения</label>
+                      <input
+                        className="form-input"
+                        type="date"
+                        value={trancheNewEndDate}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          setTrancheNewEndDate(val);
+                          if (val && trancheModalTrip.endDate) {
+                            const oldEnd = new Date(trancheModalTrip.endDate);
+                            const newEnd = new Date(val);
+                            const diff = Math.max(0, Math.round((newEnd.getTime() - oldEnd.getTime()) / 86400000));
+                            setTrancheDays(String(diff));
+                            setTrancheDailyAllowance(String(Math.round(tRate * diff * tPCount * 100) / 100));
+                          }
+                        }}
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] text-slate-500 dark:text-slate-400 mb-1">Доп. дней</label>
+                      <input
+                        className="form-input"
+                        type="number"
+                        min="0"
+                        value={trancheDays}
+                        onChange={(e) => {
+                          const d = e.target.value;
+                          setTrancheDays(d);
+                          const numD = Math.max(0, Number(d) || 0);
+                          setTrancheDailyAllowance(String(Math.round(tRate * numD * tPCount * 100) / 100));
+                        }}
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] text-slate-500 dark:text-slate-400 mb-1">Сумма суточных (₸)</label>
+                      <input
+                        className="form-input"
+                        type="number"
+                        step="0.01"
+                        min="0"
+                        value={trancheDailyAllowance}
+                        onChange={(e) => setTrancheDailyAllowance(e.target.value)}
+                      />
+                    </div>
+                  </div>
+                  {tNumDays > 0 && (
+                    <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                      Расчёт: {tNumDays} дн. × {tRate.toLocaleString('ru-RU')} ₸ × {tPCount} чел.
+                    </div>
+                  )}
+                </div>
+
+                {/* 3. Проживание (по факту) */}
+                <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 flex flex-col gap-2">
+                  <div className="text-xs font-bold text-slate-900 dark:text-white">3. 🏠 Проживание (по факту)</div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <input
+                      className="form-input"
+                      type="number"
+                      step="0.01"
+                      min="0"
+                      placeholder="Сумма гостиницы / квартиры (₸)"
+                      value={trancheAccomCost}
+                      onChange={(e) => setTrancheAccomCost(e.target.value)}
+                    />
+                    <input
+                      type="file"
+                      accept=".pdf,image/*"
+                      disabled={isUploadingTrancheFile}
+                      onChange={async (e) => {
+                        const f = e.target.files?.[0];
+                        if (!f) return;
+                        setIsUploadingTrancheFile(true);
+                        try {
+                          const url = await uploadFileCompressed(f, 'trip-accom', getAuthHeaders());
+                          setTrancheAccomFileUrl(url);
+                          showToast('📎 Счёт/чек проживания загружен', 'success');
+                        } catch {
+                          showToast('Ошибка загрузки счёта проживания', 'error');
+                        } finally {
+                          setIsUploadingTrancheFile(false);
+                        }
+                      }}
+                      className="text-xs text-slate-700 dark:text-slate-300 file:mr-2 file:py-1.5 file:px-2.5 file:rounded-lg file:border file:border-slate-300 dark:file:border-slate-600 file:bg-white dark:file:bg-slate-800 file:text-slate-900 dark:file:text-white file:text-xs file:font-semibold"
+                    />
+                  </div>
+                  {trancheAccomFileUrl && <div className="text-[11px] font-semibold text-slate-700 dark:text-slate-300">✅ Счёт/чек гостиницы прикреплён</div>}
+                </div>
+
+                {/* 4. Комментарий / Обоснование */}
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">4. 💬 Комментарий / Обоснование</label>
+                  <textarea
+                    rows={2}
+                    className="form-textarea w-full text-xs"
+                    placeholder="Например: продление пусконаладки на объекте, покупка обратного билета или оплата гостиницы..."
+                    value={trancheComment}
+                    onChange={(e) => setTrancheComment(e.target.value)}
+                  />
+                </div>
+
+                <div className="flex items-center justify-between p-3 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-300 dark:border-slate-700">
+                  <span className="text-xs font-semibold text-slate-700 dark:text-slate-300">Итого к доплате:</span>
+                  <span className="text-base font-extrabold text-slate-900 dark:text-white tabular-nums">{formatMoney(totalTopUp)}</span>
+                </div>
+
+                <div className="flex justify-end gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => setTrancheModalTrip(null)}
+                    className="min-h-[40px] px-4 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-900 dark:text-white border border-slate-300 dark:border-slate-600 text-xs font-semibold cursor-pointer"
+                  >
+                    Отмена
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={isSubmittingTranche || isUploadingTrancheFile || totalTopUp <= 0}
+                    className="min-h-[40px] px-5 py-2 rounded-xl bg-slate-900 dark:bg-white text-white dark:text-slate-900 text-xs font-bold cursor-pointer disabled:opacity-50"
+                  >
+                    {isSubmittingTranche ? (
+                      <span className="inline-flex items-center gap-1.5"><InlineClockSpinner /> Подождите...</span>
+                    ) : editingTrancheId ? (
+                      '💾 Сохранить изменения'
+                    ) : canFinancialApprove(currentUser) ? (
+                      '✅ Утвердить и передать в оплату'
+                    ) : (
+                      '➕ Отправить запрос доплаты'
+                    )}
+                  </button>
+                </div>
+              </form>
+            </div>
           </div>
-        </div>
         );
       })()}
 

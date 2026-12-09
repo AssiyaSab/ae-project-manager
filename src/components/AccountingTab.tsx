@@ -857,7 +857,7 @@ export default function AccountingTab({
                     >
                       <div className="min-w-0">
                         <div className="flex flex-wrap items-center gap-2 text-xs font-bold text-slate-900 dark:text-white">
-                          <span>📆 Недельный транш #{tr.id} (Командировка #{tr.trip.id}: {tr.trip.destination})</span>
+                          <span>📆 Доплата к командировке #{tr.id} (Командировка #{tr.trip.id}: {tr.trip.destination})</span>
                         </div>
                         <div className="text-xs text-slate-600 dark:text-slate-300 mt-1">
                           {tr.weekLabel} · {tr.requester?.name || tr.trip.employee?.name || ''} ·{' '}
@@ -888,7 +888,7 @@ export default function AccountingTab({
                             }
                             className="inline-flex items-center justify-center min-h-[40px] px-3.5 py-1.5 rounded-lg bg-slate-900 dark:bg-white text-white dark:text-slate-900 border border-slate-900 dark:border-white text-xs font-semibold hover:opacity-90 cursor-pointer disabled:opacity-60"
                           >
-                            {actionLoadingKey === k ? <span className="inline-flex items-center gap-1.5"><InlineClockSpinner /> Подождите...</span> : '💳 Оплатить транш'}
+                            {actionLoadingKey === k ? <span className="inline-flex items-center gap-1.5"><InlineClockSpinner /> Подождите...</span> : '💳 Оплатить доплату'}
                           </button>
                         )}
                       </div>
