@@ -66,6 +66,7 @@ export async function GET(request: Request) {
         where: dateFilter ? { createdAt: dateFilter } : undefined,
         include: {
           project: { select: { name: true } },
+          requester: { select: { name: true } },
           items: { select: { name: true, quantity: true, unit: true } },
           invoices: { select: { id: true } },
         },
@@ -103,9 +104,16 @@ export async function GET(request: Request) {
 
     // Лист 1: Закупки ТМЦ
     let totalPurchasesSum = 0;
+    let totalNoReceiptSum = 0;
+    let totalNoReceiptCount = 0;
     const purchaseRows = purchases.map((p) => {
       const amount = Number(p.amount) || 0;
       totalPurchasesSum += amount;
+      const isNoReceipt = p.type === 'NO_RECEIPT_TRANSFER';
+      if (isNoReceipt) {
+        totalNoReceiptSum += amount;
+        totalNoReceiptCount += 1;
+      }
       const itemsText =
         p.items && p.items.length > 0
           ? p.items.map((it) => `${it.name} (${it.quantity} ${it.unit})`).join('; ')
@@ -118,14 +126,18 @@ export async function GET(request: Request) {
         'Дата': fmtDate(p.createdAt),
         'Проект': p.project?.name || 'Без проекта',
         'Отдел': p.department === 'KIPIA' ? 'КИПиА' : p.department === 'ELECTRIC' ? 'Электрика' : 'Общий',
-        'Поставщик': p.supplierName || '-',
+        'Поставщик': isNoReceipt ? (p.requester?.name || 'Сотрудник (на счёт)') : (p.supplierName || '-'),
         'БИН/ИИН': extractBin(`${p.supplierName || ''} ${p.invoiceComment || ''}`),
-        'Способ оплаты': p.isReimbursement || p.type === 'EXPENSE' ? 'Подотчёт / Возмещение' : 'Безналичный расчёт',
+        'Способ оплаты': isNoReceipt
+          ? 'На счёт (без чеков)'
+          : p.isReimbursement || p.type === 'EXPENSE'
+            ? 'Подотчёт / Возмещение'
+            : 'Безналичный расчёт',
         '№ и дата счёта': invInfo || '-',
         'Позиции': itemsText,
         'Сумма (₸)': amount,
         'Статус оплаты': mapPaymentStatusLabel(p.status, p.paidAt),
-        'Способ закрытия': mapClosingDocLabel(p.closingDocType, p.status),
+        'Способ закрытия': isNoReceipt ? 'Без закрывающих документов' : mapClosingDocLabel(p.closingDocType, p.status),
       };
     });
     purchaseRows.push({
@@ -141,6 +153,20 @@ export async function GET(request: Request) {
       'Сумма (₸)': totalPurchasesSum,
       'Статус оплаты': `Всего заявок: ${purchases.length}`,
       'Способ закрытия': '',
+    });
+    purchaseRows.push({
+      '№ заявки': '' as any,
+      'Дата': '',
+      'Проект': '',
+      'Отдел': '',
+      'Поставщик': '',
+      'БИН/ИИН': '',
+      'Способ оплаты': 'На счёт (без чеков)',
+      '№ и дата счёта': '',
+      'Позиции': 'в т.ч. На счёт (без чеков):',
+      'Сумма (₸)': totalNoReceiptSum,
+      'Статус оплаты': `Заявок без чеков: ${totalNoReceiptCount}`,
+      'Способ закрытия': 'Без первичных документов',
     });
     XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(purchaseRows), 'Закупки ТМЦ');
 

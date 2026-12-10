@@ -1529,12 +1529,12 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
         dotColor = '#3b82f6';
         break;
       case 'PENDING_PAYMENT_APPROVAL':
-        text = '3. СЧЕТ ГОТОВ (ЖДЕТ ДИРЕКТОРА)';
+        text = purchase?.type === 'NO_RECEIPT_TRANSFER' ? '💸 НА СЧЁТ (ЖДЁТ ДИРЕКТОРА)' : '3. СЧЕТ ГОТОВ (ЖДЕТ ДИРЕКТОРА)';
         dotColor = '#a855f7';
         break;
       case 'APPROVED_FOR_PAYMENT':
       case 'APPROVED':
-        text = '4. НА ОПЛАТЕ';
+        text = purchase?.type === 'NO_RECEIPT_TRANSFER' ? '💸 НА СЧЁТ (К ОПЛАТЕ)' : '4. НА ОПЛАТЕ';
         dotColor = '#f97316';
         break;
       case 'PAID_AND_ORDERED':
@@ -1555,7 +1555,11 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
         dotColor = '#f59e0b';
         break;
       case 'COMPLETED':
-        text = purchase?.isReimbursement ? '✅ ВОЗМЕЩЕНО СОТРУДНИКУ' : '✅ ПРИНЯТО ПО АВР';
+        text = purchase?.type === 'NO_RECEIPT_TRANSFER'
+          ? '✅ ПЕРЕВЕДЕНО НА СЧЁТ (БЕЗ ЧЕКОВ)'
+          : purchase?.isReimbursement
+            ? '✅ ВОЗМЕЩЕНО СОТРУДНИКУ'
+            : '✅ ПРИНЯТО ПО АВР';
         dotColor = '#10b981';
         break;
       case 'POA_ISSUED':
@@ -2473,6 +2477,7 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
             <option value="ALL">🏷️ Все типы</option>
             <option value="INVOICE">🏢 Безнал</option>
             <option value="EXPENSE">🧾 Подотчет</option>
+            <option value="NO_RECEIPT_TRANSFER">💸 На счёт (без чеков)</option>
           </select>
         </div>
 
@@ -2677,7 +2682,7 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
               >
                 <div className="flex items-center justify-between gap-2 flex-wrap">
                   <span className="text-xs text-slate-500 font-medium">
-                    {formatDate(p.createdAt)} · {p.type === 'EXPENSE' ? '🧾 Подотчет' : '🏢 Безнал'}
+                    {formatDate(p.createdAt)} · {p.type === 'NO_RECEIPT_TRANSFER' ? '💸 На счёт (без чеков)' : p.type === 'EXPENSE' ? '🧾 Подотчет' : '🏢 Безнал'}
                   </span>
                   {renderStatusBadge(p.status, p)}
                 </div>
@@ -2751,14 +2756,8 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
                   {/* DATE & TYPE */}
                   <td style={{ padding: '12px 10px', verticalAlign: 'top', width: '110px' }}>
                     <div style={{ fontWeight: 500 }}>{formatDate(p.createdAt)}</div>
-                    <span style={{ 
-                      fontSize: '0.7rem', 
-                      fontWeight: 600, 
-                      color: p.type === 'EXPENSE' ? '#f59e0b' : '#3b82f6',
-                      display: 'inline-block',
-                      marginTop: '3px'
-                    }}>
-                      {p.type === 'EXPENSE' ? '🧾 Подотчет' : '🏢 Безнал'}
+                    <span className="inline-block mt-1 px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 text-[11px] font-semibold">
+                      {p.type === 'NO_RECEIPT_TRANSFER' ? '💸 На счёт (без чеков)' : p.type === 'EXPENSE' ? '🧾 Подотчет' : '🏢 Безнал'}
                     </span>
                     <div style={{ marginTop: '4px' }}>
                       <span style={{

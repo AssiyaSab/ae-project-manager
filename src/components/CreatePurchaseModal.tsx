@@ -33,7 +33,7 @@ const CreatePurchaseModal = React.memo(function CreatePurchaseModal({
   const { showToast } = useToast();
   const role = currentUser?.role;
 
-  const [purchaseType, setPurchaseType] = useState<'INVOICE' | 'EXPENSE'>('INVOICE');
+  const [purchaseType, setPurchaseType] = useState<'INVOICE' | 'EXPENSE' | 'NO_RECEIPT_TRANSFER'>('INVOICE');
   const [purchaseDiscipline, setPurchaseDiscipline] = useState<'KIP' | 'ELECTRO' | 'GENERAL'>('GENERAL');
   const [purchaseTitle, setPurchaseTitle] = useState('');
   const [purchaseAmount, setPurchaseAmount] = useState('');
@@ -295,6 +295,10 @@ const CreatePurchaseModal = React.memo(function CreatePurchaseModal({
         showToast('Для возмещения прикрепите хотя бы один проверенный файл чека и укажите сумму', 'error');
         return;
       }
+      if (purchaseType === 'NO_RECEIPT_TRANSFER' && (!purchaseAmount || Number(purchaseAmount) <= 0)) {
+        showToast('Укажите сумму к переводу на счёт', 'error');
+        return;
+      }
       const auth = getAuthHeaders();
       const res = await fetch('/api/purchases', {
         method: 'POST',
@@ -383,14 +387,14 @@ const CreatePurchaseModal = React.memo(function CreatePurchaseModal({
         </div>
 
         <div className="overflow-y-auto px-5 py-4 flex-1">
-          <div className="grid grid-cols-3 gap-1.5 bg-slate-100 dark:bg-slate-800 p-1 rounded-xl mb-4">
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 bg-slate-100 dark:bg-slate-800 p-1 rounded-xl mb-4">
             <button
               type="button"
               onClick={() => { setPurchaseType('INVOICE'); setIsReimbursement(false); }}
-              className={`py-2 px-2.5 rounded-lg text-xs font-semibold transition cursor-pointer ${
+              className={`py-2 px-2 rounded-lg text-xs font-semibold transition cursor-pointer ${
                 purchaseType === 'INVOICE' && !isReimbursement
-                  ? 'bg-slate-900 text-white shadow-xs'
-                  : 'text-slate-600 dark:text-slate-300'
+                  ? 'bg-slate-900 dark:bg-white text-white dark:text-slate-900 shadow-xs'
+                  : 'text-slate-700 dark:text-slate-300'
               }`}
             >
               🏢 Безнал (Счет)
@@ -398,10 +402,10 @@ const CreatePurchaseModal = React.memo(function CreatePurchaseModal({
             <button
               type="button"
               onClick={() => { setPurchaseType('EXPENSE'); setIsReimbursement(false); }}
-              className={`py-2 px-2.5 rounded-lg text-xs font-semibold transition cursor-pointer ${
+              className={`py-2 px-2 rounded-lg text-xs font-semibold transition cursor-pointer ${
                 purchaseType === 'EXPENSE' && !isReimbursement
-                  ? 'bg-slate-900 text-white shadow-xs'
-                  : 'text-slate-600 dark:text-slate-300'
+                  ? 'bg-slate-900 dark:bg-white text-white dark:text-slate-900 shadow-xs'
+                  : 'text-slate-700 dark:text-slate-300'
               }`}
             >
               🧾 Подотчет
@@ -413,15 +417,38 @@ const CreatePurchaseModal = React.memo(function CreatePurchaseModal({
                 setPurchaseType('INVOICE');
                 setDirectToDirector(false);
               }}
-              className={`py-2 px-2.5 rounded-lg text-xs font-semibold transition cursor-pointer ${
+              className={`py-2 px-2 rounded-lg text-xs font-semibold transition cursor-pointer ${
                 isReimbursement
-                  ? 'bg-slate-900 text-white shadow-xs'
-                  : 'text-slate-600 dark:text-slate-300'
+                  ? 'bg-slate-900 dark:bg-white text-white dark:text-slate-900 shadow-xs'
+                  : 'text-slate-700 dark:text-slate-300'
               }`}
             >
               💳 За свой счет
             </button>
+            <button
+              type="button"
+              onClick={() => {
+                setPurchaseType('NO_RECEIPT_TRANSFER');
+                setIsReimbursement(false);
+                setDirectToDirector(false);
+                setIsService(false);
+                setPurchaseFileUrl('');
+              }}
+              className={`py-2 px-2 rounded-lg text-xs font-semibold transition cursor-pointer ${
+                purchaseType === 'NO_RECEIPT_TRANSFER' && !isReimbursement
+                  ? 'bg-slate-900 dark:bg-white text-white dark:text-slate-900 shadow-xs'
+                  : 'text-slate-700 dark:text-slate-300'
+              }`}
+            >
+              💸 На счёт (без чеков)
+            </button>
           </div>
+
+          {purchaseType === 'NO_RECEIPT_TRANSFER' && !isReimbursement && (
+            <div className="mb-3 px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/80 border border-slate-300 dark:border-slate-700 text-xs font-medium text-slate-900 dark:text-slate-100">
+              💸 Выдача средств на личный счёт сотрудника для закупки без закрывающих документов и чеков
+            </div>
+          )}
 
           <form
             onSubmit={handleSubmit}
@@ -743,7 +770,7 @@ const CreatePurchaseModal = React.memo(function CreatePurchaseModal({
               </select>
             </div>
 
-            {!isReimbursement && (
+            {!isReimbursement && purchaseType !== 'NO_RECEIPT_TRANSFER' && (
               <div style={{ flex: '0 1 220px' }}>
                 <label style={{ display: 'block', fontSize: '0.8rem', color: 'var(--text-muted)', marginBottom: '5px' }}>
                   Тип заявки
@@ -800,17 +827,31 @@ const CreatePurchaseModal = React.memo(function CreatePurchaseModal({
 
             <div style={{ flex: '1 1 150px' }}>
               <label style={{ display: 'block', fontSize: '0.8rem', color: 'var(--text-muted)', marginBottom: '5px' }}>
-                {isReimbursement ? 'Сумма по чеку (возмещение) ₸ *' : (purchaseType === 'INVOICE' ? 'Ориент. сумма ₸ (опц.)' : 'Сумма по чеку ₸ *')}
+                {isReimbursement
+                  ? 'Сумма по чеку (возмещение) ₸ *'
+                  : purchaseType === 'NO_RECEIPT_TRANSFER'
+                    ? 'Сумма к переводу (₸) *'
+                    : purchaseType === 'INVOICE'
+                      ? 'Ориент. сумма ₸ (опц.)'
+                      : 'Сумма по чеку ₸ *'}
               </label>
               <input
                 className="form-input"
                 type="number"
                 step="0.01"
-                min={isReimbursement ? '0.01' : undefined}
-                placeholder={isReimbursement ? 'Точная сумма по чеку' : (purchaseType === 'INVOICE' ? 'Определит снабженец' : 'Сумма (KZT)')}
+                min={isReimbursement || purchaseType === 'NO_RECEIPT_TRANSFER' ? '0.01' : undefined}
+                placeholder={
+                  isReimbursement
+                    ? 'Точная сумма по чеку'
+                    : purchaseType === 'NO_RECEIPT_TRANSFER'
+                      ? 'Сумма к переводу на счёт'
+                      : purchaseType === 'INVOICE'
+                        ? 'Определит снабженец'
+                        : 'Сумма (KZT)'
+                }
                 value={purchaseAmount}
                 onChange={(e) => setPurchaseAmount(e.target.value)}
-                required={purchaseType === 'EXPENSE' || isReimbursement}
+                required={purchaseType === 'EXPENSE' || purchaseType === 'NO_RECEIPT_TRANSFER' || isReimbursement}
               />
             </div>
 
@@ -919,6 +960,7 @@ const CreatePurchaseModal = React.memo(function CreatePurchaseModal({
               </div>
             )}
 
+            {purchaseType !== 'NO_RECEIPT_TRANSFER' && !isReimbursement && (
             <div style={{ flex: '2 1 320px' }}>
               <label style={{ display: 'block', fontSize: '0.8rem', color: 'var(--text-muted)', marginBottom: '5px' }}>
                 {purchaseType === 'INVOICE' ? 'Ссылка на спецификацию / Google Диск (опц.)' : 'Ссылка на скан/чек (опц.)'}
@@ -1006,6 +1048,7 @@ const CreatePurchaseModal = React.memo(function CreatePurchaseModal({
                 </div>
               )}
             </div>
+            )}
 
             {/* Interactive table of PurchaseItem */}
             {purchaseType === 'INVOICE' && (

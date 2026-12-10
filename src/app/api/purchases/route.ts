@@ -381,10 +381,16 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: FORBIDDEN_OFFICE_INVOICE_ERROR }, { status: 400 });
     }
 
-    const requestType = type === 'EXPENSE' ? 'EXPENSE' : 'INVOICE';
+    const requestType =
+      type === 'EXPENSE'
+        ? 'EXPENSE'
+        : type === 'NO_RECEIPT_TRANSFER' || type === 'CARD_NO_DOCS'
+          ? 'NO_RECEIPT_TRANSFER'
+          : 'INVOICE';
     const requestDiscipline = ['KIP', 'ELECTRO', 'GENERAL'].includes(discipline) ? discipline : 'GENERAL';
     const purDept = ['KIPIA', 'ELECTRIC', 'GENERAL'].includes(department) ? department : 'GENERAL';
     const isReimb = Boolean(isReimbursement);
+    const isNoReceiptTransfer = requestType === 'NO_RECEIPT_TRANSFER';
     const numAmount = amount ? Number(amount) : 0;
     const normalizedReceiptUrls: string[] = Array.isArray(receiptFileUrls)
       ? receiptFileUrls.map((u: any) => String(u || '').trim()).filter(Boolean)
@@ -404,14 +410,19 @@ export async function POST(request: Request) {
         { status: 400 }
       );
     }
+    if (isNoReceiptTransfer && numAmount <= 0) {
+      return NextResponse.json(
+        { error: 'Укажите сумму к переводу на счёт' },
+        { status: 400 }
+      );
+    }
 
     const isAsiya = isAsiyaAccount(user);
     const isDirectorDirectApproved =
       !isReimb &&
-      requestType === 'INVOICE' &&
       user.role === 'ADMIN' &&
       !isAsiya &&
-      Boolean(directToDirector || invoiceFileUrl);
+      ((requestType === 'INVOICE' && Boolean(directToDirector || invoiceFileUrl)) || isNoReceiptTransfer);
     const isDirectInvoiceToDirector =
       !isReimb &&
       requestType === 'INVOICE' &&
@@ -428,6 +439,7 @@ export async function POST(request: Request) {
       !canApproveTripDepartment(user as any, purDept);
     const isDirectToSupply =
       !isReimb &&
+      !isNoReceiptTransfer &&
       !needsDeptHeadApproval &&
       requestType === 'INVOICE' &&
       !isDirectInvoiceToDirector &&
@@ -435,15 +447,17 @@ export async function POST(request: Request) {
       (isDeptHead || user.role === 'SUPPLY' || user.role === 'ADMIN');
     const initialStatus = isReimb
       ? (needsDeptHeadApproval ? 'PENDING_DEPARTMENT_HEAD' : 'PENDING_PAYMENT_APPROVAL')
-      : requestType === 'EXPENSE'
-        ? 'PENDING_EXPENSE'
-        : isDirectorDirectApproved
-          ? 'APPROVED_FOR_PAYMENT'
-          : isDirectInvoiceToDirector
-            ? 'PENDING_PAYMENT_APPROVAL'
-            : isDirectToSupply
-              ? 'IN_SUPPLY'
-              : 'NEW';
+      : isNoReceiptTransfer
+        ? (isDirectorDirectApproved ? 'APPROVED_FOR_PAYMENT' : 'PENDING_PAYMENT_APPROVAL')
+        : requestType === 'EXPENSE'
+          ? 'PENDING_EXPENSE'
+          : isDirectorDirectApproved
+            ? 'APPROVED_FOR_PAYMENT'
+            : isDirectInvoiceToDirector
+              ? 'PENDING_PAYMENT_APPROVAL'
+              : isDirectToSupply
+                ? 'IN_SUPPLY'
+                : 'NEW';
 
     // Привязка автора заявки к текущему верифицированному пользователю из сессии
     let finalRequesterId: number | null =
@@ -633,16 +647,21 @@ export async function POST(request: Request) {
               ? `${publicBaseUrl}/api/purchases/invoice-file?id=${purchase.id}`
               : purchase.invoiceFileUrl)
           : '';
-        const dirMsg =
-          `📄 *Новый счёт на утверждение по Заявке #${purchase.id}*\n` +
-          `🏗 *Проект:* ${purchase.project?.name || 'Не указан'}\n` +
-          `🏢 *Поставщик:* ${purchase.supplierName || 'Не указан'}\n` +
-          `💰 *Сумма:* ${purchase.amount.toLocaleString('ru-RU')} ₸\n` +
-          `👤 *Инициатор:* ${purchase.requester?.name || (user as any).name || 'Сотрудник'}`;
+        const dirMsg = isNoReceiptTransfer
+          ? `💸 *Перевод на счёт (без чеков) по Заявке #${purchase.id}*\n` +
+            `🏗 *Проект:* ${purchase.project?.name || 'Не указан'}\n` +
+            `📝 *Назначение:* ${purchase.title}\n` +
+            `💰 *Сумма к переводу:* ${purchase.amount.toLocaleString('ru-RU')} ₸\n` +
+            `👤 *Инициатор:* ${purchase.requester?.name || (user as any).name || 'Сотрудник'}`
+          : `📄 *Новый счёт на утверждение по Заявке #${purchase.id}*\n` +
+            `🏗 *Проект:* ${purchase.project?.name || 'Не указан'}\n` +
+            `🏢 *Поставщик:* ${purchase.supplierName || 'Не указан'}\n` +
+            `💰 *Сумма:* ${purchase.amount.toLocaleString('ru-RU')} ₸\n` +
+            `👤 *Инициатор:* ${purchase.requester?.name || (user as any).name || 'Сотрудник'}`;
         const dirKeyboard = {
           inline_keyboard: [
             [
-              { text: '✅ Утвердить счет', callback_data: `pur_approve_inv_${purchase.id}` },
+              { text: isNoReceiptTransfer ? '✅ Утвердить перевод' : '✅ Утвердить счет', callback_data: `pur_approve_inv_${purchase.id}` },
               { text: '❌ Отклонить', callback_data: `pur_reject_${purchase.id}` },
             ],
             [
@@ -788,7 +807,12 @@ export async function POST(request: Request) {
           where: { role: { in: ['ADMIN', 'MANAGER'] }, telegramId: { not: null } }
         });
         
-        const typeLabel = requestType === 'EXPENSE' ? '🧾 Срочный подотчет / чек' : '🏢 Заявка на закупку (Счет на ТОО)';
+        const typeLabel =
+          requestType === 'NO_RECEIPT_TRANSFER'
+            ? '💸 На счёт (без чеков)'
+            : requestType === 'EXPENSE'
+              ? '🧾 Срочный подотчет / чек'
+              : '🏢 Заявка на закупку (Счет на ТОО)';
         const disciplineLabel = requestDiscipline === 'KIP' ? '🎛️ КИПиА' : requestDiscipline === 'ELECTRO' ? '⚡ Электрика' : '📦 Общее';
         let itemsListStr = '';
         if (purchase.items && purchase.items.length > 0) {
@@ -1838,6 +1862,10 @@ export async function PATCH(request: Request) {
         if (currentPurchase.isReimbursement) {
           data.status = 'COMPLETED';
           data.deliveredAt = new Date();
+        } else if (currentPurchase.type === 'NO_RECEIPT_TRANSFER') {
+          data.status = 'COMPLETED';
+          data.deliveredAt = new Date();
+          data.closingDocType = 'NO_RECEIPT_TRANSFER';
         } else if (currentPurchase.isService || data.isService) {
           data.status = 'AWAITING_ACT';
         } else {

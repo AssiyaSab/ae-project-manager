@@ -319,7 +319,7 @@ export default function AccountingTab({
       const data = purchases.map(p => ({
         'Дата': formatDate(p.createdAt),
         'ID заявки': p.id,
-        'Тип': p.type === 'EXPENSE' ? 'Подотчет / Чек' : 'Счет на ТОО',
+        'Тип': p.type === 'NO_RECEIPT_TRANSFER' ? 'На счёт (без чеков)' : p.type === 'EXPENSE' ? 'Подотчет / Чек' : 'Счет на ТОО',
         'Направление': p.discipline === 'KIP' ? 'КИПиА' : p.discipline === 'ELECTRO' ? 'Электрика' : 'Общее',
         'ФИО сотрудника': p.requester?.name || 'Неизвестно',
         'Назначение платежа': p.title,
@@ -753,7 +753,11 @@ export default function AccountingTab({
                         <div className="flex flex-wrap items-center gap-2 text-xs font-bold text-slate-900 dark:text-white">
                           <span>🛒 Закупка #{p.id}: {p.title}</span>
                           <span className="px-2 py-0.5 rounded bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-600 text-[11px] font-semibold">
-                            {p.isReimbursement ? 'Возмещение по чеку' : 'Счёт на оплату'}
+                            {p.type === 'NO_RECEIPT_TRANSFER'
+                              ? '💸 На счёт (без чеков)'
+                              : p.isReimbursement
+                                ? 'Возмещение по чеку'
+                                : 'Счёт на оплату'}
                           </span>
                         </div>
                         <div className="text-xs text-slate-600 dark:text-slate-300 mt-1">

@@ -242,6 +242,8 @@ export function isEligibleForPoa(p: any): boolean {
   const categoryStr = String(p.category || '').toUpperCase();
   if (
     typeStr === 'EXPENSE' ||
+    typeStr === 'NO_RECEIPT_TRANSFER' ||
+    typeStr === 'CARD_NO_DOCS' ||
     typeStr.includes('SERVICE') ||
     typeStr.includes('WORK') ||
     typeStr.includes('УСЛУГ') ||
