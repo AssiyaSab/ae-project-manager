@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/db';
-import { validateAuth, createAuditLog, isChiefAccountantUser } from '@/lib/auth';
+import { validateAuth, createAuditLog, isChiefAccountantUser, isAccountantUser } from '@/lib/auth';
 import { sendTelegramMessage } from '@/lib/telegram';
 import { parseMoney, formatDirectorSignature } from '@/lib/formatters';
 import { generateAndSaveTranchePdf } from '@/lib/bakedTripPdfs';
@@ -69,7 +69,7 @@ export async function POST(request: Request) {
       (Boolean(userNameClean) &&
         ((trip.employee?.name || '').trim().toLowerCase() === userNameClean ||
           trip.participants.some((p) => (p.employee?.name || '').trim().toLowerCase() === userNameClean)));
-    if (!isParticipant && !['ADMIN', 'MANAGER', 'ACCOUNTANT', 'CHIEF_ACCOUNTANT'].includes(user.role)) {
+    if (!isParticipant && !isAccountantUser(user) && !['ADMIN', 'MANAGER'].includes(user.role)) {
       return NextResponse.json({ error: 'Недостаточно прав для запроса доплаты к командировке' }, { status: 403 });
     }
 

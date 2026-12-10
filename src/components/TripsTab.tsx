@@ -2314,7 +2314,7 @@ export default function TripsTab({ currentUser, projects, users, highlightTripId
                     )}
 
                     {['APPROVED_BY_DIRECTOR', 'DOCS_READY', 'APPROVED_FOR_PAYMENT', 'APPROVED', 'PAID'].includes(t.status) &&
-                      (currentUser?.role === 'ADMIN' ||
+                      (isAccountingOrAdmin ||
                         currentUser?.role === 'MANAGER' ||
                         isCurrentUserTripParticipant(t)) && (
                       <button
