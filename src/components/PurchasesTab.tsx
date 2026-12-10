@@ -302,6 +302,14 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
   const [isReplacingInvFile, setIsReplacingInvFile] = useState(false);
   const [isSavingReplaceInv, setIsSavingReplaceInv] = useState(false);
   const [previewFile, setPreviewFile] = useState<PreviewFileData | null>(null);
+  const [commentsModalPurchase, setCommentsModalPurchase] = useState<any>(null);
+  const [newCommentText, setNewCommentText] = useState('');
+  const [isSubmittingComment, setIsSubmittingComment] = useState(false);
+  const [editingCommentId, setEditingCommentId] = useState<number | null>(null);
+  const [editingCommentText, setEditingCommentText] = useState('');
+  const [isSavingCommentEdit, setIsSavingCommentEdit] = useState(false);
+  const [deletingCommentId, setDeletingCommentId] = useState<number | null>(null);
+  const commentTextareaRef = useRef<HTMLTextAreaElement>(null);
 
   // Print Ref
   const purchasePrintRef = useRef(null);
@@ -1251,36 +1259,113 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
     }
   };
 
-  const handleEditMainInvoiceComment = async (p: any) => {
-    const next = window.prompt(`💬 Комментарий к счету (Заявка #${p.id}):`, p.invoiceComment || '');
-    if (next === null) return;
-    await updatePurchaseStatus(
-      p.id,
-      p.status,
-      { invoiceComment: next.trim() || null, skipConfirm: true },
-      `inv_comment_${p.id}`
-    );
+  const openPurchaseCommentsModal = (p: any, prefillPrefix?: string) => {
+    setCommentsModalPurchase(p);
+    setNewCommentText(prefillPrefix || '');
+    setEditingCommentId(null);
+    setEditingCommentText('');
+    setTimeout(() => {
+      if (commentTextareaRef.current) {
+        commentTextareaRef.current.style.height = 'auto';
+        commentTextareaRef.current.style.height = `${Math.max(76, commentTextareaRef.current.scrollHeight)}px`;
+        commentTextareaRef.current.focus();
+      }
+    }, 50);
   };
 
-  const handleEditMultiInvoiceComment = async (inv: any) => {
-    const next = window.prompt(`💬 Комментарий к счету #${inv.id} (${inv.supplierName || 'Поставщик'}):`, inv.comment || '');
-    if (next === null) return;
+  const handleAddPurchaseComment = async (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
+    if (!commentsModalPurchase || !newCommentText.trim() || isSubmittingComment) return;
+    setIsSubmittingComment(true);
     try {
-      const res = await fetch('/api/purchases/invoices', {
+      const res = await fetch('/api/purchases/comments', {
+        method: 'POST',
+        headers: { ...getAuthHeaders(), 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          purchaseId: commentsModalPurchase.id,
+          text: newCommentText.trim(),
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        showToast(data.error || 'Не удалось добавить комментарий', 'error');
+        return;
+      }
+      const nextComments = [...(commentsModalPurchase.comments || []), data];
+      setCommentsModalPurchase((prev: any) => (prev ? { ...prev, comments: nextComments } : prev));
+      setPurchases((prev) =>
+        prev.map((item) => (item.id === commentsModalPurchase.id ? { ...item, comments: nextComments } : item))
+      );
+      setNewCommentText('');
+      if (commentTextareaRef.current) {
+        commentTextareaRef.current.style.height = '76px';
+      }
+      showToast('💬 Комментарий добавлен', 'success');
+    } catch (err) {
+      console.error(err);
+      showToast('Ошибка сети при отправке комментария', 'error');
+    } finally {
+      setIsSubmittingComment(false);
+    }
+  };
+
+  const handleUpdatePurchaseComment = async (commentId: number) => {
+    if (!commentsModalPurchase || !editingCommentText.trim() || isSavingCommentEdit) return;
+    setIsSavingCommentEdit(true);
+    try {
+      const res = await fetch('/api/purchases/comments', {
         method: 'PATCH',
         headers: { ...getAuthHeaders(), 'Content-Type': 'application/json' },
-        body: JSON.stringify({ invoiceId: inv.id, action: 'UPDATE_COMMENT', comment: next.trim() || null }),
+        body: JSON.stringify({ id: commentId, text: editingCommentText.trim() }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        showToast(data.error || 'Не удалось обновить комментарий', 'error');
+        return;
+      }
+      const nextComments = (commentsModalPurchase.comments || []).map((c: any) =>
+        c.id === commentId ? data : c
+      );
+      setCommentsModalPurchase((prev: any) => (prev ? { ...prev, comments: nextComments } : prev));
+      setPurchases((prev) =>
+        prev.map((item) => (item.id === commentsModalPurchase.id ? { ...item, comments: nextComments } : item))
+      );
+      setEditingCommentId(null);
+      setEditingCommentText('');
+      showToast('✅ Комментарий обновлён', 'success');
+    } catch (err) {
+      console.error(err);
+      showToast('Ошибка сети при обновлении комментария', 'error');
+    } finally {
+      setIsSavingCommentEdit(false);
+    }
+  };
+
+  const handleDeletePurchaseComment = async (commentId: number) => {
+    if (!commentsModalPurchase || deletingCommentId === commentId) return;
+    if (!window.confirm('Удалить ваш комментарий?')) return;
+    setDeletingCommentId(commentId);
+    try {
+      const res = await fetch(`/api/purchases/comments?id=${commentId}`, {
+        method: 'DELETE',
+        headers: getAuthHeaders(),
       });
       if (!res.ok) {
         const d = await res.json().catch(() => ({}));
-        showToast(d.error || 'Не удалось сохранить комментарий к счету', 'error');
+        showToast(d.error || 'Не удалось удалить комментарий', 'error');
         return;
       }
-      showToast('💬 Комментарий к счету сохранен', 'success');
-      fetchData();
+      const nextComments = (commentsModalPurchase.comments || []).filter((c: any) => c.id !== commentId);
+      setCommentsModalPurchase((prev: any) => (prev ? { ...prev, comments: nextComments } : prev));
+      setPurchases((prev) =>
+        prev.map((item) => (item.id === commentsModalPurchase.id ? { ...item, comments: nextComments } : item))
+      );
+      showToast('🗑️ Комментарий удалён', 'success');
     } catch (err) {
       console.error(err);
-      showToast('Ошибка сети при сохранении комментария', 'error');
+      showToast('Ошибка сети при удалении комментария', 'error');
+    } finally {
+      setDeletingCommentId(null);
     }
   };
 
@@ -1634,24 +1719,13 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
   // Filtered purchases
   const renderPurchaseDocs = (p: any) => {
     const isDirectorApproved = ['APPROVED_FOR_PAYMENT', 'PAID_AND_ORDERED', 'PAID', 'IN_PRODUCTION', 'ON_ORDER', 'POA_ISSUED', 'AWAITING_ACT', 'IN_TRANSIT', 'PARTIALLY_DELIVERED', 'DELIVERED', 'COMPLETED'].includes(p.status);
-    const hasSecondaryDocs =
-      Boolean(p.fileUrl) ||
-      Boolean(p.receiptFileUrl) ||
-      (Boolean(p.invoiceFileUrl) &&
-        (canCommentInvoice ||
-          (['SUPPLY', 'ADMIN'].includes(role) &&
-            !['PAID', 'PAID_AND_ORDERED', 'IN_TRANSIT', 'PARTIALLY_DELIVERED', 'DELIVERED', 'AWAITING_ACT', 'COMPLETED'].includes(p.status)) ||
-          (role === 'ADMIN' && isOfficeInvoiceUrl(p.invoiceFileUrl)))) ||
-      (!p.isService && Boolean(p.poaFileUrl)) ||
-      (!p.isService &&
-        !p.poaFileUrl &&
-        ['ACCOUNTANT', 'CHIEF_ACCOUNTANT', 'ADMIN'].includes(role) &&
-        (role === 'ADMIN' || currentUser?.id !== p.requesterId) &&
-        ['APPROVED_FOR_PAYMENT', 'PAID_AND_ORDERED', 'PAID', 'IN_PRODUCTION', 'ON_ORDER', 'POA_ISSUED', 'IN_TRANSIT', 'PARTIALLY_DELIVERED', 'DELIVERED', 'COMPLETED'].includes(p.status)) ||
-      (p.waybills && p.waybills.length > 0) ||
-      Boolean(p.deliveryNoteUrl) ||
-      Boolean(p.actFileUrl) ||
-      Boolean(p.actIsEdo);
+    const commentsArr = Array.isArray(p.comments) ? p.comments : [];
+    const totalCommentsCount = commentsArr.length + (p.invoiceComment ? 1 : 0);
+    const latestCommentText =
+      commentsArr.length > 0
+        ? commentsArr[commentsArr.length - 1].text
+        : p.invoiceComment || '';
+    const hasSecondaryDocs = true;
 
     const primaryDocBtnCls =
       'h-9 px-3.5 rounded-lg bg-white dark:bg-slate-800 text-slate-900 dark:text-white border border-slate-300 dark:border-slate-600 hover:bg-slate-50 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer shadow-2xs whitespace-nowrap';
@@ -1742,15 +1816,13 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
               </button>
             ))}
 
-            {p.invoiceFileUrl && canCommentInvoice && (
-              <button
-                type="button"
-                onClick={() => handleEditMainInvoiceComment(p)}
-                className={secondaryDocBtnCls}
-              >
-                💬 Комментарий
-              </button>
-            )}
+            <button
+              type="button"
+              onClick={() => openPurchaseCommentsModal(p)}
+              className={secondaryDocBtnCls}
+            >
+              💬 Комментарии{totalCommentsCount > 0 ? ` (${totalCommentsCount})` : ''}
+            </button>
 
             {p.invoiceFileUrl &&
               ['SUPPLY', 'ADMIN'].includes(role) &&
@@ -1861,10 +1933,15 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
           </div>
         )}
 
-        {p.invoiceComment && (
-          <div className="text-xs text-slate-800 dark:text-slate-200 bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg px-2.5 py-1">
-            💬 {p.invoiceComment}
-          </div>
+        {latestCommentText && (
+          <button
+            type="button"
+            onClick={() => openPurchaseCommentsModal(p)}
+            title="Открыть всю ленту комментариев"
+            className="w-full max-w-md text-left text-xs text-slate-800 dark:text-slate-200 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700 rounded-lg px-2.5 py-1.5 whitespace-normal break-words line-clamp-2 cursor-pointer transition-colors"
+          >
+            💬 {latestCommentText}
+          </button>
         )}
       </div>
     );
@@ -3355,9 +3432,8 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
                                   {canCommentInvoice && (
                                     <button
                                       type="button"
-                                      onClick={() => handleEditMultiInvoiceComment(inv)}
-                                      className="inline-btn"
-                                      style={{ background: 'rgba(245, 158, 11, 0.14)', color: '#fbbf24', fontSize: '0.71rem', padding: '2px 7px' }}
+                                      onClick={() => openPurchaseCommentsModal(p, `[Счёт №${inv.invoiceNumber || inv.id}] `)}
+                                      className="px-2 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 text-slate-900 dark:text-white border border-slate-300 dark:border-slate-600 text-[11px] font-semibold cursor-pointer"
                                     >
                                       💬 Комментарий к счету
                                     </button>
@@ -4707,6 +4783,236 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
         style={{ display: 'none' }}
         onChange={handleReplaceOfficePdfFileChange}
       />
+
+      {/* PURCHASE COMMENTS THREAD MODAL */}
+      {commentsModalPurchase && (
+        <div
+          onClick={(e) => { if (e.target === e.currentTarget && !isSubmittingComment) setCommentsModalPurchase(null); }}
+          className="fixed inset-0 z-[1100] bg-black/65 flex items-end md:items-center justify-center p-0 md:p-4"
+        >
+          <div className="w-full max-w-lg max-h-[92dvh] flex flex-col bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 border border-slate-200 dark:border-slate-700 rounded-t-3xl md:rounded-2xl shadow-2xl overflow-hidden">
+            {/* Шапка */}
+            <div className="flex items-start justify-between gap-2 px-5 py-3.5 border-b border-slate-200 dark:border-slate-800">
+              <div className="min-w-0">
+                <h3 className="m-0 text-sm sm:text-base font-bold text-slate-900 dark:text-white">
+                  💬 Комментарии к заявке #{commentsModalPurchase.id}
+                </h3>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 mb-0 truncate">
+                  {commentsModalPurchase.title}
+                  {commentsModalPurchase.supplierName ? ` · ${commentsModalPurchase.supplierName}` : ''}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setCommentsModalPurchase(null)}
+                className="w-8 h-8 rounded-full bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-900 dark:text-white border border-slate-300 dark:border-slate-600 font-bold cursor-pointer shrink-0"
+              >
+                ✕
+              </button>
+            </div>
+
+            {/* Лента сообщений */}
+            <div className="flex-1 overflow-y-auto px-5 py-3.5 flex flex-col gap-2.5 bg-slate-50 dark:bg-slate-950/60">
+              {commentsModalPurchase.invoiceComment && (
+                <div className="p-3 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
+                  <div className="flex items-center justify-between gap-2 text-[11px] text-slate-500 dark:text-slate-400 mb-1">
+                    <span className="font-bold text-slate-800 dark:text-slate-200">📌 Комментарий к счёту / заявке</span>
+                    <span>Сохранённое примечание</span>
+                  </div>
+                  <div className="text-xs sm:text-sm text-slate-900 dark:text-slate-100 whitespace-pre-wrap break-words">
+                    {commentsModalPurchase.invoiceComment}
+                  </div>
+                </div>
+              )}
+
+              {commentsModalPurchase.supplyComment &&
+                commentsModalPurchase.supplyComment !== commentsModalPurchase.invoiceComment && (
+                <div className="p-3 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
+                  <div className="text-[11px] font-bold text-slate-700 dark:text-slate-300 mb-1">
+                    📦 Примечание снабжения
+                  </div>
+                  <div className="text-xs sm:text-sm text-slate-900 dark:text-slate-100 whitespace-pre-wrap break-words">
+                    {commentsModalPurchase.supplyComment}
+                  </div>
+                </div>
+              )}
+
+              {(!commentsModalPurchase.comments || commentsModalPurchase.comments.length === 0) &&
+                !commentsModalPurchase.invoiceComment &&
+                !commentsModalPurchase.supplyComment && (
+                <div className="py-8 text-center text-xs text-slate-500 dark:text-slate-400">
+                  Пока нет комментариев. Напишите сообщение или выберите быстрый шаблон ниже.
+                </div>
+              )}
+
+              {Array.isArray(commentsModalPurchase.comments) &&
+                commentsModalPurchase.comments.map((c: any) => {
+                  const isOwn =
+                    (c.userId && currentUser?.id && c.userId === currentUser.id) ||
+                    role === 'ADMIN';
+                  const isEditingThis = editingCommentId === c.id;
+                  const authorTitle = c.user?.name || c.authorName || 'Сотрудник';
+                  const authorSubRole = c.user?.title || c.authorRole || c.user?.role || '';
+                  return (
+                    <div
+                      key={c.id}
+                      className="p-3 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-2xs"
+                    >
+                      <div className="flex items-start justify-between gap-2 mb-1">
+                        <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                          <span className="text-xs font-bold text-slate-900 dark:text-white">
+                            {authorTitle}
+                          </span>
+                          {authorSubRole && (
+                            <span className="px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700 text-[10px] font-semibold">
+                              {authorSubRole}
+                            </span>
+                          )}
+                        </div>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <span className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+                            {formatShortDateTime(c.createdAt)}
+                          </span>
+                          {isOwn && !isEditingThis && (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setEditingCommentId(c.id);
+                                  setEditingCommentText(c.text);
+                                }}
+                                className="px-1.5 py-0.5 rounded bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 text-slate-800 dark:text-slate-200 text-[11px] cursor-pointer"
+                                title="Редактировать комментарий"
+                              >
+                                ✏️
+                              </button>
+                              <button
+                                type="button"
+                                disabled={deletingCommentId === c.id}
+                                onClick={() => handleDeletePurchaseComment(c.id)}
+                                className="px-1.5 py-0.5 rounded bg-white hover:bg-rose-50 dark:bg-slate-800 text-rose-600 border border-rose-200 dark:border-rose-800 text-[11px] cursor-pointer"
+                                title="Удалить комментарий"
+                              >
+                                {deletingCommentId === c.id ? '⏳' : '🗑️'}
+                              </button>
+                            </>
+                          )}
+                        </div>
+                      </div>
+
+                      {isEditingThis ? (
+                        <div className="flex flex-col gap-2 mt-1.5">
+                          <textarea
+                            rows={3}
+                            className="form-textarea w-full text-xs sm:text-sm"
+                            value={editingCommentText}
+                            onChange={(e) => setEditingCommentText(e.target.value)}
+                          />
+                          <div className="flex justify-end gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => { setEditingCommentId(null); setEditingCommentText(''); }}
+                              className="px-3 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-slate-200 border border-slate-300 dark:border-slate-600 text-xs font-semibold cursor-pointer"
+                            >
+                              Отмена
+                            </button>
+                            <button
+                              type="button"
+                              disabled={isSavingCommentEdit || !editingCommentText.trim()}
+                              onClick={() => handleUpdatePurchaseComment(c.id)}
+                              className="px-3 py-1.5 rounded-lg bg-slate-900 dark:bg-white text-white dark:text-slate-900 text-xs font-bold cursor-pointer disabled:opacity-50"
+                            >
+                              {isSavingCommentEdit ? '⏳ Сохранение...' : '💾 Сохранить'}
+                            </button>
+                          </div>
+                        </div>
+                      ) : (
+                        <div className="text-xs sm:text-sm text-slate-900 dark:text-slate-100 whitespace-pre-wrap break-words leading-relaxed">
+                          {c.text}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+            </div>
+
+            {/* Быстрые шаблоны и форма отправки */}
+            <form
+              onSubmit={handleAddPurchaseComment}
+              className="px-5 py-3.5 border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 flex flex-col gap-2.5"
+            >
+              <div className="flex flex-wrap gap-1.5">
+                {[
+                  { label: '📄 Выслать платёжку', text: 'Просьба после оплаты выслать платёжное поручение.' },
+                  { label: '📜 Нужна доверенность Д-1', text: 'Ждём доверенность Д-1 для отгрузки товара.' },
+                  { label: '✅ Оплачено, платёжка во вложении', text: 'Счёт оплачен, платёжное поручение прикреплено.' },
+                  { label: '📑 Ждём закрывающие (СФ/накладную)', text: 'Просьба предоставить закрывающие документы (СФ / ЭАВР / накладную).' },
+                ].map((tpl) => (
+                  <button
+                    key={tpl.label}
+                    type="button"
+                    onClick={() => {
+                      setNewCommentText((prev) => (prev.trim() ? `${prev.trim()}\n${tpl.text}` : tpl.text));
+                      setTimeout(() => {
+                        if (commentTextareaRef.current) {
+                          commentTextareaRef.current.style.height = 'auto';
+                          commentTextareaRef.current.style.height = `${Math.max(76, commentTextareaRef.current.scrollHeight)}px`;
+                          commentTextareaRef.current.focus();
+                        }
+                      }, 0);
+                    }}
+                    className="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-600 text-[11px] font-semibold cursor-pointer"
+                  >
+                    {tpl.label}
+                  </button>
+                ))}
+              </div>
+
+              <textarea
+                ref={commentTextareaRef}
+                rows={3}
+                className="form-textarea w-full text-xs sm:text-sm min-h-[76px] resize-y"
+                placeholder="Напишите комментарий (Ctrl+Enter — отправить)..."
+                value={newCommentText}
+                onChange={(e) => {
+                  setNewCommentText(e.target.value);
+                  e.target.style.height = 'auto';
+                  e.target.style.height = `${Math.max(76, e.target.scrollHeight)}px`;
+                }}
+                onKeyDown={(e) => {
+                  if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+                    e.preventDefault();
+                    handleAddPurchaseComment();
+                  }
+                }}
+              />
+
+              <div className="flex items-center justify-between gap-2">
+                <button
+                  type="button"
+                  onClick={() => setCommentsModalPurchase(null)}
+                  className="min-h-[40px] px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-600 text-xs font-semibold cursor-pointer"
+                >
+                  Закрыть
+                </button>
+                <button
+                  type="submit"
+                  disabled={isSubmittingComment || !newCommentText.trim()}
+                  className="min-h-[40px] px-5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 dark:bg-white dark:hover:bg-slate-200 text-white dark:text-slate-900 text-xs font-bold cursor-pointer disabled:opacity-50"
+                >
+                  {isSubmittingComment ? (
+                    <span className="inline-flex items-center gap-1.5">
+                      <InlineClockSpinner /> Подождите...
+                    </span>
+                  ) : (
+                    '💬 Отправить'
+                  )}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
 
       {/* FILE PREVIEW MODAL */}
       <FilePreviewModal file={previewFile} onClose={() => setPreviewFile(null)} />

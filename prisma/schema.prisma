@@ -31,6 +31,7 @@ model User {
   tripAccommodations TripAccommodationRequest[]
   tripTranches       TripWeeklyTranche[]        @relation("TripTrancheRequester")
   tripComments       BusinessTripComment[]      @relation("TripCommentAuthor")
+  purchaseComments   PurchaseComment[]          @relation("PurchaseCommentAuthor")
   heldTools        Tool[]
   toolLogs         ToolLog[]
   auditLogs        AuditLog[]
@@ -182,6 +183,20 @@ model PurchaseRequest {
   items               PurchaseItem[]
   invoices            PurchaseInvoice[]
   waybills            PurchaseWaybill[]
+  comments            PurchaseComment[]
+}
+
+model PurchaseComment {
+  id         Int             @id @default(autoincrement())
+  purchaseId Int
+  purchase   PurchaseRequest @relation(fields: [purchaseId], references: [id], onDelete: Cascade)
+  userId     Int?
+  user       User?           @relation("PurchaseCommentAuthor", fields: [userId], references: [id], onDelete: SetNull)
+  authorName String?
+  authorRole String?
+  text       String
+  createdAt  DateTime        @default(now())
+  updatedAt  DateTime        @updatedAt
 }
 
 model PurchaseWaybill {
