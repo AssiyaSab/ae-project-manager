@@ -281,8 +281,12 @@ export default function Home() {
   useEffect(() => {
     if (!currentUser?.id || currentUser.id === 999) return;
 
-    const checkNewTasks = async () => {
-      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+    let lastPollAt = 0;
+    const checkNewTasks = async (force = false) => {
+      if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
+      const now = Date.now();
+      if (!force && now - lastPollAt < 45000) return;
+      lastPollAt = now;
       const pass = adminPassword || localStorage.getItem('ae_admin_password') || '';
       const login = loginUserId || localStorage.getItem('ae_auth_login') || currentUser.login || '';
       if (!pass && !login) return;
@@ -490,11 +494,11 @@ export default function Home() {
       }
     };
 
-    checkNewTasks();
-    const timer = setInterval(checkNewTasks, 90000);
+    checkNewTasks(true);
+    const timer = setInterval(() => checkNewTasks(true), 120000);
     const handleVisibility = () => {
       if (document.visibilityState === 'visible') {
-        checkNewTasks();
+        checkNewTasks(false);
       }
     };
     document.addEventListener('visibilitychange', handleVisibility);
@@ -514,11 +518,11 @@ export default function Home() {
     if (!pass) return;
 
     const REF_CACHE_KEY = 'ae_ref_cache_v1';
-    const REF_TTL_MS = 5 * 60 * 1000;
+    const REF_TTL_MS = 10 * 60 * 1000;
     let usedRefCache = false;
     if (!forceRefReload && typeof window !== 'undefined') {
       try {
-        const raw = sessionStorage.getItem(REF_CACHE_KEY);
+        const raw = localStorage.getItem(REF_CACHE_KEY) || sessionStorage.getItem(REF_CACHE_KEY);
         if (raw) {
           const parsed = JSON.parse(raw);
           if (parsed && Date.now() - Number(parsed.ts || 0) < REF_TTL_MS && Array.isArray(parsed.projects) && Array.isArray(parsed.users)) {
@@ -550,7 +554,7 @@ export default function Home() {
       const requests: Promise<any>[] = [
         fetchProjectsAndUsers ? fetch('/api/projects', { headers, cache: 'no-store' }).then(r => r.json()) : Promise.resolve(null),
         fetchProjectsAndUsers ? fetch('/api/users', { headers, cache: 'no-store' }).then(r => r.json()) : Promise.resolve(null),
-        fetch('/api/purchases?limit=50', { headers, cache: 'no-store' }).then(r => r.json()).catch(() => [])
+        fetch('/api/purchases?limit=25', { headers, cache: 'no-store' }).then(r => r.json()).catch(() => [])
       ];
 
       if (isAdmin) {
@@ -567,7 +571,9 @@ export default function Home() {
       if (Array.isArray(uRes)) setUsers(uRes);
       if (Array.isArray(pRes) && Array.isArray(uRes) && typeof window !== 'undefined') {
         try {
-          sessionStorage.setItem(REF_CACHE_KEY, JSON.stringify({ ts: Date.now(), projects: pRes, users: uRes }));
+          const payload = JSON.stringify({ ts: Date.now(), projects: pRes, users: uRes });
+          localStorage.setItem(REF_CACHE_KEY, payload);
+          sessionStorage.setItem(REF_CACHE_KEY, payload);
         } catch {
           // ignore storage quota errors
         }

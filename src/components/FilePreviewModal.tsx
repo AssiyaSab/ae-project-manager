@@ -215,6 +215,16 @@ export default function FilePreviewModal({ file, onClose }: FilePreviewModalProp
         return;
       }
 
+      // Direct external / Vercel Blob CDN URL without stamp -> load directly via Edge CDN (no fetch/proxy)
+      if (!file.approvalStamp && (normalized.startsWith('https://') || normalized.startsWith('http://'))) {
+        const inferred = inferMimeFromUrl(normalized);
+        if (inferred !== 'application/octet-stream') {
+          setBlobUrl(normalized);
+          setMimeType(inferred);
+          return;
+        }
+      }
+
       if (!file.approvalStamp && normalized.startsWith('data:')) {
         setBlobUrl(normalized);
         const m = normalized.match(/^data:([^;]+);/);

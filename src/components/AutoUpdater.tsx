@@ -2,8 +2,8 @@
 
 import { useEffect, useRef, useState } from 'react';
 
-const CHECK_INTERVAL_MS = 60_000;
-const MIN_VISIBILITY_CHECK_GAP_MS = 15_000;
+const CHECK_INTERVAL_MS = 5 * 60_000;
+const MIN_VISIBILITY_CHECK_GAP_MS = 60_000;
 const IDLE_BEFORE_RELOAD_MS = 5_000;
 const RELOAD_RETRY_MS = 3_000;
 const RELOAD_COOLDOWN_MS = 20_000;
