@@ -1,5 +1,5 @@
 export const PRINT_PAGE_STYLE = `
-  @page { size: A4; margin: 12mm; }
+  @page { size: A4 portrait; margin: 8mm 10mm; }
   html, body {
     background: #ffffff !important;
     background-color: #ffffff !important;
