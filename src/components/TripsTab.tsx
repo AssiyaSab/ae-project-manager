@@ -211,6 +211,57 @@ export default function TripsTab({ currentUser, projects, users, highlightTripId
   const [advFileUrl, setAdvFileUrl] = useState('');
   const [previewFile, setPreviewFile] = useState<PreviewFileData | null>(null);
 
+  // Модальное окно объединения командировок в группу
+  const [mergeModalOpen, setMergeModalOpen] = useState(false);
+  const [mergePrimaryId, setMergePrimaryId] = useState<number | null>(null);
+  const [mergeSelectedIds, setMergeSelectedIds] = useState<number[]>([]);
+  const [isMergingTrips, setIsMergingTrips] = useState(false);
+
+  const openMergeTripsModal = (initialPrimaryTrip?: any) => {
+    const activeCandidates = trips.filter((tr: any) => !['DOCS_SUBMITTED', 'COMPLETED', 'REJECTED'].includes(tr.status));
+    const primary = initialPrimaryTrip || activeCandidates[0] || null;
+    setMergePrimaryId(primary ? Number(primary.id) : null);
+    setMergeSelectedIds([]);
+    setMergeModalOpen(true);
+  };
+
+  const handleMergeTripsSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!mergePrimaryId || mergeSelectedIds.length === 0 || isMergingTrips) return;
+    setIsMergingTrips(true);
+    try {
+      const res = await fetch('/api/trips/merge', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-auth-password': pass || '',
+          'x-auth-login': typeof window !== 'undefined' ? (localStorage.getItem('ae_auth_login') || currentUser?.login || '') : '',
+        },
+        body: JSON.stringify({
+          primaryTripId: mergePrimaryId,
+          sourceTripIds: mergeSelectedIds,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        showToast(data.error || 'Не удалось объединить командировки', 'error');
+        return;
+      }
+      setMergeModalOpen(false);
+      setMergePrimaryId(null);
+      setMergeSelectedIds([]);
+      if (data.trip?.id) {
+        setExpandedGroupDocsTripIds((prev) => ({ ...prev, [data.trip.id]: true }));
+      }
+      showToast(`🔗 Объединено в групповую командировку #${mergePrimaryId}`, 'success');
+      await fetchData();
+    } catch {
+      showToast('Ошибка сети при объединении командировок', 'error');
+    } finally {
+      setIsMergingTrips(false);
+    }
+  };
+
   const printPageStyle = `
     @page { size: A4 portrait; margin: 8mm 10mm; }
     html, body {
@@ -1236,6 +1287,16 @@ export default function TripsTab({ currentUser, projects, users, highlightTripId
                 ➕ Создать заявку на командировку
               </button>
             )}
+            {isAccountingOrAdmin && (
+              <button
+                type="button"
+                onClick={() => openMergeTripsModal()}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white dark:bg-slate-800 text-slate-900 dark:text-white border border-slate-300 dark:border-slate-600 hover:bg-slate-50 dark:hover:bg-slate-700 text-xs font-semibold cursor-pointer"
+                title="Объединить несколько отдельных командировок в одну групповую"
+              >
+                🔗 Объединить в группу
+              </button>
+            )}
             <button
               type="button"
               onClick={() => fetchData()}
@@ -2056,7 +2117,7 @@ export default function TripsTab({ currentUser, projects, users, highlightTripId
                         certificateNumber: pt.certificateNumber || t.certificateNumber,
                       }));
 
-                    if (rawParts.length > 2) {
+                    if (rawParts.length >= 2) {
                       const isGroupExpanded = Boolean(expandedGroupDocsTripIds[t.id]);
                       return (
                         <div className="w-full flex flex-col gap-2">
@@ -2325,6 +2386,18 @@ export default function TripsTab({ currentUser, projects, users, highlightTripId
                         className="inline-flex items-center gap-1 min-h-[38px] px-3 py-1.5 rounded-lg bg-white dark:bg-slate-800 text-slate-900 dark:text-white border border-slate-300 dark:border-slate-600 hover:bg-slate-50 dark:hover:bg-slate-700 text-xs font-semibold cursor-pointer"
                       >
                         ➕ Запросить доплату
+                      </button>
+                    )}
+
+                    {!['DOCS_SUBMITTED', 'COMPLETED', 'REJECTED'].includes(t.status) &&
+                      (isAccountingOrAdmin || canFinancialApprove(currentUser)) && (
+                      <button
+                        type="button"
+                        onClick={() => openMergeTripsModal(t)}
+                        className="inline-flex items-center gap-1 min-h-[38px] px-3 py-1.5 rounded-lg bg-white dark:bg-slate-800 text-slate-900 dark:text-white border border-slate-300 dark:border-slate-600 hover:bg-slate-50 dark:hover:bg-slate-700 text-xs font-semibold cursor-pointer"
+                        title="Объединить эту командировку с другими в одну группу"
+                      >
+                        🔗 Объединить в группу
                       </button>
                     )}
 
@@ -4134,6 +4207,171 @@ export default function TripsTab({ currentUser, projects, users, highlightTripId
           </div>
         </div>
       )}
+
+      {mergeModalOpen && (() => {
+        const activeTrips = trips.filter((tr: any) => !['DOCS_SUBMITTED', 'COMPLETED', 'REJECTED'].includes(tr.status));
+        const primaryTrip = activeTrips.find((tr: any) => Number(tr.id) === Number(mergePrimaryId)) || null;
+        const primaryDest = String(primaryTrip?.destination || '').trim().toLowerCase();
+        const primaryStart = primaryTrip?.startDate ? new Date(primaryTrip.startDate).getTime() : 0;
+        const primaryEnd = primaryTrip?.endDate ? new Date(primaryTrip.endDate).getTime() : 0;
+
+        const isSimilarTrip = (cand: any) => {
+          if (!primaryTrip) return false;
+          const candDest = String(cand.destination || '').trim().toLowerCase();
+          const sameCity = Boolean(primaryDest && candDest && (candDest.includes(primaryDest) || primaryDest.includes(candDest)));
+          const cStart = cand.startDate ? new Date(cand.startDate).getTime() : 0;
+          const cEnd = cand.endDate ? new Date(cand.endDate).getTime() : 0;
+          const datesOverlap = Boolean(primaryStart && primaryEnd && cStart && cEnd && cStart <= primaryEnd && cEnd >= primaryStart);
+          return sameCity && datesOverlap;
+        };
+
+        const otherCandidates = activeTrips
+          .filter((tr: any) => Number(tr.id) !== Number(mergePrimaryId))
+          .sort((a: any, b: any) => Number(isSimilarTrip(b)) - Number(isSimilarTrip(a)));
+
+        const selectedTripsList = otherCandidates.filter((tr: any) => mergeSelectedIds.includes(Number(tr.id)));
+        const combinedTotal =
+          (primaryTrip ? computeTripFinancials(primaryTrip).grandTotal : 0) +
+          selectedTripsList.reduce((sum: number, tr: any) => sum + computeTripFinancials(tr).grandTotal, 0);
+
+        return (
+          <div className="fixed inset-0 z-[1050] bg-black/75 flex items-center justify-center p-3">
+            <div className="w-full max-w-xl max-h-[90dvh] rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 shadow-2xl flex flex-col overflow-hidden">
+              <div className="flex items-center justify-between gap-2 px-5 py-3.5 border-b border-slate-200 dark:border-slate-800">
+                <h3 className="m-0 text-sm sm:text-base font-bold text-slate-900 dark:text-white">
+                  🔗 Объединить командировки в группу
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => setMergeModalOpen(false)}
+                  className="px-3 py-1 rounded-lg bg-slate-100 text-slate-900 border border-slate-300 hover:bg-slate-200 dark:bg-slate-800 dark:text-white dark:border-slate-600 text-xs font-medium cursor-pointer"
+                >
+                  ✕
+                </button>
+              </div>
+
+              <form onSubmit={handleMergeTripsSubmit} className="flex flex-col flex-1 min-h-0">
+                <div className="overflow-y-auto px-5 py-4 flex flex-col gap-3">
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                      Основная командировка (в неё перенесутся участники, суммы, номера приказов и файлы):
+                    </label>
+                    <select
+                      className="form-select w-full text-xs sm:text-sm"
+                      value={mergePrimaryId ?? ''}
+                      onChange={(e) => {
+                        const nextId = Number(e.target.value) || null;
+                        setMergePrimaryId(nextId);
+                        setMergeSelectedIds((prev) => prev.filter((id) => id !== nextId));
+                      }}
+                      required
+                    >
+                      <option value="">-- Выберите основную командировку --</option>
+                      {activeTrips.map((tr: any) => (
+                        <option key={tr.id} value={tr.id}>
+                          #{tr.id} · {tr.employee?.name || 'Сотрудник'} · {tr.destination} ({formatDate(tr.startDate)} – {formatDate(tr.endDate)})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div>
+                    <div className="text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
+                      Выберите командировки, которые нужно присоединить:
+                    </div>
+                    {otherCandidates.length === 0 ? (
+                      <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs text-slate-600 dark:text-slate-400">
+                        Нет других активных командировок для объединения.
+                      </div>
+                    ) : (
+                      <div className="flex flex-col gap-1.5 max-h-[260px] overflow-y-auto pr-1">
+                        {otherCandidates.map((cand: any) => {
+                          const cid = Number(cand.id);
+                          const checked = mergeSelectedIds.includes(cid);
+                          const similar = isSimilarTrip(cand);
+                          const candFin = computeTripFinancials(cand);
+                          return (
+                            <label
+                              key={cid}
+                              className={`flex items-start gap-2.5 p-2.5 rounded-xl border cursor-pointer transition ${
+                                checked
+                                  ? 'bg-slate-900 text-white border-slate-900 dark:bg-white dark:text-slate-900 dark:border-white'
+                                  : 'bg-slate-50 hover:bg-slate-100 text-slate-900 border-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 dark:text-slate-100 dark:border-slate-700'
+                              }`}
+                            >
+                              <input
+                                type="checkbox"
+                                checked={checked}
+                                onChange={(e) => {
+                                  setMergeSelectedIds((prev) =>
+                                    e.target.checked ? [...prev, cid] : prev.filter((x) => x !== cid)
+                                  );
+                                }}
+                                className="mt-0.5 cursor-pointer"
+                              />
+                              <div className="flex-1 min-w-0">
+                                <div className="flex flex-wrap items-center justify-between gap-1 text-xs font-bold">
+                                  <span className="truncate">
+                                    #{cand.id} · {cand.employee?.name || 'Сотрудник'}
+                                  </span>
+                                  <span className="tabular-nums shrink-0">{formatMoney(candFin.grandTotal)}</span>
+                                </div>
+                                <div className={`text-[11px] mt-0.5 flex flex-wrap items-center gap-1.5 ${checked ? 'opacity-90' : 'text-slate-600 dark:text-slate-400'}`}>
+                                  <span>{cand.destination}</span>
+                                  <span>·</span>
+                                  <span>{formatDate(cand.startDate)} – {formatDate(cand.endDate)}</span>
+                                  {similar && (
+                                    <span className="px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 dark:bg-emerald-900/50 dark:text-emerald-200 font-semibold text-[10px]">
+                                      ✨ Похожая поездка
+                                    </span>
+                                  )}
+                                </div>
+                              </div>
+                            </label>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+
+                  {primaryTrip && selectedTripsList.length > 0 && (
+                    <div className="p-3 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-xs flex flex-wrap items-center justify-between gap-2">
+                      <span className="font-semibold text-slate-800 dark:text-slate-200">
+                        Будет объединено заявок: <strong>{1 + selectedTripsList.length}</strong> (дубли будут удалены после переноса данных)
+                      </span>
+                      <span className="font-extrabold text-slate-900 dark:text-white tabular-nums">
+                        Итого: {formatMoney(combinedTotal)}
+                      </span>
+                    </div>
+                  )}
+                </div>
+
+                <div className="flex items-center justify-end gap-2 px-5 py-3 border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900">
+                  <button
+                    type="button"
+                    disabled={isMergingTrips}
+                    onClick={() => setMergeModalOpen(false)}
+                    className="min-h-[40px] px-4 py-2 rounded-xl bg-slate-100 text-slate-900 border border-slate-300 hover:bg-slate-200 dark:bg-slate-800 dark:text-white dark:border-slate-600 dark:hover:bg-slate-700 font-medium text-xs cursor-pointer"
+                  >
+                    Отмена
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={isMergingTrips || !mergePrimaryId || mergeSelectedIds.length === 0}
+                    className="min-h-[40px] px-5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 dark:bg-white dark:hover:bg-slate-200 text-white dark:text-slate-900 text-xs font-bold cursor-pointer disabled:opacity-50"
+                  >
+                    {isMergingTrips ? (
+                      <span className="inline-flex items-center gap-1.5"><InlineClockSpinner /> Объединяем...</span>
+                    ) : (
+                      '🔗 Объединить в группу'
+                    )}
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>
+        );
+      })()}
 
       <FilePreviewModal file={previewFile} onClose={() => setPreviewFile(null)} />
 
