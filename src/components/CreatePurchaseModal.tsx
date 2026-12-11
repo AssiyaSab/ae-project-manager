@@ -60,7 +60,7 @@ const CreatePurchaseModal = React.memo(function CreatePurchaseModal({
   const [isConfidentialWorks, setIsConfidentialWorks] = useState(false);
   const [confidentialPayMode, setConfidentialPayMode] = useState<'INVOICE' | 'NO_RECEIPT_TRANSFER'>('INVOICE');
   const [receiptFileUrl, setReceiptFileUrl] = useState('');
-  const [receiptFiles, setReceiptFiles] = useState<{ url: string; amount: number | null; merchant?: string | null; documentType?: string | null }[]>([]);
+  const [receiptFiles, setReceiptFiles] = useState<{ url: string; amount: number | null; merchant?: string | null; documentType?: string | null; name?: string }[]>([]);
   const [receiptVerifyError, setReceiptVerifyError] = useState('');
   const [isUploadingReceipt, setIsUploadingReceipt] = useState(false);
   const [purchaseDepartment, setPurchaseDepartment] = useState<'KIPIA' | 'ELECTRIC' | 'GENERAL'>(
@@ -339,8 +339,8 @@ const CreatePurchaseModal = React.memo(function CreatePurchaseModal({
           isService: isConfidentialWorks ? true : (isReimbursement ? false : isService),
           department: purchaseDepartment,
           isReimbursement: isConfidentialWorks ? false : isReimbursement,
-          receiptFileUrl: isReimbursement && !isConfidentialWorks ? (receiptFiles[0]?.url || receiptFileUrl.trim()) : undefined,
-          receiptFileUrls: isReimbursement && !isConfidentialWorks ? receiptFiles.map((r) => r.url) : undefined,
+          receiptFileUrl: (isReimbursement || purchaseType === 'EXPENSE') && !isConfidentialWorks ? (receiptFiles[0]?.url || receiptFileUrl.trim() || undefined) : undefined,
+          receiptFileUrls: (isReimbursement || purchaseType === 'EXPENSE') && !isConfidentialWorks && receiptFiles.length > 0 ? receiptFiles.map((r) => r.url) : undefined,
           requesterId: currentUser?.id && currentUser.id > 0 && currentUser.id !== 999 ? currentUser.id : undefined,
           items: (isReimbursement || isConfidentialWorks) ? [] : purchaseItems.filter((item) => item.name.trim().length > 0),
         }),
@@ -961,95 +961,113 @@ const CreatePurchaseModal = React.memo(function CreatePurchaseModal({
               />
             </div>
 
-            {isReimbursement && (
-              <div style={{ flex: '2 1 320px', padding: '10px 12px', borderRadius: '8px', background: 'rgba(16, 185, 129, 0.08)', border: '1px solid rgba(16, 185, 129, 0.3)' }}>
-                <label style={{ display: 'block', fontSize: '0.8rem', color: '#6ee7b7', marginBottom: '5px', fontWeight: 600 }}>
-                  📎 Фото / PDF чеков (обязательно для возмещения, можно несколько) *
+            {(isReimbursement || purchaseType === 'EXPENSE') && !isConfidentialWorks && (
+              <div className="w-full p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/80 border border-slate-300 dark:border-slate-700 flex flex-col gap-2">
+                <label className="block text-xs font-bold text-slate-900 dark:text-white">
+                  {isReimbursement
+                    ? '📎 Прикрепить чек / квитанцию (фото или PDF, обязательно) *'
+                    : '📎 Прикрепить чек / квитанцию (фото или PDF)'}
                 </label>
-                <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
+                <div className="flex flex-wrap items-center gap-2">
                   <input
                     type="file"
-                    accept="image/*,.pdf"
+                    accept="application/pdf,image/*,.pdf"
+                    multiple
                     disabled={isUploadingReceipt}
                     onChange={async (e) => {
-                      const f = e.target.files?.[0];
-                      if (!f) return;
+                      const files = Array.from(e.target.files || []);
+                      if (files.length === 0) return;
                       setIsUploadingReceipt(true);
                       setReceiptVerifyError('');
                       try {
-                        const processed = await compressImageIfNeeded(f);
-                        const fd = new FormData();
-                        fd.append('file', processed, processed.name || f.name);
-                        const verifyRes = await fetch('/api/receipts/verify', {
-                          method: 'POST',
-                          headers: {
-                            'x-auth-password': auth['x-auth-password'] || '',
-                            'x-auth-login': auth['x-auth-login'] || '',
-                          },
-                          body: fd,
-                        });
-                        const verifyData = await verifyRes.json().catch(() => ({}));
-                        if (!verifyRes.ok || !verifyData.isValidReceipt) {
-                          const reason = verifyData.rejectionReason || verifyData.error || 'Файл не распознан как действительный чек об оплате';
-                          setReceiptVerifyError(reason);
-                          showToast(`❌ Чек отклонен: ${reason}`, 'error');
-                          e.target.value = '';
-                          return;
-                        }
+                        for (const f of files) {
+                          if (isReimbursement) {
+                            const processed = await compressImageIfNeeded(f);
+                            const fd = new FormData();
+                            fd.append('file', processed, processed.name || f.name);
+                            const verifyRes = await fetch('/api/receipts/verify', {
+                              method: 'POST',
+                              headers: {
+                                'x-auth-password': auth['x-auth-password'] || '',
+                                'x-auth-login': auth['x-auth-login'] || '',
+                              },
+                              body: fd,
+                            });
+                            const verifyData = await verifyRes.json().catch(() => ({}));
+                            if (!verifyRes.ok || !verifyData.isValidReceipt) {
+                              const reason = verifyData.rejectionReason || verifyData.error || 'Файл не распознан как действительный чек об оплате';
+                              setReceiptVerifyError(reason);
+                              showToast(`❌ Чек отклонен: ${reason}`, 'error');
+                              continue;
+                            }
 
-                        const url = await uploadFileCompressed(processed, 'receipts', auth);
-                        const recAmount = typeof verifyData.amount === 'number' && verifyData.amount > 0 ? verifyData.amount : null;
-                        setReceiptFiles((prev) => [...prev, { url, amount: recAmount, merchant: verifyData.merchant || null, documentType: verifyData.documentType || null }]);
-                        setReceiptFileUrl((prev) => prev || url);
-                        if (recAmount) {
-                          setPurchaseAmount((prev) => {
-                            const currentVal = Number(prev) || 0;
-                            const nextVal = receiptFiles.length === 0 ? recAmount : Math.round((currentVal + recAmount) * 100) / 100;
-                            return String(nextVal);
-                          });
+                            const url = await uploadFileCompressed(processed, 'receipts', auth);
+                            const recAmount = typeof verifyData.amount === 'number' && verifyData.amount > 0 ? verifyData.amount : null;
+                            setReceiptFiles((prev) => [...prev, { url, amount: recAmount, merchant: verifyData.merchant || null, documentType: verifyData.documentType || null, name: f.name }]);
+                            setReceiptFileUrl((prev) => prev || url);
+                            if (recAmount) {
+                              setPurchaseAmount((prev) => {
+                                const currentVal = Number(prev) || 0;
+                                const nextVal = currentVal === 0 ? recAmount : Math.round((currentVal + recAmount) * 100) / 100;
+                                return String(nextVal);
+                              });
+                            }
+                            showToast(
+                              recAmount
+                                ? `✅ Чек подтвержден (${verifyData.documentType || 'чек'}): ${formatMoney(recAmount)}`
+                                : `✅ Чек подтвержден (${verifyData.documentType || 'чек'}), проверьте сумму`,
+                              'success'
+                            );
+                          } else {
+                            const url = await uploadFileCompressed(f, 'receipts', auth);
+                            const isPdf = f.type === 'application/pdf' || f.name.toLowerCase().endsWith('.pdf');
+                            setReceiptFiles((prev) => [...prev, { url, amount: null, documentType: isPdf ? 'PDF' : 'Фото', name: f.name }]);
+                            setReceiptFileUrl((prev) => prev || url);
+                            showToast(`✅ Файл прикреплён: ${f.name}`, 'success');
+                          }
                         }
-                        showToast(
-                          recAmount
-                            ? `✅ Чек подтвержден (${verifyData.documentType || 'чек'}): ${formatMoney(recAmount)}`
-                            : `✅ Чек подтвержден (${verifyData.documentType || 'чек'}), проверьте сумму`,
-                          'success'
-                        );
-                        e.target.value = '';
                       } catch {
-                        setReceiptVerifyError('Ошибка при проверке или загрузке чека');
-                        showToast('Ошибка проверки или загрузки чека', 'error');
+                        setReceiptVerifyError('Ошибка при загрузке файла чека');
+                        showToast('Ошибка загрузки файла чека', 'error');
                       } finally {
+                        e.target.value = '';
                         setIsUploadingReceipt(false);
                       }
                     }}
+                    className="text-xs text-slate-900 dark:text-slate-100 file:mr-2 file:py-2 file:px-3 file:rounded-lg file:border file:border-slate-300 dark:file:border-slate-600 file:bg-white dark:file:bg-slate-900 file:text-slate-900 dark:file:text-white file:text-xs file:font-semibold file:cursor-pointer"
                   />
                 </div>
-                {isUploadingReceipt && <div style={{ fontSize: '0.75rem', color: '#38bdf8', marginTop: '6px' }}>🤖 Проверка чека через Gemini ИИ и загрузка...</div>}
+                <div className="text-[11px] font-medium text-slate-600 dark:text-slate-400">
+                  Можно выбрать несколько файлов (фото сжимаются до 1600px, PDF загружается напрямую в облако).
+                </div>
+                {isUploadingReceipt && (
+                  <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-900 dark:text-white">
+                    <InlineClockSpinner /> {isReimbursement ? 'Проверка чека и загрузка...' : 'Сжатие и загрузка файла...'}
+                  </div>
+                )}
                 {receiptVerifyError && (
-                  <div style={{ marginTop: '6px', padding: '8px 10px', borderRadius: '6px', background: 'rgba(239, 68, 68, 0.14)', border: '1px solid rgba(239, 68, 68, 0.45)', color: '#fca5a5', fontSize: '0.78rem' }}>
+                  <div className="p-2 rounded-lg bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 text-red-700 dark:text-red-300 text-xs">
                     ❌ <strong>Файл отклонен:</strong> {receiptVerifyError}. Пожалуйста, загрузите четкое фото фискального чека или квитанции об оплате.
                   </div>
                 )}
                 {receiptFiles.length > 0 && (
-                  <div style={{ marginTop: '8px', display: 'flex', flexDirection: 'column', gap: '4px' }}>
+                  <div className="flex flex-col gap-1.5 mt-1">
                     {receiptFiles.map((rf, idx) => (
-                      <div key={idx} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', fontSize: '0.76rem', color: '#34d399', background: 'rgba(16, 185, 129, 0.1)', padding: '4px 8px', borderRadius: '6px' }}>
-                        <span>
-                          ✅ Чек #{idx + 1}{rf.documentType ? ` (${rf.documentType})` : ''}{rf.merchant ? ` • ${rf.merchant}` : ''}{rf.amount ? ` — ${formatMoney(rf.amount)}` : ''}
+                      <div key={idx} className="flex items-center justify-between gap-2 text-xs text-slate-900 dark:text-slate-100 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 px-2.5 py-1.5 rounded-lg">
+                        <span className="truncate font-medium">
+                          ✅ Чек #{idx + 1}{rf.name ? ` (${rf.name})` : rf.documentType ? ` (${rf.documentType})` : ''}{rf.merchant ? ` • ${rf.merchant}` : ''}{rf.amount ? ` — ${formatMoney(rf.amount)}` : ''}
                         </span>
-                        <div style={{ display: 'flex', gap: '6px' }}>
+                        <div className="flex items-center gap-1.5 shrink-0">
                           <button
                             type="button"
-                            className="inline-btn"
-                            style={{ fontSize: '0.7rem', padding: '2px 6px' }}
+                            className="px-2 py-1 rounded bg-slate-100 dark:bg-slate-800 border border-slate-300 dark:border-slate-600 text-slate-900 dark:text-white text-[11px] font-semibold cursor-pointer"
                             onClick={() => onPreviewFile({ url: formatTelegramOrFileUrl(rf.url), title: `Чек #${idx + 1}` })}
                           >
                             👁️
                           </button>
                           <button
                             type="button"
-                            className="inline-btn"
-                            style={{ fontSize: '0.7rem', padding: '2px 6px', color: '#f87171' }}
+                            className="px-2 py-1 rounded bg-red-50 dark:bg-red-900/30 border border-red-200 dark:border-red-800 text-red-700 dark:text-red-300 text-[11px] font-semibold cursor-pointer"
                             onClick={() => {
                               const remaining = receiptFiles.filter((_, i) => i !== idx);
                               setReceiptFiles(remaining);
@@ -1066,18 +1084,18 @@ const CreatePurchaseModal = React.memo(function CreatePurchaseModal({
               </div>
             )}
 
-            {purchaseType !== 'NO_RECEIPT_TRANSFER' && !isReimbursement && !isConfidentialWorks && (
+            {purchaseType !== 'NO_RECEIPT_TRANSFER' && !isConfidentialWorks && (
             <div style={{ flex: '2 1 320px' }}>
               <label style={{ display: 'block', fontSize: '0.8rem', color: 'var(--text-muted)', marginBottom: '5px' }}>
-                {purchaseType === 'INVOICE' ? 'Ссылка на спецификацию / Google Диск (опц.)' : 'Ссылка на скан/чек (опц.)'}
+                {purchaseType === 'INVOICE' && !isReimbursement ? 'Ссылка на спецификацию / Google Диск (опц.)' : 'Ссылка на скан/чек (опц.)'}
               </label>
               <input
                 className="form-input"
-                placeholder={purchaseType === 'INVOICE' ? 'https://drive.google.com/... или docs.google.com/...' : 'Google Drive / ссылка'}
+                placeholder={purchaseType === 'INVOICE' && !isReimbursement ? 'https://drive.google.com/... или docs.google.com/...' : 'Google Drive / ссылка'}
                 value={purchaseFileUrl}
                 onChange={(e) => setPurchaseFileUrl(e.target.value)}
               />
-              {purchaseType === 'INVOICE' && (
+              {purchaseType === 'INVOICE' && !isReimbursement && (
                 <div style={{ marginTop: '8px' }}>
                   <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
                     <input

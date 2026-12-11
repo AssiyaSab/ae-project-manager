@@ -726,6 +726,48 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
     'x-auth-login': typeof window !== 'undefined' ? (localStorage.getItem('ae_auth_login') || currentUser?.login || '') : '',
   }), [pass, currentUser?.login]);
 
+  const handleAttachExpenseReceipts = async (purchaseId: number, files: FileList | null) => {
+    if (!files || files.length === 0) return;
+    const key = `attach_rec_${purchaseId}`;
+    if (loadingKey === key) return;
+    setLoadingKey(key);
+    try {
+      const auth = getStableAuthHeaders();
+      const uploadedUrls: string[] = [];
+      for (const file of Array.from(files)) {
+        const url = await uploadFileCompressed(file, 'receipts', auth);
+        if (url) uploadedUrls.push(url);
+      }
+      if (uploadedUrls.length === 0) {
+        showToast('Не удалось загрузить файл чека', 'error');
+        return;
+      }
+      const res = await fetch('/api/purchases', {
+        method: 'PATCH',
+        headers: {
+          ...auth,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          id: purchaseId,
+          action: 'ATTACH_RECEIPTS',
+          receiptFileUrls: uploadedUrls,
+        }),
+      });
+      const updated = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        showToast(updated.error || 'Не удалось прикрепить чек', 'error');
+        return;
+      }
+      applyOptimisticPurchaseUpdate(updated);
+      showToast(`✅ Прикреплено чеков: ${uploadedUrls.length}`, 'success');
+    } catch {
+      showToast('Ошибка при загрузке чека', 'error');
+    } finally {
+      setLoadingKey(null);
+    }
+  };
+
   const updatePurchaseStatus = async (id: number, status: string, extraData: any = {}, actionKey?: string): Promise<boolean> => {
     const key = actionKey || `pur_${id}_${status}`;
     if (loadingKey === key) return false;
@@ -1815,6 +1857,33 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
                 🧾 Чек о покупке{arr.length > 1 ? ` #${rIdx + 1}` : ''}
               </button>
             ))}
+
+            {p.type === 'EXPENSE' &&
+              (currentUser?.id === p.requesterId || isAccountant || role === 'ADMIN') && (
+              <label
+                className={`${secondaryDocBtnCls} ${loadingKey === `attach_rec_${p.id}` ? 'opacity-70 pointer-events-none' : ''}`}
+                title="Прикрепить фото или PDF чека к подотчёту"
+              >
+                {loadingKey === `attach_rec_${p.id}` ? (
+                  <span className="inline-flex items-center gap-1.5">
+                    <InlineClockSpinner /> Подождите...
+                  </span>
+                ) : (
+                  '📎 Прикрепить чек'
+                )}
+                <input
+                  type="file"
+                  accept="application/pdf,image/*,.pdf"
+                  multiple
+                  className="hidden"
+                  disabled={loadingKey === `attach_rec_${p.id}`}
+                  onChange={async (e) => {
+                    await handleAttachExpenseReceipts(p.id, e.target.files);
+                    e.target.value = '';
+                  }}
+                />
+              </label>
+            )}
 
             <button
               type="button"

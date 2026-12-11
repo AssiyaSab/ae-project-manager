@@ -14,7 +14,7 @@ import { sendTelegramMessage, notifyTelegramUsersParallel, archivePdfToTelegram 
 import { createOrUpdateSupplyTask, completeSupplyTask, cancelSupplyTask, createOrUpdatePaymentTask, completePaymentTask, createOrUpdateWarehouseTask, completeWarehouseTask, closeLinkedPurchaseDeptTasks, deleteLinkedPurchaseTasks } from '@/lib/supply-tasks';
 import { reconcileProjectEstimate } from '@/lib/estimateReconcile';
 import { canApproveTripDepartment, resolveManagerDepartment, isAccountingRole, isWarehouseRole } from '@/lib/tripRules';
-import { parseMoney, formatMoney, formatDirectorSignature } from '@/lib/formatters';
+import { parseMoney, formatMoney, formatDirectorSignature, parseReceiptFileUrls, serializeReceiptFileUrls } from '@/lib/formatters';
 import { generateAndSaveStampedInvoice, generateAndSaveBakedReceiptPdf } from '@/lib/stampedInvoice';
 import { sendWebPushByRoles, sendWebPushToUsers } from '@/lib/webPush';
 import { isForbiddenOfficeFile, FORBIDDEN_OFFICE_INVOICE_ERROR } from '@/lib/officeToPdf';
@@ -559,7 +559,7 @@ export async function POST(request: Request) {
         readinessType: ['IN_STOCK', 'IN_PRODUCTION', 'ON_ORDER'].includes(readinessType) ? readinessType : 'IN_STOCK',
         department: purDept,
         isReimbursement: confidentialWorks ? false : isReimb,
-        receiptFileUrl: isReimb ? serializedReceiptUrl : null,
+        receiptFileUrl: (isReimb || requestType === 'EXPENSE') ? serializedReceiptUrl : null,
         expectedDeliveryDate: expectedDeliveryDate ? new Date(expectedDeliveryDate) : null,
         isDirectByManager: user.role === 'MANAGER' && isDirectInvoiceToDirector,
         supplyUserId: user.role === 'SUPPLY' && user.id > 0 && user.id !== 999 ? user.id : null,
@@ -1300,6 +1300,44 @@ export async function PATCH(request: Request) {
 
     if (!currentPurchase) {
       return NextResponse.json({ error: 'Purchase not found' }, { status: 404 });
+    }
+
+    if (action === 'ATTACH_RECEIPTS') {
+      const isAuthorUser = Boolean(currentPurchase.requesterId && currentPurchase.requesterId === user.id);
+      if (!isAuthorUser && !isAccountingRole(user) && user.role !== 'ADMIN') {
+        return NextResponse.json({ error: 'Прикрепить чек может только автор заявки, бухгалтерия или директор' }, { status: 403 });
+      }
+      const incomingUrls: string[] = Array.isArray(body.receiptFileUrls)
+        ? body.receiptFileUrls.map((u: any) => String(u || '').trim()).filter(Boolean)
+        : body.receiptFileUrl && String(body.receiptFileUrl).trim()
+          ? [String(body.receiptFileUrl).trim()]
+          : [];
+      if (incomingUrls.length === 0) {
+        return NextResponse.json({ error: 'Не переданы файлы чеков' }, { status: 400 });
+      }
+      const existingUrls = parseReceiptFileUrls(currentPurchase.receiptFileUrl);
+      const mergedUrls = Array.from(new Set([...existingUrls, ...incomingUrls]));
+      const serialized = serializeReceiptFileUrls(mergedUrls);
+
+      const updated = await prisma.purchaseRequest.update({
+        where: { id: currentPurchase.id },
+        data: { receiptFileUrl: serialized },
+        include: {
+          project: true,
+          requester: true,
+          supplyUser: true,
+          receivedByUser: true,
+          items: { include: { invoice: true }, orderBy: { id: 'asc' } },
+          invoices: { include: { items: true }, orderBy: { createdAt: 'asc' } },
+          waybills: { orderBy: { receivedAt: 'desc' } },
+        },
+      });
+      await createAuditLog(
+        user.id || null,
+        'ATTACH_PURCHASE_RECEIPT',
+        `Прикреплен чек к заявке #${currentPurchase.id} (всего чеков: ${mergedUrls.length})`
+      );
+      return NextResponse.json(updated);
     }
 
     if (action === 'REPLACE_MAIN_INVOICE') {
