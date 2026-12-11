@@ -1279,8 +1279,7 @@ export default function TripsTab({ currentUser, projects, users, highlightTripId
               <button
                 type="button"
                 onClick={() => setShowCreateTripModal(false)}
-                className="inline-btn"
-                style={{ background: 'var(--bg-input)', color: 'var(--text-primary)', border: '1px solid var(--border-color)', padding: '6px 12px', fontSize: '0.82rem', borderRadius: '10px' }}
+                className="px-3 py-1.5 rounded-xl bg-slate-100 text-slate-900 border border-slate-300 hover:bg-slate-200 dark:bg-slate-800 dark:text-white dark:border-slate-600 dark:hover:bg-slate-700 text-xs font-medium cursor-pointer"
               >
                 ✕ Закрыть
               </button>
@@ -2921,7 +2920,11 @@ export default function TripsTab({ currentUser, projects, users, highlightTripId
                 <input className="form-input" type="number" min="1" value={editStandardRate} onChange={(e) => setEditStandardRate(e.target.value)} required />
               </div>
               <div style={{ display: 'flex', gap: '10px', marginTop: '8px' }}>
-                <button type="button" className="inline-btn" onClick={() => setShowRatesModal(false)}>
+                <button
+                  type="button"
+                  onClick={() => setShowRatesModal(false)}
+                  className="px-4 py-2 rounded-xl bg-slate-100 text-slate-900 border border-slate-300 hover:bg-slate-200 dark:bg-slate-800 dark:text-white dark:border-slate-600 dark:hover:bg-slate-700 text-xs font-medium cursor-pointer"
+                >
                   Отмена
                 </button>
                 <button type="submit" className="btn-submit">
@@ -3197,7 +3200,11 @@ export default function TripsTab({ currentUser, projects, users, highlightTripId
               )}
 
               <div style={{ display: 'flex', gap: '10px', marginTop: '10px' }}>
-                <button type="button" className="inline-btn" onClick={() => setEditingTrip(null)}>
+                <button
+                  type="button"
+                  onClick={() => setEditingTrip(null)}
+                  className="px-4 py-2 rounded-xl bg-slate-100 text-slate-900 border border-slate-300 hover:bg-slate-200 dark:bg-slate-800 dark:text-white dark:border-slate-600 dark:hover:bg-slate-700 text-xs font-medium cursor-pointer"
+                >
                   Отмена
                 </button>
                 <button type="submit" className="btn-submit">
@@ -3355,7 +3362,7 @@ export default function TripsTab({ currentUser, projects, users, highlightTripId
                 </label>
               </div>
               <div style={{ display: 'flex', gap: '10px', marginTop: '6px' }}>
-                <button type="button" className="inline-btn" onClick={() => setInWorkTrip(null)}>Отмена</button>
+                <button type="button" className="px-4 py-2 rounded-xl bg-slate-100 text-slate-900 border border-slate-300 hover:bg-slate-200 dark:bg-slate-800 dark:text-white dark:border-slate-600 dark:hover:bg-slate-700 text-xs font-medium cursor-pointer" onClick={() => setInWorkTrip(null)}>Отмена</button>
                 <button type="submit" disabled={loadingKey === `trip_${inWorkTrip.id}_DOCS_READY`} className="btn-submit" style={{ background: '#8b5cf6' }}>
                   {loadingKey === `trip_${inWorkTrip.id}_DOCS_READY` ? <span className="inline-flex items-center gap-1.5"><InlineClockSpinner /> Подождите...</span> : '💾 Сохранить и сформировать документы'}
                 </button>
@@ -3475,7 +3482,11 @@ export default function TripsTab({ currentUser, projects, users, highlightTripId
                 </div>
 
                 <div style={{ display: 'flex', gap: '10px', marginTop: '6px' }}>
-                  <button type="button" className="inline-btn" onClick={() => setAdvanceReportTrip(null)}>
+                  <button
+                    type="button"
+                    onClick={() => setAdvanceReportTrip(null)}
+                    className="px-4 py-2 rounded-xl bg-slate-100 text-slate-900 border border-slate-300 hover:bg-slate-200 dark:bg-slate-800 dark:text-white dark:border-slate-600 dark:hover:bg-slate-700 text-xs font-medium cursor-pointer"
+                  >
                     Отмена
                   </button>
                   <button
@@ -4010,7 +4021,7 @@ export default function TripsTab({ currentUser, projects, users, highlightTripId
                 )}
               </div>
               <div style={{ display: 'flex', gap: '10px', marginTop: '6px' }}>
-                <button type="button" className="inline-btn" onClick={() => setAccomModalTrip(null)}>Отмена</button>
+                <button type="button" className="px-4 py-2 rounded-xl bg-slate-100 text-slate-900 border border-slate-300 hover:bg-slate-200 dark:bg-slate-800 dark:text-white dark:border-slate-600 dark:hover:bg-slate-700 text-xs font-medium cursor-pointer" onClick={() => setAccomModalTrip(null)}>Отмена</button>
                 <button
                   type="submit"
                   disabled={
@@ -4106,7 +4117,7 @@ export default function TripsTab({ currentUser, projects, users, highlightTripId
                 style={{ width: '100%', resize: 'vertical' }}
               />
               <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px' }}>
-                <button type="button" className="inline-btn" onClick={() => setCommentsModalTrip(null)}>Закрыть</button>
+                <button type="button" className="px-4 py-2 rounded-xl bg-slate-100 text-slate-900 border border-slate-300 hover:bg-slate-200 dark:bg-slate-800 dark:text-white dark:border-slate-600 dark:hover:bg-slate-700 text-xs font-medium cursor-pointer" onClick={() => setCommentsModalTrip(null)}>Закрыть</button>
                 <button
                   type="submit"
                   disabled={isSubmittingComment || !newCommentText.trim()}

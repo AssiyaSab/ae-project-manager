@@ -3860,9 +3860,8 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
               <div style={{ display: 'flex', justifyContent: 'space-between', gap: '10px', marginTop: '15px' }}>
                 <button 
                   type="button" 
-                  className="inline-btn" 
+                  className="px-4 py-2 rounded-xl bg-slate-100 text-slate-900 border border-slate-300 hover:bg-slate-200 dark:bg-slate-800 dark:text-white dark:border-slate-600 dark:hover:bg-slate-700 text-xs font-medium cursor-pointer" 
                   onClick={() => setSupplyModalPurchase(null)}
-                  style={{ background: 'rgba(255,255,255,0.1)' }}
                 >
                   Отмена
                 </button>
@@ -4134,7 +4133,7 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
                 </div>
               )}
               <div style={{ display: 'flex', gap: '10px', marginTop: '10px' }}>
-                <button type="button" className="inline-btn" onClick={() => setEditingPurchase(null)}>Отмена</button>
+                <button type="button" className="px-4 py-2 rounded-xl bg-slate-100 text-slate-900 border border-slate-300 hover:bg-slate-200 dark:bg-slate-800 dark:text-white dark:border-slate-600 dark:hover:bg-slate-700 text-xs font-medium cursor-pointer" onClick={() => setEditingPurchase(null)}>Отмена</button>
                 <button type="submit" className="btn-submit">Сохранить</button>
               </div>
             </form>
@@ -4230,7 +4229,7 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
                 </div>
               )}
               <div style={{ display: 'flex', gap: '10px', marginTop: '8px' }}>
-                <button type="button" className="inline-btn" onClick={() => setPoaModalPurchase(null)}>Отмена</button>
+                <button type="button" className="px-4 py-2 rounded-xl bg-slate-100 text-slate-900 border border-slate-300 hover:bg-slate-200 dark:bg-slate-800 dark:text-white dark:border-slate-600 dark:hover:bg-slate-700 text-xs font-medium cursor-pointer" onClick={() => setPoaModalPurchase(null)}>Отмена</button>
                 <button type="submit" disabled={loadingKey === `poa_${poaModalPurchase.id}`} className="btn-submit" style={{ background: poaIsEdo ? '#0ea5e9' : '#8b5cf6' }}>
                   {loadingKey === `poa_${poaModalPurchase.id}` ? <span className="inline-flex items-center gap-1.5"><InlineClockSpinner /> Подождите...</span> : poaIsEdo ? '📡 Сохранить (ЭДО)' : '📜 Выдать доверенность'}
                 </button>
@@ -4380,7 +4379,7 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
                 </div>
               )}
               <div style={{ display: 'flex', gap: '10px', marginTop: '8px' }}>
-                <button type="button" className="inline-btn" onClick={() => setMultiInvoiceModalPurchase(null)}>Отмена</button>
+                <button type="button" className="px-4 py-2 rounded-xl bg-slate-100 text-slate-900 border border-slate-300 hover:bg-slate-200 dark:bg-slate-800 dark:text-white dark:border-slate-600 dark:hover:bg-slate-700 text-xs font-medium cursor-pointer" onClick={() => setMultiInvoiceModalPurchase(null)}>Отмена</button>
                 <button type="submit" disabled={loadingKey === `multi_inv_create_${multiInvoiceModalPurchase.id}`} className="btn-submit">
                   {loadingKey === `multi_inv_create_${multiInvoiceModalPurchase.id}` ? <span className="inline-flex items-center gap-1.5"><InlineClockSpinner /> Подождите...</span> : 'Сохранить счет'}
                 </button>
@@ -4424,7 +4423,7 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
                 />
               </div>
               <div style={{ display: 'flex', gap: '10px', marginTop: '6px' }}>
-                <button type="button" className="inline-btn" onClick={() => setInTransitModalPurchase(null)}>Отмена</button>
+                <button type="button" className="px-4 py-2 rounded-xl bg-slate-100 text-slate-900 border border-slate-300 hover:bg-slate-200 dark:bg-slate-800 dark:text-white dark:border-slate-600 dark:hover:bg-slate-700 text-xs font-medium cursor-pointer" onClick={() => setInTransitModalPurchase(null)}>Отмена</button>
                 <button type="submit" disabled={loadingKey === `pur_${inTransitModalPurchase.id}_IN_TRANSIT`} className="btn-submit" style={{ background: '#3b82f6' }}>
                   {loadingKey === `pur_${inTransitModalPurchase.id}_IN_TRANSIT` ? <span className="inline-flex items-center gap-1.5"><InlineClockSpinner /> Подождите...</span> : '🚚 Подтвердить «В пути»'}
                 </button>
@@ -4530,7 +4529,7 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
                 />
               </div>
               <div style={{ display: 'flex', gap: '10px', marginTop: '8px' }}>
-                <button type="button" className="inline-btn" onClick={() => setDeliveryModalPurchase(null)}>Отмена</button>
+                <button type="button" className="px-4 py-2 rounded-xl bg-slate-100 text-slate-900 border border-slate-300 hover:bg-slate-200 dark:bg-slate-800 dark:text-white dark:border-slate-600 dark:hover:bg-slate-700 text-xs font-medium cursor-pointer" onClick={() => setDeliveryModalPurchase(null)}>Отмена</button>
                 <button
                   type="submit"
                   disabled={loadingKey === `pur_${deliveryModalPurchase.id}_RECEIVE_DELIVERY`}
@@ -4605,7 +4604,7 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
               </div>
 
               <div style={{ display: 'flex', gap: '10px', marginTop: '8px' }}>
-                <button type="button" className="inline-btn" onClick={() => setActModalPurchase(null)}>Отмена</button>
+                <button type="button" className="px-4 py-2 rounded-xl bg-slate-100 text-slate-900 border border-slate-300 hover:bg-slate-200 dark:bg-slate-800 dark:text-white dark:border-slate-600 dark:hover:bg-slate-700 text-xs font-medium cursor-pointer" onClick={() => setActModalPurchase(null)}>Отмена</button>
                 <button
                   type="submit"
                   disabled={isUploadingAct || loadingKey === `pur_${actModalPurchase.id}_ACCEPT_ACT`}
@@ -4708,7 +4707,7 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
                 />
               </div>
               <div style={{ display: 'flex', gap: '10px', marginTop: '6px' }}>
-                <button type="button" className="inline-btn" onClick={() => setReplaceInvModal(null)}>Отмена</button>
+                <button type="button" className="px-4 py-2 rounded-xl bg-slate-100 text-slate-900 border border-slate-300 hover:bg-slate-200 dark:bg-slate-800 dark:text-white dark:border-slate-600 dark:hover:bg-slate-700 text-xs font-medium cursor-pointer" onClick={() => setReplaceInvModal(null)}>Отмена</button>
                 <button
                   type="submit"
                   disabled={isReplacingInvFile || isSavingReplaceInv}
@@ -4849,7 +4848,7 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
                   type="button"
                   disabled={isSubmittingConvertCash}
                   onClick={() => setConvertCashModalPurchase(null)}
-                  className="inline-btn"
+                  className="px-4 py-2 rounded-xl bg-slate-100 text-slate-900 border border-slate-300 hover:bg-slate-200 dark:bg-slate-800 dark:text-white dark:border-slate-600 dark:hover:bg-slate-700 text-xs font-medium cursor-pointer"
                 >
                   Отмена
                 </button>

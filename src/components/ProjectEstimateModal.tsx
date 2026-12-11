@@ -259,7 +259,7 @@ export default function ProjectEstimateModal({ project, onClose }: ProjectEstima
             <button type="button" onClick={handleExportExcel} disabled={estimateItems.length === 0} className="inline-btn" style={{ background: '#10b981', color: '#fff', fontWeight: 600 }}>
               📥 Выгрузить сверку в Excel
             </button>
-            <button type="button" onClick={onClose} className="inline-btn" style={{ background: 'rgba(239,68,68,0.2)', color: '#f87171' }}>
+            <button type="button" onClick={onClose} className="px-3 py-1.5 rounded-xl bg-slate-100 text-slate-900 border border-slate-300 hover:bg-slate-200 dark:bg-slate-800 dark:text-white dark:border-slate-600 dark:hover:bg-slate-700 text-xs font-medium cursor-pointer">
               ✕ Закрыть
             </button>
           </div>
@@ -489,7 +489,7 @@ export default function ProjectEstimateModal({ project, onClose }: ProjectEstima
                 )}
 
                 <div style={{ display: 'flex', gap: '8px', marginTop: '6px' }}>
-                  <button type="button" className="inline-btn" onClick={() => setLinkEstItem(null)}>Отмена</button>
+                  <button type="button" className="px-4 py-2 rounded-xl bg-slate-100 text-slate-900 border border-slate-300 hover:bg-slate-200 dark:bg-slate-800 dark:text-white dark:border-slate-600 dark:hover:bg-slate-700 text-xs font-medium cursor-pointer" onClick={() => setLinkEstItem(null)}>Отмена</button>
                   <button type="submit" className="btn-submit">Сохранить</button>
                 </div>
               </form>

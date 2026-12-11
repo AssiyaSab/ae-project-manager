@@ -708,7 +708,14 @@ body {
 }
 
 [data-theme="light"] .inline-btn {
-  color: var(--text-primary);
+  background: #f1f5f9;
+  color: #0f172a;
+  border-color: #cbd5e1;
+}
+
+[data-theme="light"] .inline-btn:hover {
+  background: #e2e8f0;
+  border-color: #94a3b8;
 }
 
 [data-theme="light"] .inline-btn[style*="rgba(255,255,255"],

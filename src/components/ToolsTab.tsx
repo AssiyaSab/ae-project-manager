@@ -402,7 +402,7 @@ export default function ToolsTab({ currentUser, projects, users }: any) {
                 <option value="Расходники">Расходники</option>
               </select>
               <div style={{ display: 'flex', gap: '10px', marginTop: '10px' }}>
-                <button type="button" className="inline-btn" onClick={() => setEditingTool(null)}>Отмена</button>
+                <button type="button" className="px-4 py-2 rounded-xl bg-slate-100 text-slate-900 border border-slate-300 hover:bg-slate-200 dark:bg-slate-800 dark:text-white dark:border-slate-600 dark:hover:bg-slate-700 text-xs font-medium cursor-pointer" onClick={() => setEditingTool(null)}>Отмена</button>
                 <button type="submit" className="btn-submit">Сохранить</button>
               </div>
             </form>
@@ -434,7 +434,7 @@ export default function ToolsTab({ currentUser, projects, users }: any) {
                 <DatePicker selected={issueDate ? new Date(issueDate) : null} onChange={(date: Date | null) => setIssueDate(date ? date.toISOString().split('T')[0] : '')} dateFormat="dd/MM/yyyy" locale={ru} className="form-input" placeholderText="ДД/ММ/ГГГГ" />
               </div>
               <div style={{ display: 'flex', gap: '10px', marginTop: '10px' }}>
-                <button type="button" className="inline-btn" onClick={() => setIssueToolId(null)}>Отмена</button>
+                <button type="button" className="px-4 py-2 rounded-xl bg-slate-100 text-slate-900 border border-slate-300 hover:bg-slate-200 dark:bg-slate-800 dark:text-white dark:border-slate-600 dark:hover:bg-slate-700 text-xs font-medium cursor-pointer" onClick={() => setIssueToolId(null)}>Отмена</button>
                 <button type="submit" className="btn-submit">Оформить</button>
               </div>
             </form>
@@ -454,7 +454,7 @@ export default function ToolsTab({ currentUser, projects, users }: any) {
                 <option value="WRITTEN_OFF">Списать</option>
               </select>
               <div style={{ display: 'flex', gap: '10px', marginTop: '10px' }}>
-                <button type="button" className="inline-btn" onClick={() => setReturnLogId(null)}>Отмена</button>
+                <button type="button" className="px-4 py-2 rounded-xl bg-slate-100 text-slate-900 border border-slate-300 hover:bg-slate-200 dark:bg-slate-800 dark:text-white dark:border-slate-600 dark:hover:bg-slate-700 text-xs font-medium cursor-pointer" onClick={() => setReturnLogId(null)}>Отмена</button>
                 <button type="submit" className="btn-submit">Оформить возврат</button>
               </div>
             </form>

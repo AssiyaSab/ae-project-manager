@@ -538,7 +538,7 @@ export default function WarehousePurchasesView({
               </div>
 
               <div style={{ display: 'flex', gap: '10px', marginTop: '8px' }}>
-                <button type="button" className="inline-btn min-h-[40px]" onClick={() => setReceivingPurchase(null)}>Отмена</button>
+                <button type="button" className="min-h-[40px] px-4 py-2 rounded-xl bg-slate-100 text-slate-900 border border-slate-300 hover:bg-slate-200 dark:bg-slate-800 dark:text-white dark:border-slate-600 dark:hover:bg-slate-700 text-xs font-medium cursor-pointer" onClick={() => setReceivingPurchase(null)}>Отмена</button>
                 <button
                   type="submit"
                   disabled={isSubmitting}

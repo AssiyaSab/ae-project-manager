@@ -2299,7 +2299,7 @@ export default function Home() {
                           </div>
                           <div style={{ display: 'flex', gap: '8px', marginTop: '6px' }}>
                             <button type="submit" className="inline-btn" style={{ flex: 1, background: 'var(--accent-orange)', color: '#000', borderColor: 'var(--accent-orange)', padding: '6px' }}>Сохранить</button>
-                            <button type="button" className="inline-btn" style={{ flex: 1, padding: '6px' }} onClick={() => setEditingProjectId(null)}>Отмена</button>
+                            <button type="button" className="px-3 py-1.5 rounded-lg bg-slate-100 text-slate-900 border border-slate-300 hover:bg-slate-200 dark:bg-slate-800 dark:text-white dark:border-slate-600 dark:hover:bg-slate-700 text-xs font-medium cursor-pointer" style={{ flex: 1 }} onClick={() => setEditingProjectId(null)}>Отмена</button>
                           </div>
                         </form>
                       ) : (
@@ -2586,7 +2586,7 @@ export default function Home() {
                                             </div>
                                             <div style={{ display: 'flex', gap: '6px', marginTop: '4px' }}>
                                               <button type="submit" className="inline-btn" style={{ flex: 1, background: 'var(--accent-cyan)', color: '#000', borderColor: 'var(--accent-cyan)', padding: '4px' }}>Сохранить</button>
-                                              <button type="button" className="inline-btn" style={{ flex: 1, padding: '4px' }} onClick={() => setEditingTaskId(null)}>Отмена</button>
+                                              <button type="button" className="px-2.5 py-1 rounded-lg bg-slate-100 text-slate-900 border border-slate-300 hover:bg-slate-200 dark:bg-slate-800 dark:text-white dark:border-slate-600 dark:hover:bg-slate-700 text-xs font-medium cursor-pointer" style={{ flex: 1 }} onClick={() => setEditingTaskId(null)}>Отмена</button>
                                             </div>
                                           </form>
                                         ) : (
@@ -3790,8 +3790,7 @@ export default function Home() {
               <div style={{ display: 'flex', gap: '12px', marginTop: '15px', justifyContent: 'flex-end' }}>
                 <button 
                   type="button" 
-                  className="inline-btn" 
-                  style={{ padding: '8px 16px' }}
+                  className="px-4 py-2 rounded-xl bg-slate-100 text-slate-900 border border-slate-300 hover:bg-slate-200 dark:bg-slate-800 dark:text-white dark:border-slate-600 dark:hover:bg-slate-700 text-xs font-medium cursor-pointer"
                   onClick={() => setShowUserModal(false)}
                 >
                   Отмена
@@ -4058,7 +4057,7 @@ export default function Home() {
                   type="button"
                   disabled={isMergingProject}
                   onClick={() => setMergeSourceProject(null)}
-                  className="inline-btn"
+                  className="px-4 py-2 rounded-xl bg-slate-100 text-slate-900 border border-slate-300 hover:bg-slate-200 dark:bg-slate-800 dark:text-white dark:border-slate-600 dark:hover:bg-slate-700 text-xs font-medium cursor-pointer"
                 >
                   Отмена
                 </button>

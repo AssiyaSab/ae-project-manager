@@ -104,16 +104,7 @@ export function HelpGuideModal({ isOpen, onClose, role, department, userName }: 
           <button
             type="button"
             onClick={onClose}
-            style={{
-              background: 'rgba(239, 68, 68, 0.14)',
-              color: '#f87171',
-              border: '1px solid rgba(239, 68, 68, 0.35)',
-              borderRadius: '8px',
-              padding: '6px 12px',
-              fontSize: '0.82rem',
-              fontWeight: 600,
-              cursor: 'pointer',
-            }}
+            className="px-3 py-1.5 rounded-xl bg-slate-100 text-slate-900 border border-slate-300 hover:bg-slate-200 dark:bg-slate-800 dark:text-white dark:border-slate-600 dark:hover:bg-slate-700 text-xs font-medium cursor-pointer"
           >
             ✕ Закрыть
           </button>
