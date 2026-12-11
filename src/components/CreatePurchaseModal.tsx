@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect, useRef } from 'react';
 import { formatMoney } from '@/lib/formatters';
+import { canAccessConfidentialWorks } from '@/lib/tripRules';
 import { compressImageIfNeeded, uploadFileCompressed } from '@/lib/imageCompression';
 import { formatTelegramOrFileUrl } from './FilePreviewModal';
 import { useToast } from './ToastProvider';
@@ -56,6 +57,8 @@ const CreatePurchaseModal = React.memo(function CreatePurchaseModal({
   const [poaDeliveryMethod, setPoaDeliveryMethod] = useState<'STANDARD' | 'EDO'>('STANDARD');
   const [isService, setIsService] = useState(false);
   const [isReimbursement, setIsReimbursement] = useState(false);
+  const [isConfidentialWorks, setIsConfidentialWorks] = useState(false);
+  const [confidentialPayMode, setConfidentialPayMode] = useState<'INVOICE' | 'NO_RECEIPT_TRANSFER'>('INVOICE');
   const [receiptFileUrl, setReceiptFileUrl] = useState('');
   const [receiptFiles, setReceiptFiles] = useState<{ url: string; amount: number | null; merchant?: string | null; documentType?: string | null }[]>([]);
   const [receiptVerifyError, setReceiptVerifyError] = useState('');
@@ -105,6 +108,8 @@ const CreatePurchaseModal = React.memo(function CreatePurchaseModal({
     setPoaDeliveryMethod('STANDARD');
     setIsService(false);
     setIsReimbursement(false);
+    setIsConfidentialWorks(false);
+    setConfidentialPayMode('INVOICE');
     setReceiptFileUrl('');
     setReceiptFiles([]);
     setReceiptVerifyError('');
@@ -295,11 +300,13 @@ const CreatePurchaseModal = React.memo(function CreatePurchaseModal({
         showToast('Для возмещения прикрепите хотя бы один проверенный файл чека и укажите сумму', 'error');
         return;
       }
-      if (purchaseType === 'NO_RECEIPT_TRANSFER' && (!purchaseAmount || Number(purchaseAmount) <= 0)) {
-        showToast('Укажите сумму к переводу на счёт', 'error');
+      if ((purchaseType === 'NO_RECEIPT_TRANSFER' || isConfidentialWorks) && (!purchaseAmount || Number(purchaseAmount) <= 0)) {
+        showToast(isConfidentialWorks ? 'Укажите сумму оплаты работ' : 'Укажите сумму к переводу на счёт', 'error');
         return;
       }
       const auth = getAuthHeaders();
+      const effectiveType = isConfidentialWorks ? confidentialPayMode : purchaseType;
+      const effectiveDirectInvoice = isConfidentialWorks || (['MANAGER', 'SUPPLY', 'ADMIN'].includes(role) && purchaseType === 'INVOICE' && directToDirector);
       const res = await fetch('/api/purchases', {
         method: 'POST',
         headers: {
@@ -307,34 +314,35 @@ const CreatePurchaseModal = React.memo(function CreatePurchaseModal({
           'Content-Type': 'application/json',
         },
         body: JSON.stringify({
-          type: purchaseType,
+          type: effectiveType,
+          isConfidential: isConfidentialWorks,
           discipline: purchaseDiscipline,
           title: purchaseTitle,
           amount: purchaseAmount ? Number(purchaseAmount) : 0,
           projectId: purchaseProject,
-          fileUrl: purchaseFileUrl,
+          fileUrl: isConfidentialWorks ? '' : purchaseFileUrl,
           directToDirector: ['MANAGER', 'SUPPLY', 'ADMIN'].includes(role) && purchaseType === 'INVOICE' && directToDirector,
-          invoiceFileUrl: ['MANAGER', 'SUPPLY', 'ADMIN'].includes(role) && purchaseType === 'INVOICE' && directToDirector ? directInvoiceFileUrl : undefined,
-          supplierName: ['MANAGER', 'SUPPLY', 'ADMIN'].includes(role) && purchaseType === 'INVOICE' && directToDirector ? (directSupplierName.trim() || undefined) : undefined,
-          supplierBin: ['MANAGER', 'SUPPLY', 'ADMIN'].includes(role) && purchaseType === 'INVOICE' && directToDirector ? (directSupplierBin.trim() || undefined) : undefined,
-          invoiceNumber: ['MANAGER', 'SUPPLY', 'ADMIN'].includes(role) && purchaseType === 'INVOICE' && directToDirector ? (directInvoiceNumber.trim() || undefined) : undefined,
-          invoiceDate: ['MANAGER', 'SUPPLY', 'ADMIN'].includes(role) && purchaseType === 'INVOICE' && directToDirector ? (directInvoiceDate || undefined) : undefined,
+          invoiceFileUrl: effectiveDirectInvoice ? (directInvoiceFileUrl || undefined) : undefined,
+          supplierName: effectiveDirectInvoice ? (directSupplierName.trim() || undefined) : undefined,
+          supplierBin: ['MANAGER', 'SUPPLY', 'ADMIN'].includes(role) && purchaseType === 'INVOICE' && directToDirector && !isConfidentialWorks ? (directSupplierBin.trim() || undefined) : undefined,
+          invoiceNumber: ['MANAGER', 'SUPPLY', 'ADMIN'].includes(role) && purchaseType === 'INVOICE' && directToDirector && !isConfidentialWorks ? (directInvoiceNumber.trim() || undefined) : undefined,
+          invoiceDate: ['MANAGER', 'SUPPLY', 'ADMIN'].includes(role) && purchaseType === 'INVOICE' && directToDirector && !isConfidentialWorks ? (directInvoiceDate || undefined) : undefined,
           invoiceComment: directInvoiceComment.trim() || undefined,
-          expectedDeliveryDate: ['MANAGER', 'SUPPLY', 'ADMIN'].includes(role) && purchaseType === 'INVOICE' && directToDirector ? (directDeliveryDate || undefined) : undefined,
-          readinessType: ['MANAGER', 'SUPPLY', 'ADMIN'].includes(role) && purchaseType === 'INVOICE' && directToDirector ? directReadinessType : undefined,
-          isFirstTimeSupplier: isService ? false : isFirstTimeSupplier,
-          supplierEdoAddress: !isService && (isFirstTimeSupplier || poaDeliveryMethod === 'EDO') ? (supplierEdoAddress.trim() || undefined) : undefined,
-          edoEmail: poaDeliveryMethod === 'EDO' ? (edoEmail.trim() || undefined) : undefined,
-          poaEmployeeId: isService ? undefined : (users.find((u: any) => u.name === poaEmployeeName)?.id || undefined),
-          poaEmployeeName: isService ? undefined : (poaEmployeeName || undefined),
+          expectedDeliveryDate: ['MANAGER', 'SUPPLY', 'ADMIN'].includes(role) && purchaseType === 'INVOICE' && directToDirector && !isConfidentialWorks ? (directDeliveryDate || undefined) : undefined,
+          readinessType: ['MANAGER', 'SUPPLY', 'ADMIN'].includes(role) && purchaseType === 'INVOICE' && directToDirector && !isConfidentialWorks ? directReadinessType : undefined,
+          isFirstTimeSupplier: (isService || isConfidentialWorks) ? false : isFirstTimeSupplier,
+          supplierEdoAddress: !(isService || isConfidentialWorks) && (isFirstTimeSupplier || poaDeliveryMethod === 'EDO') ? (supplierEdoAddress.trim() || undefined) : undefined,
+          edoEmail: !(isService || isConfidentialWorks) && poaDeliveryMethod === 'EDO' ? (edoEmail.trim() || undefined) : undefined,
+          poaEmployeeId: (isService || isConfidentialWorks) ? undefined : (users.find((u: any) => u.name === poaEmployeeName)?.id || undefined),
+          poaEmployeeName: (isService || isConfidentialWorks) ? undefined : (poaEmployeeName || undefined),
           poaDeliveryMethod,
-          isService: isReimbursement ? false : isService,
+          isService: isConfidentialWorks ? true : (isReimbursement ? false : isService),
           department: purchaseDepartment,
-          isReimbursement,
-          receiptFileUrl: isReimbursement ? (receiptFiles[0]?.url || receiptFileUrl.trim()) : undefined,
-          receiptFileUrls: isReimbursement ? receiptFiles.map((r) => r.url) : undefined,
+          isReimbursement: isConfidentialWorks ? false : isReimbursement,
+          receiptFileUrl: isReimbursement && !isConfidentialWorks ? (receiptFiles[0]?.url || receiptFileUrl.trim()) : undefined,
+          receiptFileUrls: isReimbursement && !isConfidentialWorks ? receiptFiles.map((r) => r.url) : undefined,
           requesterId: currentUser?.id && currentUser.id > 0 && currentUser.id !== 999 ? currentUser.id : undefined,
-          items: isReimbursement ? [] : purchaseItems.filter((item) => item.name.trim().length > 0),
+          items: (isReimbursement || isConfidentialWorks) ? [] : purchaseItems.filter((item) => item.name.trim().length > 0),
         }),
       });
       const data = await res.json().catch(() => ({}));
@@ -387,12 +395,12 @@ const CreatePurchaseModal = React.memo(function CreatePurchaseModal({
         </div>
 
         <div className="overflow-y-auto px-5 py-4 flex-1">
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 bg-slate-100 dark:bg-slate-800 p-1 rounded-xl mb-4">
+          <div className={`grid grid-cols-2 ${canAccessConfidentialWorks(currentUser) ? 'sm:grid-cols-5' : 'sm:grid-cols-4'} gap-1.5 bg-slate-100 dark:bg-slate-800 p-1 rounded-xl mb-4`}>
             <button
               type="button"
-              onClick={() => { setPurchaseType('INVOICE'); setIsReimbursement(false); }}
+              onClick={() => { setPurchaseType('INVOICE'); setIsReimbursement(false); setIsConfidentialWorks(false); }}
               className={`py-2 px-2 rounded-lg text-xs font-semibold transition cursor-pointer ${
-                purchaseType === 'INVOICE' && !isReimbursement
+                purchaseType === 'INVOICE' && !isReimbursement && !isConfidentialWorks
                   ? 'bg-slate-900 dark:bg-white text-white dark:text-slate-900 shadow-xs'
                   : 'text-slate-700 dark:text-slate-300'
               }`}
@@ -401,9 +409,9 @@ const CreatePurchaseModal = React.memo(function CreatePurchaseModal({
             </button>
             <button
               type="button"
-              onClick={() => { setPurchaseType('EXPENSE'); setIsReimbursement(false); }}
+              onClick={() => { setPurchaseType('EXPENSE'); setIsReimbursement(false); setIsConfidentialWorks(false); }}
               className={`py-2 px-2 rounded-lg text-xs font-semibold transition cursor-pointer ${
-                purchaseType === 'EXPENSE' && !isReimbursement
+                purchaseType === 'EXPENSE' && !isReimbursement && !isConfidentialWorks
                   ? 'bg-slate-900 dark:bg-white text-white dark:text-slate-900 shadow-xs'
                   : 'text-slate-700 dark:text-slate-300'
               }`}
@@ -414,11 +422,12 @@ const CreatePurchaseModal = React.memo(function CreatePurchaseModal({
               type="button"
               onClick={() => {
                 setIsReimbursement(true);
+                setIsConfidentialWorks(false);
                 setPurchaseType('INVOICE');
                 setDirectToDirector(false);
               }}
               className={`py-2 px-2 rounded-lg text-xs font-semibold transition cursor-pointer ${
-                isReimbursement
+                isReimbursement && !isConfidentialWorks
                   ? 'bg-slate-900 dark:bg-white text-white dark:text-slate-900 shadow-xs'
                   : 'text-slate-700 dark:text-slate-300'
               }`}
@@ -430,21 +439,48 @@ const CreatePurchaseModal = React.memo(function CreatePurchaseModal({
               onClick={() => {
                 setPurchaseType('NO_RECEIPT_TRANSFER');
                 setIsReimbursement(false);
+                setIsConfidentialWorks(false);
                 setDirectToDirector(false);
                 setIsService(false);
                 setPurchaseFileUrl('');
               }}
               className={`py-2 px-2 rounded-lg text-xs font-semibold transition cursor-pointer ${
-                purchaseType === 'NO_RECEIPT_TRANSFER' && !isReimbursement
+                purchaseType === 'NO_RECEIPT_TRANSFER' && !isReimbursement && !isConfidentialWorks
                   ? 'bg-slate-900 dark:bg-white text-white dark:text-slate-900 shadow-xs'
                   : 'text-slate-700 dark:text-slate-300'
               }`}
             >
               💸 На счёт (без чеков)
             </button>
+            {canAccessConfidentialWorks(currentUser) && (
+              <button
+                type="button"
+                onClick={() => {
+                  setIsConfidentialWorks(true);
+                  setIsReimbursement(false);
+                  setPurchaseType('INVOICE');
+                  setDirectToDirector(false);
+                  setIsService(true);
+                  setPurchaseFileUrl('');
+                }}
+                className={`py-2 px-2 rounded-lg text-xs font-semibold transition cursor-pointer ${
+                  isConfidentialWorks
+                    ? 'bg-slate-900 dark:bg-white text-white dark:text-slate-900 shadow-xs'
+                    : 'text-slate-700 dark:text-slate-300'
+                }`}
+              >
+                🔒 Работы
+              </button>
+            )}
           </div>
 
-          {purchaseType === 'NO_RECEIPT_TRANSFER' && !isReimbursement && (
+          {isConfidentialWorks && (
+            <div className="mb-3 px-3.5 py-2.5 rounded-xl bg-slate-900 text-white dark:bg-slate-800 border border-slate-700 text-xs font-semibold">
+              🔒 Конфиденциальная оплата работ. Доступна только Директорам, Главному бухгалтеру и Админу
+            </div>
+          )}
+
+          {purchaseType === 'NO_RECEIPT_TRANSFER' && !isReimbursement && !isConfidentialWorks && (
             <div className="mb-3 px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/80 border border-slate-300 dark:border-slate-700 text-xs font-medium text-slate-900 dark:text-slate-100">
               💸 Выдача средств на личный счёт сотрудника для закупки без закрывающих документов и чеков
             </div>
@@ -457,7 +493,73 @@ const CreatePurchaseModal = React.memo(function CreatePurchaseModal({
             }}
             style={{ display: 'flex', gap: '12px', flexWrap: 'wrap' }}
           >
-            {['MANAGER', 'SUPPLY', 'ADMIN'].includes(role) && purchaseType === 'INVOICE' && !isReimbursement && (
+            {isConfidentialWorks && (
+              <div className="w-full p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-300 dark:border-slate-700 flex flex-col gap-3">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300 mb-1">Способ оплаты</label>
+                    <div className="grid grid-cols-2 gap-1.5 bg-slate-200/70 dark:bg-slate-900 p-1 rounded-lg">
+                      <button
+                        type="button"
+                        onClick={() => setConfidentialPayMode('INVOICE')}
+                        className={`py-1.5 px-2 rounded-md text-xs font-semibold cursor-pointer ${
+                          confidentialPayMode === 'INVOICE'
+                            ? 'bg-slate-900 dark:bg-white text-white dark:text-slate-900'
+                            : 'text-slate-700 dark:text-slate-300'
+                        }`}
+                      >
+                        🏢 Безнал (Счёт)
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setConfidentialPayMode('NO_RECEIPT_TRANSFER')}
+                        className={`py-1.5 px-2 rounded-md text-xs font-semibold cursor-pointer ${
+                          confidentialPayMode === 'NO_RECEIPT_TRANSFER'
+                            ? 'bg-slate-900 dark:bg-white text-white dark:text-slate-900'
+                            : 'text-slate-700 dark:text-slate-300'
+                        }`}
+                      >
+                        💳 На счёт / карту
+                      </button>
+                    </div>
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300 mb-1">Исполнитель / Контрагент</label>
+                    <input
+                      className="form-input"
+                      placeholder="ФИО подрядчика или ТОО / ИП"
+                      value={directSupplierName}
+                      onChange={(e) => setDirectSupplierName(e.target.value)}
+                    />
+                  </div>
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                    Прикрепить счёт / акт (PDF, фото — необязательно)
+                  </label>
+                  <div className="flex flex-col sm:flex-row gap-2 items-stretch sm:items-center">
+                    <input
+                      type="file"
+                      accept=".pdf,image/jpeg,image/png,image/webp"
+                      onChange={async (e) => {
+                        const f = e.target.files?.[0];
+                        if (!f) return;
+                        await handleDirectInvoiceFileUpload(f);
+                      }}
+                      className="text-xs text-slate-900 dark:text-slate-100 file:mr-2 file:py-2 file:px-3 file:rounded-lg file:border file:border-slate-300 dark:file:border-slate-600 file:bg-slate-100 dark:file:bg-slate-800 file:text-slate-900 dark:file:text-white file:text-xs file:font-semibold file:cursor-pointer"
+                    />
+                    <input
+                      className="form-input flex-1 text-xs"
+                      placeholder="Или ссылка на скан https://..."
+                      value={directInvoiceFileUrl}
+                      onChange={(e) => setDirectInvoiceFileUrl(e.target.value)}
+                    />
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {['MANAGER', 'SUPPLY', 'ADMIN'].includes(role) && purchaseType === 'INVOICE' && !isReimbursement && !isConfidentialWorks && (
               <div className="w-full p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-300 dark:border-slate-700 flex flex-col gap-3">
                 <label className="flex items-center gap-2.5 cursor-pointer font-bold text-xs sm:text-sm text-slate-900 dark:text-white select-none">
                   <input
@@ -770,7 +872,7 @@ const CreatePurchaseModal = React.memo(function CreatePurchaseModal({
               </select>
             </div>
 
-            {!isReimbursement && purchaseType !== 'NO_RECEIPT_TRANSFER' && (
+            {!isReimbursement && purchaseType !== 'NO_RECEIPT_TRANSFER' && !isConfidentialWorks && (
               <div style={{ flex: '0 1 220px' }}>
                 <label style={{ display: 'block', fontSize: '0.8rem', color: 'var(--text-muted)', marginBottom: '5px' }}>
                   Тип заявки
@@ -827,7 +929,9 @@ const CreatePurchaseModal = React.memo(function CreatePurchaseModal({
 
             <div style={{ flex: '1 1 150px' }}>
               <label style={{ display: 'block', fontSize: '0.8rem', color: 'var(--text-muted)', marginBottom: '5px' }}>
-                {isReimbursement
+                {isConfidentialWorks
+                  ? 'Сумма (₸) *'
+                  : isReimbursement
                   ? 'Сумма по чеку (возмещение) ₸ *'
                   : purchaseType === 'NO_RECEIPT_TRANSFER'
                     ? 'Сумма к переводу (₸) *'
@@ -839,9 +943,11 @@ const CreatePurchaseModal = React.memo(function CreatePurchaseModal({
                 className="form-input"
                 type="number"
                 step="0.01"
-                min={isReimbursement || purchaseType === 'NO_RECEIPT_TRANSFER' ? '0.01' : undefined}
+                min={isReimbursement || purchaseType === 'NO_RECEIPT_TRANSFER' || isConfidentialWorks ? '0.01' : undefined}
                 placeholder={
-                  isReimbursement
+                  isConfidentialWorks
+                    ? 'Сумма оплаты (KZT)'
+                    : isReimbursement
                     ? 'Точная сумма по чеку'
                     : purchaseType === 'NO_RECEIPT_TRANSFER'
                       ? 'Сумма к переводу на счёт'
@@ -851,7 +957,7 @@ const CreatePurchaseModal = React.memo(function CreatePurchaseModal({
                 }
                 value={purchaseAmount}
                 onChange={(e) => setPurchaseAmount(e.target.value)}
-                required={purchaseType === 'EXPENSE' || purchaseType === 'NO_RECEIPT_TRANSFER' || isReimbursement}
+                required={purchaseType === 'EXPENSE' || purchaseType === 'NO_RECEIPT_TRANSFER' || isReimbursement || isConfidentialWorks}
               />
             </div>
 
@@ -960,7 +1066,7 @@ const CreatePurchaseModal = React.memo(function CreatePurchaseModal({
               </div>
             )}
 
-            {purchaseType !== 'NO_RECEIPT_TRANSFER' && !isReimbursement && (
+            {purchaseType !== 'NO_RECEIPT_TRANSFER' && !isReimbursement && !isConfidentialWorks && (
             <div style={{ flex: '2 1 320px' }}>
               <label style={{ display: 'block', fontSize: '0.8rem', color: 'var(--text-muted)', marginBottom: '5px' }}>
                 {purchaseType === 'INVOICE' ? 'Ссылка на спецификацию / Google Диск (опц.)' : 'Ссылка на скан/чек (опц.)'}

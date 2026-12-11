@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import * as XLSX from 'xlsx';
 import { prisma } from '@/lib/db';
-import { validateAuth, createAuditLog } from '@/lib/auth';
+import { validateAuth, createAuditLog, canAccessConfidentialWorks } from '@/lib/auth';
 import { computeTripFinancials, isAccountingRole, isEligibleForPoa } from '@/lib/tripRules';
 
 export const dynamic = 'force-dynamic';
@@ -60,10 +60,15 @@ export async function GET(request: Request) {
   const { start, end, label } = getPeriodBounds(period);
   const dateFilter = start ? { gte: start, ...(end ? { lt: end } : {}) } : undefined;
 
+  const canSeeConf = canAccessConfidentialWorks(user);
+
   try {
     const [purchases, trips, sales] = await Promise.all([
       prisma.purchaseRequest.findMany({
-        where: dateFilter ? { createdAt: dateFilter } : undefined,
+        where: {
+          ...(dateFilter ? { createdAt: dateFilter } : {}),
+          ...(!canSeeConf ? { isConfidential: false } : {}),
+        },
         include: {
           project: { select: { name: true } },
           requester: { select: { name: true } },
@@ -128,16 +133,22 @@ export async function GET(request: Request) {
         'Отдел': p.department === 'KIPIA' ? 'КИПиА' : p.department === 'ELECTRIC' ? 'Электрика' : 'Общий',
         'Поставщик': isNoReceipt ? (p.requester?.name || 'Сотрудник (на счёт)') : (p.supplierName || '-'),
         'БИН/ИИН': extractBin(`${p.supplierName || ''} ${p.invoiceComment || ''}`),
-        'Способ оплаты': isNoReceipt
-          ? 'На счёт (без чеков)'
-          : p.isReimbursement || p.type === 'EXPENSE'
-            ? 'Подотчёт / Возмещение'
-            : 'Безналичный расчёт',
+        'Способ оплаты': p.isConfidential
+          ? (isNoReceipt ? '🔒 Работы (На счёт)' : '🔒 Работы (Безнал)')
+          : isNoReceipt
+            ? 'На счёт (без чеков)'
+            : p.isReimbursement || p.type === 'EXPENSE'
+              ? 'Подотчёт / Возмещение'
+              : 'Безналичный расчёт',
         '№ и дата счёта': invInfo || '-',
         'Позиции': itemsText,
         'Сумма (₸)': amount,
         'Статус оплаты': mapPaymentStatusLabel(p.status, p.paidAt),
-        'Способ закрытия': isNoReceipt ? 'Без закрывающих документов' : mapClosingDocLabel(p.closingDocType, p.status),
+        'Способ закрытия': p.isConfidential
+          ? '🔒 Работы'
+          : isNoReceipt
+            ? 'Без закрывающих документов'
+            : mapClosingDocLabel(p.closingDocType, p.status),
       };
     });
     purchaseRows.push({

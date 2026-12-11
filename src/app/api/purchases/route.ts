@@ -9,7 +9,7 @@ function isAsiyaAccount(u: any): boolean {
   return login === 'as.bykayeva' || u?.id === 17 || name.includes('асия');
 }
 
-import { validateAuth, createAuditLog, isChiefAccountantUser } from '@/lib/auth';
+import { validateAuth, createAuditLog, isChiefAccountantUser, canAccessConfidentialWorks } from '@/lib/auth';
 import { sendTelegramMessage, notifyTelegramUsersParallel, archivePdfToTelegram } from '@/lib/telegram';
 import { createOrUpdateSupplyTask, completeSupplyTask, cancelSupplyTask, createOrUpdatePaymentTask, completePaymentTask, createOrUpdateWarehouseTask, completeWarehouseTask, closeLinkedPurchaseDeptTasks, deleteLinkedPurchaseTasks } from '@/lib/supply-tasks';
 import { reconcileProjectEstimate } from '@/lib/estimateReconcile';
@@ -73,6 +73,9 @@ export async function GET(request: Request) {
     }
 
     const baseFilters: any[] = [];
+    if (!canAccessConfidentialWorks(user)) {
+      baseFilters.push({ isConfidential: false });
+    }
     if (projectIdParam && projectIdParam !== 'ALL' && !isNaN(Number(projectIdParam))) {
       baseFilters.push({ projectId: Number(projectIdParam) });
     }
@@ -152,6 +155,12 @@ export async function GET(request: Request) {
         extraFilters.push({ status: { in: ['IN_TRANSIT', 'POA_ISSUED', 'PAID_AND_ORDERED', 'PAID', 'IN_PRODUCTION', 'ON_ORDER'] } });
       } else if (statusParam === 'DELIVERED') {
         extraFilters.push({ status: { in: ['DELIVERED', 'RECEIVED_PENDING_DOCS', 'COMPLETED'] } });
+      } else if (statusParam === 'CONFIDENTIAL') {
+        if (!canAccessConfidentialWorks(user)) {
+          extraFilters.push({ id: -1 });
+        } else {
+          extraFilters.push({ isConfidential: true });
+        }
       } else {
         extraFilters.push({ status: statusParam });
       }
@@ -217,6 +226,7 @@ export async function GET(request: Request) {
         poaDeliveryMethod: true,
         poaIsEdo: true,
         isService: true,
+        isConfidential: true,
         isReimbursement: true,
         isDirectByManager: true,
         readinessType: true,
@@ -381,6 +391,7 @@ export async function POST(request: Request) {
       isReimbursement,
       receiptFileUrl,
       receiptFileUrls,
+      isConfidential,
     } = body;
     
     const isManagement = isAccountingRole(user) || isWarehouseRole(user) || ['ADMIN', 'MANAGER'].includes(user.role);
@@ -431,13 +442,23 @@ export async function POST(request: Request) {
       );
     }
 
+    const confidentialWorks = Boolean(isConfidential);
+    if (confidentialWorks && !canAccessConfidentialWorks(user)) {
+      return NextResponse.json(
+        { error: 'Недостаточно прав для создания конфиденциальной заявки «Работы»' },
+        { status: 403 }
+      );
+    }
+
     const isAsiya = isAsiyaAccount(user);
-    const isDirectorDirectApproved =
-      !isReimb &&
-      user.role === 'ADMIN' &&
-      !isAsiya &&
-      ((requestType === 'INVOICE' && Boolean(directToDirector || invoiceFileUrl)) || isNoReceiptTransfer);
+    const isDirectorDirectApproved = confidentialWorks
+      ? user.role === 'ADMIN' && !isAsiya
+      : !isReimb &&
+        user.role === 'ADMIN' &&
+        !isAsiya &&
+        ((requestType === 'INVOICE' && Boolean(directToDirector || invoiceFileUrl)) || isNoReceiptTransfer);
     const isDirectInvoiceToDirector =
+      !confidentialWorks &&
       !isReimb &&
       requestType === 'INVOICE' &&
       (['MANAGER', 'SUPPLY'].includes(user.role) || (user.role === 'ADMIN' && isAsiya)) &&
@@ -459,19 +480,21 @@ export async function POST(request: Request) {
       !isDirectInvoiceToDirector &&
       !isDirectorDirectApproved &&
       (isDeptHead || user.role === 'SUPPLY' || user.role === 'ADMIN');
-    const initialStatus = isReimb
-      ? (needsDeptHeadApproval ? 'PENDING_DEPARTMENT_HEAD' : 'PENDING_PAYMENT_APPROVAL')
-      : isNoReceiptTransfer
-        ? (isDirectorDirectApproved ? 'APPROVED_FOR_PAYMENT' : 'PENDING_PAYMENT_APPROVAL')
-        : requestType === 'EXPENSE'
-          ? 'PENDING_EXPENSE'
-          : isDirectorDirectApproved
-            ? 'APPROVED_FOR_PAYMENT'
-            : isDirectInvoiceToDirector
-              ? 'PENDING_PAYMENT_APPROVAL'
-              : isDirectToSupply
-                ? 'IN_SUPPLY'
-                : 'NEW';
+    const initialStatus = confidentialWorks
+      ? (isDirectorDirectApproved ? 'APPROVED_FOR_PAYMENT' : 'PENDING_PAYMENT_APPROVAL')
+      : isReimb
+        ? (needsDeptHeadApproval ? 'PENDING_DEPARTMENT_HEAD' : 'PENDING_PAYMENT_APPROVAL')
+        : isNoReceiptTransfer
+          ? (isDirectorDirectApproved ? 'APPROVED_FOR_PAYMENT' : 'PENDING_PAYMENT_APPROVAL')
+          : requestType === 'EXPENSE'
+            ? 'PENDING_EXPENSE'
+            : isDirectorDirectApproved
+              ? 'APPROVED_FOR_PAYMENT'
+              : isDirectInvoiceToDirector
+                ? 'PENDING_PAYMENT_APPROVAL'
+                : isDirectToSupply
+                  ? 'IN_SUPPLY'
+                  : 'NEW';
 
     // Привязка автора заявки к текущему верифицированному пользователю из сессии
     let finalRequesterId: number | null =
@@ -529,12 +552,13 @@ export async function POST(request: Request) {
         poaEmployeeName: isService ? null : (poaEmployeeName ? String(poaEmployeeName).trim() : null),
         poaNumber: null,
         poaDate: null,
-        poaDeliveryMethod: isService ? 'STANDARD' : (poaDeliveryMethod === 'EDO' ? 'EDO' : 'STANDARD'),
+        poaDeliveryMethod: (isService || confidentialWorks) ? 'STANDARD' : (poaDeliveryMethod === 'EDO' ? 'EDO' : 'STANDARD'),
         poaIsEdo: false,
-        isService: isReimb ? false : Boolean(isService),
+        isService: confidentialWorks ? true : (isReimb ? false : Boolean(isService)),
+        isConfidential: confidentialWorks,
         readinessType: ['IN_STOCK', 'IN_PRODUCTION', 'ON_ORDER'].includes(readinessType) ? readinessType : 'IN_STOCK',
         department: purDept,
-        isReimbursement: isReimb,
+        isReimbursement: confidentialWorks ? false : isReimb,
         receiptFileUrl: isReimb ? serializedReceiptUrl : null,
         expectedDeliveryDate: expectedDeliveryDate ? new Date(expectedDeliveryDate) : null,
         isDirectByManager: user.role === 'MANAGER' && isDirectInvoiceToDirector,
@@ -661,7 +685,14 @@ export async function POST(request: Request) {
               ? `${publicBaseUrl}/api/purchases/invoice-file?id=${purchase.id}`
               : purchase.invoiceFileUrl)
           : '';
-        const dirMsg = isNoReceiptTransfer
+        const dirMsg = confidentialWorks
+          ? `🔒 *Конфиденциальная оплата (Работы) #${purchase.id}*\n` +
+            `🏗 *Проект:* ${purchase.project?.name || 'Не указан'}\n` +
+            `📝 *Наименование работ:* ${purchase.title}\n` +
+            `🏢 *Исполнитель:* ${purchase.supplierName || 'Не указан'}\n` +
+            `💰 *Сумма:* ${purchase.amount.toLocaleString('ru-RU')} ₸\n` +
+            `👤 *Инициатор:* ${purchase.requester?.name || (user as any).name || 'Сотрудник'}`
+          : isNoReceiptTransfer
           ? `💸 *Перевод на счёт (без чеков) по Заявке #${purchase.id}*\n` +
             `🏗 *Проект:* ${purchase.project?.name || 'Не указан'}\n` +
             `📝 *Назначение:* ${purchase.title}\n` +
@@ -705,7 +736,7 @@ export async function POST(request: Request) {
           },
         });
         const notifyChiefs =
-          chiefAccountants.length > 0
+          chiefAccountants.length > 0 || confidentialWorks
             ? chiefAccountants
             : await prisma.user.findMany({ where: { role: 'ACCOUNTANT', telegramId: { not: null } } });
 
@@ -923,6 +954,15 @@ export async function PATCH(request: Request) {
     
     if (!id) {
       return NextResponse.json({ error: 'id is required' }, { status: 400 });
+    }
+    if (!canAccessConfidentialWorks(user)) {
+      const confCheck = await prisma.purchaseRequest.findUnique({
+        where: { id: Number(id) },
+        select: { isConfidential: true },
+      });
+      if (confCheck?.isConfidential) {
+        return NextResponse.json({ error: 'Доступ запрещён' }, { status: 403 });
+      }
     }
 
     if (action === 'ACCEPT_SERVICE_ACT') {
@@ -1873,7 +1913,11 @@ export async function PATCH(request: Request) {
     if (!isAdminRollback && (status === 'PAID_AND_ORDERED' || status === 'PAID' || status === 'PAID_EXPENSE')) {
       data.paidAt = currentPurchase.paidAt || new Date();
       if (status !== 'PAID_EXPENSE' && !isAdminManualOverride) {
-        if (currentPurchase.isReimbursement) {
+        if (currentPurchase.isConfidential) {
+          data.status = 'COMPLETED';
+          data.deliveredAt = new Date();
+          data.closingDocType = 'CONFIDENTIAL_WORKS';
+        } else if (currentPurchase.isReimbursement) {
           data.status = 'COMPLETED';
           data.deliveredAt = new Date();
         } else if (currentPurchase.type === 'NO_RECEIPT_TRANSFER') {
@@ -2144,8 +2188,8 @@ export async function PATCH(request: Request) {
             }
           });
 
-          // Если отдельный Главный бухгалтер не назначен, уведомляем бухгалтеров (без ADMIN)
-          const notifyAccountants = chiefAccountants.length > 0 
+          // Если отдельный Главный бухгалтер не назначен, уведомляем бухгалтеров (без ADMIN и не для конфиденциальных)
+          const notifyAccountants = chiefAccountants.length > 0 || updated.isConfidential
             ? chiefAccountants 
             : await prisma.user.findMany({ where: { role: 'ACCOUNTANT', telegramId: { not: null } } });
 
@@ -2180,7 +2224,7 @@ export async function PATCH(request: Request) {
         if (status === 'PAID_AND_ORDERED' || status === 'PAID' || status === 'PAID_EXPENSE') {
           // Завершаем задачу на оплату счета (DONE)
           await completePaymentTask(updated.id);
-          if (updated.status === 'PAID_AND_ORDERED' || updated.status === 'PAID') {
+          if (!updated.isConfidential && (updated.status === 'PAID_AND_ORDERED' || updated.status === 'PAID')) {
             const accountants = await prisma.user.findMany({
               where: {
                 role: { in: ['ACCOUNTANT', 'CHIEF_ACCOUNTANT'] },
@@ -2213,7 +2257,18 @@ export async function PATCH(request: Request) {
             }
           }
 
-          if (updated.isReimbursement && updated.status === 'COMPLETED') {
+          if (updated.isConfidential && updated.status === 'COMPLETED') {
+            if (updated.requester?.telegramId && canAccessConfidentialWorks(updated.requester)) {
+              await sendTelegramMessage(
+                updated.requester.telegramId,
+                `🔒 *Оплата по категории «Работы» №${updated.id} проведена!*\n\n` +
+                `*Проект:* ${updated.project?.name || 'Без проекта'}\n` +
+                `*Работы:* ${updated.title}\n` +
+                `*Сумма:* ${updated.amount.toLocaleString('ru-RU')} ₸`,
+                { parse_mode: 'Markdown' }
+              );
+            }
+          } else if (updated.isReimbursement && updated.status === 'COMPLETED') {
             if (updated.requester?.telegramId) {
               await sendTelegramMessage(
                 updated.requester.telegramId,
@@ -2462,6 +2517,15 @@ export async function DELETE(request: Request) {
     if (!id) {
       return NextResponse.json({ error: 'id is required' }, { status: 400 });
     }
+    if (!canAccessConfidentialWorks(user)) {
+      const confCheck = await prisma.purchaseRequest.findUnique({
+        where: { id: Number(id) },
+        select: { isConfidential: true },
+      });
+      if (confCheck?.isConfidential) {
+        return NextResponse.json({ error: 'Доступ запрещён' }, { status: 403 });
+      }
+    }
 
     const existing = await prisma.purchaseRequest.findUnique({
       where: { id: Number(id) },
@@ -2472,6 +2536,9 @@ export async function DELETE(request: Request) {
     });
     if (!existing) {
       return NextResponse.json({ error: 'Purchase not found' }, { status: 404 });
+    }
+    if (existing.isConfidential && !canAccessConfidentialWorks(user)) {
+      return NextResponse.json({ error: 'Доступ запрещён' }, { status: 403 });
     }
 
     const isAuthor = Boolean(existing.requesterId && existing.requesterId === user.id);

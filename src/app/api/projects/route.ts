@@ -3,14 +3,16 @@ import { prisma } from '@/lib/db';
 
 export const dynamic = 'force-dynamic';
 
-import { validateAuth, validateAdmin, validateManager } from '@/lib/auth';
+import { validateAuth, validateAdmin, validateManager, canAccessConfidentialWorks } from '@/lib/auth';
 import { deleteBlobsIfUnused } from '@/lib/blobCleanup';
 
 export async function GET(request: Request) {
-  if (!(await validateAuth(request))) {
+  const authUser = await validateAuth(request);
+  if (!authUser) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
   const isAdmin = await validateAdmin(request);
+  const canSeeConf = canAccessConfidentialWorks(authUser);
 
   try {
     const projects = await prisma.project.findMany({
@@ -51,7 +53,7 @@ export async function GET(request: Request) {
         },
         _count: {
           select: {
-            purchaseRequests: true,
+            purchaseRequests: canSeeConf ? true : { where: { isConfidential: false } },
             businessTrips: true,
             tasks: true,
             estimateItems: true,

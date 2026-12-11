@@ -12,7 +12,7 @@ import FilePreviewModal, { formatTelegramOrFileUrl, PreviewFileData } from './Fi
 import WarehousePurchasesView from './WarehousePurchasesView';
 import GmailPaginationBar from './GmailPaginationBar';
 import CreatePurchaseModal from './CreatePurchaseModal';
-import { canApproveTripDepartment, canFinancialApprove, isAccountingRole, isChiefAccountingRole, isWarehouseRole, isEligibleForPoa } from '@/lib/tripRules';
+import { canApproveTripDepartment, canFinancialApprove, isAccountingRole, isChiefAccountingRole, isWarehouseRole, isEligibleForPoa, canAccessConfidentialWorks } from '@/lib/tripRules';
 import DbLoadingIndicator, { InlineClockSpinner } from './DbLoadingIndicator';
 
 export default function PurchasesTab({ currentUser, projects, users, highlightPurchaseId, initialStatusFilter }: any) {
@@ -2368,6 +2368,7 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
     if (statusFilter === 'PARTIALLY_DELIVERED') return p.status === 'PARTIALLY_DELIVERED';
     if (statusFilter === 'RECEIVED_PENDING_DOCS') return p.status === 'RECEIVED_PENDING_DOCS';
     if (statusFilter === 'DELIVERED') return ['DELIVERED', 'RECEIVED_PENDING_DOCS', 'COMPLETED'].includes(p.status);
+    if (statusFilter === 'CONFIDENTIAL') return Boolean(p.isConfidential);
     if (statusFilter === 'REJECTED') return p.status === 'REJECTED';
     return true;
   });
@@ -2667,6 +2668,16 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
                 ✅ На складе ({cDelivered})
               </button>
 
+              {canAccessConfidentialWorks(currentUser) && (
+                <button
+                  type="button"
+                  onClick={() => selectStatusFilter('CONFIDENTIAL')}
+                  className={pillCls(statusFilter === 'CONFIDENTIAL')}
+                >
+                  🔒 Работы
+                </button>
+              )}
+
               <button
                 type="button"
                 onClick={() => { setShowFullArchive((v) => !v); setPage(1); scrollToResultsOnMobile(); }}
@@ -2758,8 +2769,15 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
                 }`}
               >
                 <div className="flex items-center justify-between gap-2 flex-wrap">
-                  <span className="text-xs text-slate-500 font-medium">
-                    {formatDate(p.createdAt)} · {p.type === 'NO_RECEIPT_TRANSFER' ? '💸 На счёт (без чеков)' : p.type === 'EXPENSE' ? '🧾 Подотчет' : '🏢 Безнал'}
+                  <span className="text-xs text-slate-500 font-medium flex items-center gap-1.5 flex-wrap">
+                    {p.isConfidential && (
+                      <span className="px-1.5 py-0.5 rounded bg-slate-900 text-white dark:bg-white dark:text-slate-900 text-[10px] font-bold">
+                        🔒 Работы
+                      </span>
+                    )}
+                    <span>
+                      {formatDate(p.createdAt)} · {p.type === 'NO_RECEIPT_TRANSFER' ? '💸 На счёт (без чеков)' : p.type === 'EXPENSE' ? '🧾 Подотчет' : '🏢 Безнал'}
+                    </span>
                   </span>
                   {renderStatusBadge(p.status, p)}
                 </div>
@@ -2833,6 +2851,11 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
                   {/* DATE & TYPE */}
                   <td style={{ padding: '12px 10px', verticalAlign: 'top', width: '110px' }}>
                     <div style={{ fontWeight: 500 }}>{formatDate(p.createdAt)}</div>
+                    {p.isConfidential && (
+                      <span className="inline-block mt-1 mr-1 px-1.5 py-0.5 rounded bg-slate-900 text-white dark:bg-white dark:text-slate-900 text-[10px] font-bold">
+                        🔒 Работы
+                      </span>
+                    )}
                     <span className="inline-block mt-1 px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 text-[11px] font-semibold">
                       {p.type === 'NO_RECEIPT_TRANSFER' ? '💸 На счёт (без чеков)' : p.type === 'EXPENSE' ? '🧾 Подотчет' : '🏢 Безнал'}
                     </span>

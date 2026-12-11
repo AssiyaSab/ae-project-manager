@@ -150,6 +150,7 @@ model PurchaseRequest {
   poaIsEdo             Boolean   @default(false) // Отправлено по ЭДО (скан не обязателен)
   edoEmail             String?   // Адрес электронной почты для ЭДО (поставщика / получателя)
   isService            Boolean   @default(false) // Признак услуги/работ (без Д-1 и склада)
+  isConfidential       Boolean   @default(false) // Конфиденциальная оплата работ (только Канат, Жанат, Главбух, Асия)
   readinessType        String    @default("IN_STOCK") // IN_STOCK | IN_PRODUCTION | ON_ORDER
   department           String    @default("GENERAL") // "KIPIA" | "ELECTRIC" | "GENERAL"
   deptHeadApprovedAt   DateTime? // Дата согласования руководителем направления

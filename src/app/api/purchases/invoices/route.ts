@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/db';
-import { validateAuth, createAuditLog, isChiefAccountantUser } from '@/lib/auth';
+import { validateAuth, createAuditLog, isChiefAccountantUser, canAccessConfidentialWorks } from '@/lib/auth';
 import { sendTelegramMessage } from '@/lib/telegram';
 import { createOrUpdatePaymentTask, completePaymentTask } from '@/lib/supply-tasks';
 import { generateAndSaveStampedInvoice } from '@/lib/stampedInvoice';
@@ -50,6 +50,9 @@ export async function POST(request: Request) {
     });
     if (!purchase) {
       return NextResponse.json({ error: 'Заявка не найдена' }, { status: 404 });
+    }
+    if (purchase.isConfidential && !canAccessConfidentialWorks(user)) {
+      return NextResponse.json({ error: 'Доступ запрещён' }, { status: 403 });
     }
 
     const validReadiness = ['IN_STOCK', 'IN_PRODUCTION', 'ON_ORDER'].includes(readinessType) ? readinessType : 'IN_STOCK';
@@ -160,6 +163,9 @@ export async function PATCH(request: Request) {
     });
     if (!invoice) {
       return NextResponse.json({ error: 'Счет не найден' }, { status: 404 });
+    }
+    if (invoice.purchase?.isConfidential && !canAccessConfidentialWorks(user)) {
+      return NextResponse.json({ error: 'Доступ запрещён' }, { status: 403 });
     }
 
     if (action === 'APPROVE') {
@@ -401,6 +407,9 @@ export async function DELETE(request: Request) {
     });
     if (!invoice) {
       return NextResponse.json({ error: 'Счет не найден' }, { status: 404 });
+    }
+    if (invoice.purchase?.isConfidential && !canAccessConfidentialWorks(user)) {
+      return NextResponse.json({ error: 'Доступ запрещён' }, { status: 403 });
     }
 
     const paidStatuses = ['PAID', 'PAID_AND_ORDERED', 'IN_TRANSIT', 'PARTIALLY_DELIVERED', 'DELIVERED', 'AWAITING_ACT', 'COMPLETED'];

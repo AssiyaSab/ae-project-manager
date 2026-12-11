@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/db';
-import { validateAuth, createAuditLog } from '@/lib/auth';
+import { validateAuth, createAuditLog, canAccessConfidentialWorks } from '@/lib/auth';
 import { sendTelegramMessage } from '@/lib/telegram';
 
 export const dynamic = 'force-dynamic';
@@ -25,6 +25,14 @@ export async function GET(request: Request) {
   const purchaseId = Number(searchParams.get('purchaseId'));
   if (!purchaseId || Number.isNaN(purchaseId)) {
     return NextResponse.json({ error: 'purchaseId is required' }, { status: 400 });
+  }
+
+  const targetPurchase = await prisma.purchaseRequest.findUnique({
+    where: { id: purchaseId },
+    select: { isConfidential: true },
+  });
+  if (targetPurchase?.isConfidential && !canAccessConfidentialWorks(user)) {
+    return NextResponse.json({ error: 'Доступ запрещён' }, { status: 403 });
   }
 
   const comments = await prisma.purchaseComment.findMany({
@@ -56,13 +64,16 @@ export async function POST(request: Request) {
       where: { id: Number(purchaseId) },
       include: {
         project: { select: { id: true, name: true } },
-        requester: { select: { id: true, name: true, telegramId: true } },
-        supplyUser: { select: { id: true, name: true, telegramId: true } },
+        requester: { select: { id: true, name: true, role: true, title: true, login: true, telegramId: true } },
+        supplyUser: { select: { id: true, name: true, role: true, title: true, login: true, telegramId: true } },
       },
     });
 
     if (!purchase) {
       return NextResponse.json({ error: 'Заявка не найдена' }, { status: 404 });
+    }
+    if (purchase.isConfidential && !canAccessConfidentialWorks(user)) {
+      return NextResponse.json({ error: 'Доступ запрещён' }, { status: 403 });
     }
 
     const cleanText = String(text).trim();
@@ -91,20 +102,26 @@ export async function POST(request: Request) {
         recipients.add(String(tgId));
       };
 
-      addRecipient(purchase.requester?.telegramId, purchase.requester?.id);
-      addRecipient(purchase.supplyUser?.telegramId, purchase.supplyUser?.id);
+      if (!purchase.isConfidential || canAccessConfidentialWorks(purchase.requester)) {
+        addRecipient(purchase.requester?.telegramId, purchase.requester?.id);
+      }
+      if (!purchase.isConfidential || canAccessConfidentialWorks(purchase.supplyUser)) {
+        addRecipient(purchase.supplyUser?.telegramId, purchase.supplyUser?.id);
+      }
 
       const stakeholders = await prisma.user.findMany({
         where: {
           isActive: true,
           telegramId: { not: null },
-          OR: [
-            { role: 'CHIEF_ACCOUNTANT' },
-            { role: 'SUPPLY' },
-            ...(purchase.department === 'KIPIA' || purchase.department === 'ELECTRIC'
-              ? [{ role: 'MANAGER', department: purchase.department }]
-              : []),
-          ],
+          OR: purchase.isConfidential
+            ? [{ role: 'CHIEF_ACCOUNTANT' }, { role: 'ADMIN' }]
+            : [
+                { role: 'CHIEF_ACCOUNTANT' },
+                { role: 'SUPPLY' },
+                ...(purchase.department === 'KIPIA' || purchase.department === 'ELECTRIC'
+                  ? [{ role: 'MANAGER', department: purchase.department }]
+                  : []),
+              ],
         },
         select: { id: true, telegramId: true },
       });
@@ -156,9 +173,15 @@ export async function PATCH(request: Request) {
       return NextResponse.json({ error: 'Укажите id и текст комментария' }, { status: 400 });
     }
 
-    const existing = await prisma.purchaseComment.findUnique({ where: { id } });
+    const existing = await prisma.purchaseComment.findUnique({
+      where: { id },
+      include: { purchase: { select: { isConfidential: true } } },
+    });
     if (!existing) {
       return NextResponse.json({ error: 'Комментарий не найден' }, { status: 404 });
+    }
+    if (existing.purchase?.isConfidential && !canAccessConfidentialWorks(user)) {
+      return NextResponse.json({ error: 'Доступ запрещён' }, { status: 403 });
     }
 
     const isOwner = Boolean(existing.userId && user.id && existing.userId === user.id);
@@ -194,9 +217,15 @@ export async function DELETE(request: Request) {
       return NextResponse.json({ error: 'id is required' }, { status: 400 });
     }
 
-    const existing = await prisma.purchaseComment.findUnique({ where: { id } });
+    const existing = await prisma.purchaseComment.findUnique({
+      where: { id },
+      include: { purchase: { select: { isConfidential: true } } },
+    });
     if (!existing) {
       return NextResponse.json({ error: 'Комментарий не найден' }, { status: 404 });
+    }
+    if (existing.purchase?.isConfidential && !canAccessConfidentialWorks(user)) {
+      return NextResponse.json({ error: 'Доступ запрещён' }, { status: 403 });
     }
 
     const isOwner = Boolean(existing.userId && user.id && existing.userId === user.id);

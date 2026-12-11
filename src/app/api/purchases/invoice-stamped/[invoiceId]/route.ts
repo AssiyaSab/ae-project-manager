@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/db';
+import { validateAuth, canAccessConfidentialWorks } from '@/lib/auth';
 import { generateAndSaveStampedInvoice } from '@/lib/stampedInvoice';
 
 export const dynamic = 'force-dynamic';
@@ -21,27 +22,37 @@ export async function GET(
 
     let existingStampedUrl: string | null = null;
     let rawFileUrl: string | null = null;
+    let isConfidential = false;
 
     if (kind === 'subinvoice') {
       const subInv = await prisma.purchaseInvoice.findUnique({
         where: { id },
-        select: { stampedFileUrl: true, fileUrl: true },
+        select: { stampedFileUrl: true, fileUrl: true, purchase: { select: { isConfidential: true } } },
       });
       if (!subInv || !subInv.fileUrl) {
         return NextResponse.json({ error: 'Счет не найден' }, { status: 404 });
       }
       existingStampedUrl = subInv.stampedFileUrl;
       rawFileUrl = subInv.fileUrl;
+      isConfidential = Boolean(subInv.purchase?.isConfidential);
     } else {
       const purchase = await prisma.purchaseRequest.findUnique({
         where: { id },
-        select: { stampedFileUrl: true, invoiceFileUrl: true },
+        select: { stampedFileUrl: true, invoiceFileUrl: true, isConfidential: true },
       });
       if (!purchase || !purchase.invoiceFileUrl) {
         return NextResponse.json({ error: 'Счет на оплату не найден' }, { status: 404 });
       }
       existingStampedUrl = purchase.stampedFileUrl;
       rawFileUrl = purchase.invoiceFileUrl;
+      isConfidential = Boolean(purchase.isConfidential);
+    }
+
+    if (isConfidential) {
+      const user = await validateAuth(request);
+      if (!user || !canAccessConfidentialWorks(user)) {
+        return NextResponse.json({ error: 'Доступ запрещён' }, { status: 403 });
+      }
     }
 
     if (existingStampedUrl && !refresh) {

@@ -4,7 +4,7 @@ import { sendTelegramMessage, forwardTelegramMessage, editTelegramMessageText, e
 import { formatDate, formatMoney, parseMoney, parseReceiptFileUrls, serializeReceiptFileUrls, formatDirectorSignature } from './formatters';
 import { verifyReceiptBuffer } from './receipt-verify';
 import { createOrUpdateSupplyTask, completeSupplyTask, cancelSupplyTask, createOrUpdatePaymentTask, completePaymentTask, createOrUpdateWarehouseTask, completeWarehouseTask } from './supply-tasks';
-import { isChiefAccountantUser } from './auth';
+import { isChiefAccountantUser, canAccessConfidentialWorks } from './auth';
 import { calculateTripBudget, canApproveTripDepartment } from './tripRules';
 import { getTripRatesFromDb } from './tripRulesServer';
 import { START_PWA_BLOCK, OPEN_APP_INLINE_KEYBOARD, getRoleGuideText } from './role-guides';
@@ -351,6 +351,9 @@ async function checkCallbackPermissionAndStatus(
   if (action.startsWith('pur_') || action === 'attach_invoice' || action === 'attach_poa') {
     const pur = await prisma.purchaseRequest.findUnique({ where: { id: itemId } });
     if (!pur) return '⚠️ Заявка не найдена.';
+    if (pur.isConfidential && !canAccessConfidentialWorks(user)) {
+      return '⛔ Доступ запрещён.';
+    }
 
     if (action === 'pur_del') {
       const purFull = await prisma.purchaseRequest.findUnique({
@@ -4392,7 +4395,7 @@ export async function handleIncomingBotMessage(
           telegramId: { not: null }
         }
       });
-      const targetAccountants = chiefAccountants.length > 0 
+      const targetAccountants = chiefAccountants.length > 0 || pur.isConfidential
         ? chiefAccountants 
         : await prisma.user.findMany({ where: { role: 'ACCOUNTANT', telegramId: { not: null } } });
 
@@ -4428,15 +4431,17 @@ export async function handleIncomingBotMessage(
       const purBefore = await prisma.purchaseRequest.findUnique({ where: { id: purId } });
       if (!purBefore) return { replyText: '⚠️ Заявка не найдена.' };
 
-      const nextStatus = purBefore.isReimbursement
+      const nextStatus = purBefore.isConfidential
         ? 'COMPLETED'
-        : purBefore.isService
-          ? 'AWAITING_ACT'
-          : purBefore.readinessType === 'IN_PRODUCTION'
-            ? 'IN_PRODUCTION'
-            : purBefore.readinessType === 'ON_ORDER'
-              ? 'ON_ORDER'
-              : 'IN_TRANSIT';
+        : purBefore.isReimbursement
+          ? 'COMPLETED'
+          : purBefore.isService
+            ? 'AWAITING_ACT'
+            : purBefore.readinessType === 'IN_PRODUCTION'
+              ? 'IN_PRODUCTION'
+              : purBefore.readinessType === 'ON_ORDER'
+                ? 'ON_ORDER'
+                : 'IN_TRANSIT';
 
       const pur = await prisma.purchaseRequest.update({
         where: { id: purId },
@@ -4453,6 +4458,27 @@ export async function handleIncomingBotMessage(
       await completePaymentTask(pur.id);
       if (pur.invoiceFileUrl) {
         await generateAndSaveStampedInvoice(pur.id, 'main').catch(() => null);
+      }
+
+      if (pur.isConfidential && nextStatus === 'COMPLETED') {
+        if (messageId && chatId) {
+          await editTelegramMessageText(
+            chatId,
+            messageId,
+            `🔒 *Оплата по категории «Работы» #${pur.id} ПРОВЕДЕНА*\n\n• Исполнитель: ${pur.supplierName || 'Не указан'}\n• Сумма: ${pur.amount.toLocaleString('ru-RU')} ₸${formatCompletedStamp(user)}`
+          );
+        }
+        if (pur.requester?.telegramId && canAccessConfidentialWorks(pur.requester)) {
+          await sendTelegramMessage(
+            pur.requester.telegramId,
+            `🔒 *Оплата по категории «Работы» №${pur.id} проведена!*\n\n• *Проект:* ${pur.project?.name || 'Без проекта'}\n• *Работы:* ${pur.title}\n• *Сумма:* ${pur.amount.toLocaleString('ru-RU')} ₸`,
+            { parse_mode: 'Markdown' }
+          );
+        }
+        return {
+          replyText: `✅ Конфиденциальная оплата (Работы) по заявке *#${pur.id}* отмечена как проведённая.`,
+          keyboard: defaultUserKeyboard,
+        };
       }
 
       if (pur.isReimbursement && nextStatus === 'COMPLETED') {

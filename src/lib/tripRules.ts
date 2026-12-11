@@ -221,6 +221,28 @@ export function isChiefAccountingRole(user: any): boolean {
   return title.includes('главн') || position.includes('главн');
 }
 
+/**
+ * Строгий доступ к конфиденциальной категории «🔒 Работы».
+ * Доступ имеют ТОЛЬКО 4 лица:
+ * 1. Директор Быкаев Канат
+ * 2. Технический директор Быкаев Жанат
+ * 3. Главный бухгалтер (CHIEF_ACCOUNTANT или должность со словом «главн»)
+ * 4. Админ Быкаева Асия
+ * Рядовой бухгалтер, снабжение, склад, руководители отделов и инженеры доступа НЕ имеют.
+ */
+export function canAccessConfidentialWorks(user: any): boolean {
+  if (!user) return false;
+  if (canFinancialApprove(user)) return true;
+  if (isAsiyaUser(user)) return true;
+  if (user.role === 'CHIEF_ACCOUNTANT') return true;
+  if (isAccountingRole(user)) {
+    const title = String(user.title || '').toLowerCase();
+    const position = String(user.position || '').toLowerCase();
+    return title.includes('главн') || position.includes('главн');
+  }
+  return false;
+}
+
 export function isWarehouseRole(user: any): boolean {
   if (!user) return false;
   if (['WAREHOUSE', 'SUPPLY'].includes(user.role)) return true;
@@ -235,6 +257,7 @@ const POA_EXCLUDED_KEYWORDS = ['услуг', 'перевозк', 'доставк
 
 export function isEligibleForPoa(p: any): boolean {
   if (!p) return false;
+  if (p.isConfidential === true) return false;
   if (p.isService === true) return false;
   if (p.isReimbursement === true) return false;
 

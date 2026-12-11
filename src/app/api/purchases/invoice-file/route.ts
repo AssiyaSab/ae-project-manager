@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/db';
+import { validateAuth, canAccessConfidentialWorks } from '@/lib/auth';
 
 export const dynamic = 'force-dynamic';
 
@@ -15,11 +16,17 @@ export async function GET(request: Request) {
 
     const purchase = await prisma.purchaseRequest.findUnique({
       where: { id },
-      select: { id: true, invoiceFileUrl: true, invoiceNumber: true },
+      select: { id: true, invoiceFileUrl: true, invoiceNumber: true, isConfidential: true },
     });
 
     if (!purchase || !purchase.invoiceFileUrl) {
       return NextResponse.json({ error: 'Счет на оплату не найден' }, { status: 404 });
+    }
+    if (purchase.isConfidential) {
+      const user = await validateAuth(request);
+      if (!user || !canAccessConfidentialWorks(user)) {
+        return NextResponse.json({ error: 'Доступ запрещён' }, { status: 403 });
+      }
     }
 
     const fileUrl = purchase.invoiceFileUrl.trim();

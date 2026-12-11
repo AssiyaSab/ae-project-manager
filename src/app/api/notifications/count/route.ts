@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/db';
-import { validateAuth, isChiefAccountantUser } from '@/lib/auth';
+import { validateAuth, isChiefAccountantUser, canAccessConfidentialWorks } from '@/lib/auth';
 
 export const dynamic = 'force-dynamic';
 
@@ -28,12 +28,19 @@ export async function GET(request: Request) {
     let pendingItemsCount = 0;
 
     if (isChiefAccountantUser(user) || user.role === 'ADMIN') {
+      const canSeeConf = canAccessConfidentialWorks(user);
       const [purCount, invCount, tripCount] = await Promise.all([
         prisma.purchaseRequest.count({
-          where: { status: { in: ['APPROVED_FOR_PAYMENT', 'APPROVED_EXPENSE'] } },
+          where: {
+            status: { in: ['APPROVED_FOR_PAYMENT', 'APPROVED_EXPENSE'] },
+            ...(!canSeeConf ? { isConfidential: false } : {}),
+          },
         }),
         prisma.purchaseInvoice.count({
-          where: { status: 'APPROVED_FOR_PAYMENT' },
+          where: {
+            status: 'APPROVED_FOR_PAYMENT',
+            ...(!canSeeConf ? { purchase: { isConfidential: false } } : {}),
+          },
         }),
         prisma.businessTrip.count({
           where: { status: 'DOCS_READY' },
@@ -43,6 +50,7 @@ export async function GET(request: Request) {
     } else if (user.role === 'WAREHOUSE') {
       pendingItemsCount = await prisma.purchaseRequest.count({
         where: {
+          isConfidential: false,
           isService: false,
           status: { in: ['IN_TRANSIT', 'PARTIALLY_DELIVERED'] },
         },
@@ -53,7 +61,7 @@ export async function GET(request: Request) {
         userDept === 'KIPIA' || userDept === 'ELECTRIC' ? { department: userDept } : {};
       const [purCount, tripCount] = await Promise.all([
         prisma.purchaseRequest.count({
-          where: { status: 'PENDING_DEPARTMENT_HEAD', deptHeadApprovedAt: null, ...deptFilter },
+          where: { isConfidential: false, status: 'PENDING_DEPARTMENT_HEAD', deptHeadApprovedAt: null, ...deptFilter },
         }),
         prisma.businessTrip.count({
           where: { status: 'PENDING_DEPARTMENT_HEAD', deptHeadApprovedAt: null, ...deptFilter },
@@ -63,6 +71,7 @@ export async function GET(request: Request) {
     } else if (user.role === 'SUPPLY') {
       pendingItemsCount = await prisma.purchaseRequest.count({
         where: {
+          isConfidential: false,
           status: {
             in: [
               'NEW',

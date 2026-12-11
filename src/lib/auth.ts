@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/db';
-import { isAccountingRole, isChiefAccountingRole } from '@/lib/tripRules';
+import { isAccountingRole, isChiefAccountingRole, canAccessConfidentialWorks } from '@/lib/tripRules';
+export { canAccessConfidentialWorks };
 
 export async function validateAuth(request: Request) {
   const rawLogin = request.headers.get('x-auth-login');
