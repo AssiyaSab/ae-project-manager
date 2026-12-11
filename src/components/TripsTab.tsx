@@ -297,7 +297,7 @@ export default function TripsTab({ currentUser, projects, users, highlightTripId
   const isAccountingOrAdmin = isAccountingRole(currentUser);
   const canCreateTripInWeb = isAccountingOrAdmin || ['MANAGER', 'ENGINEER'].includes(currentUser?.role);
   const canManageTrips = isAccountingOrAdmin || currentUser?.role === 'MANAGER';
-  const canGroupSelect = ['ADMIN', 'MANAGER'].includes(currentUser?.role || '');
+  const canGroupSelect = isAccountingOrAdmin || ['ADMIN', 'MANAGER'].includes(currentUser?.role || '');
 
   const isCurrentUserTripParticipant = (t: any): boolean => {
     if (!currentUser || !t) return false;
@@ -1295,15 +1295,14 @@ export default function TripsTab({ currentUser, projects, users, highlightTripId
           {/* Строка 1: Сотрудник (или мультивыбор для руководителей КИПиА/Электрики и ADMIN), Цель, Проект, Направление */}
           <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
             {canGroupSelect ? (
-              <div style={{ flex: '1 1 280px', border: '1px solid var(--border-color)', borderRadius: '8px', padding: '8px 10px', background: 'rgba(255,255,255,0.03)' }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '6px' }}>
-                  <span style={{ fontSize: '0.76rem', color: '#38bdf8', fontWeight: 600 }}>
+              <div className="w-full md:flex-1 rounded-xl border border-slate-300 dark:border-slate-700 p-2.5 bg-slate-50 dark:bg-slate-800/70">
+                <div className="flex justify-between items-center mb-1.5 gap-2">
+                  <span className="text-xs text-slate-900 dark:text-white font-bold">
                     👥 Сотрудники (Выбрано: {tripEmployeeIds.length} чел.)
                   </span>
                   <button
                     type="button"
-                    className="inline-btn"
-                    style={{ fontSize: '0.71rem', padding: '2px 8px', background: 'rgba(56, 189, 248, 0.16)', color: '#38bdf8' }}
+                    className="px-2.5 py-1 rounded-lg bg-white dark:bg-slate-900 text-slate-900 dark:text-white border border-slate-300 dark:border-slate-600 text-[11px] font-semibold cursor-pointer"
                     onClick={() => {
                       if (tripEmployeeIds.length === users.length) {
                         setTripEmployeeIds([]);
@@ -1315,23 +1314,17 @@ export default function TripsTab({ currentUser, projects, users, highlightTripId
                     {tripEmployeeIds.length === users.length ? 'Снять всех' : 'Выбрать всех'}
                   </button>
                 </div>
-                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', maxHeight: '110px', overflowY: 'auto' }}>
+                <div className="flex flex-wrap gap-1.5 max-h-[120px] overflow-y-auto">
                   {users.map((u: any) => {
                     const checked = tripEmployeeIds.includes(Number(u.id));
                     return (
                       <label
                         key={u.id}
-                        style={{
-                          display: 'flex',
-                          alignItems: 'center',
-                          gap: '5px',
-                          fontSize: '0.76rem',
-                          padding: '3px 8px',
-                          borderRadius: '6px',
-                          background: checked ? 'rgba(16, 185, 129, 0.2)' : 'rgba(255,255,255,0.05)',
-                          border: checked ? '1px solid rgba(16, 185, 129, 0.45)' : '1px solid transparent',
-                          cursor: 'pointer',
-                        }}
+                        className={`flex items-center gap-1.5 text-xs px-2 py-1 rounded-lg border cursor-pointer ${
+                          checked
+                            ? 'bg-slate-900 text-white border-slate-900 dark:bg-white dark:text-slate-900 dark:border-white font-semibold'
+                            : 'bg-white text-slate-800 border-slate-200 dark:bg-slate-900 dark:text-slate-200 dark:border-slate-700'
+                        }`}
                       >
                         <input
                           type="checkbox"
@@ -1556,8 +1549,8 @@ export default function TripsTab({ currentUser, projects, users, highlightTripId
           </div>
 
           {canGroupSelect && tripEmployeeIds.length >= 2 && (
-            <div style={{ width: '100%', padding: '10px 12px', borderRadius: '8px', background: 'rgba(56, 189, 248, 0.06)', border: '1px solid rgba(56, 189, 248, 0.25)', overflowX: 'auto' }}>
-              <div style={{ fontSize: '0.8rem', fontWeight: 700, color: '#38bdf8', marginBottom: '8px' }}>
+            <div className="w-full p-3 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-300 dark:border-slate-700 overflow-x-auto">
+              <div className="text-xs font-bold text-slate-900 dark:text-white mb-2">
                 📊 Индивидуальный расчёт по каждому участнику ({tripEmployeeIds.length} чел.)
               </div>
               <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.78rem' }}>

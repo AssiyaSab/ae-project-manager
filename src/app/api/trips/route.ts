@@ -279,7 +279,7 @@ export async function POST(request: Request) {
     } = body;
     let { employeeId } = body;
 
-    const isManagement = ['ADMIN', 'MANAGER', 'CHIEF_ACCOUNTANT', 'ACCOUNTANT'].includes(user.role);
+    const isManagement = ['ADMIN', 'MANAGER'].includes(user.role) || isAccountingRole(user);
     let targetEmployeeIds: number[] = [];
     if (!isManagement) {
       targetEmployeeIds = [user.id];
@@ -385,11 +385,12 @@ export async function POST(request: Request) {
       ? department
       : (user.role === 'MANAGER' && (userDept === 'KIPIA' || userDept === 'ELECTRIC') ? userDept : 'GENERAL');
     const isDirectorDirect = canFinancialApprove(user);
+    const isAccountingCreator = isAccountingRole(user) && !isDirectorDirect;
     const isDeptHeadDirect =
       user.role === 'MANAGER' &&
       (dept === 'KIPIA' || dept === 'ELECTRIC') &&
       canApproveTripDepartment(user as any, dept);
-    const needsDeptHead = (dept === 'KIPIA' || dept === 'ELECTRIC') && !isDirectorDirect && !isDeptHeadDirect;
+    const needsDeptHead = (dept === 'KIPIA' || dept === 'ELECTRIC') && !isDirectorDirect && !isDeptHeadDirect && !isAccountingCreator;
     const initialStatus = isDirectorDirect
       ? 'DOCS_READY'
       : isDeptHeadDirect
