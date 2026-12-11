@@ -1957,11 +1957,11 @@ export default function TripsTab({ currentUser, projects, users, highlightTripId
                 {(() => {
                   const isTripPendingDir =
                     canFinancialApprove(currentUser) &&
-                    ['PENDING_APPROVAL', 'PENDING', 'PENDING_BUDGET'].includes(t.status);
+                    ['PENDING_DEPARTMENT_HEAD', 'PENDING_APPROVAL', 'PENDING', 'PENDING_BUDGET'].includes(t.status);
                   const tripSub = `Командировка #${t.id} · ${t.project?.name || 'Без проекта'} · ${t.destination} · ${formatMoney(grandTotalBudget)}`;
                   const tripDirAction = isTripPendingDir
                     ? {
-                        approveLabel: '✅ Одобрить',
+                        approveLabel: t.status === 'PENDING_DEPARTMENT_HEAD' ? '✅ Согласовать и утвердить' : '✅ Одобрить',
                         rejectLabel: '❌ Отклонить',
                         onApprove: () => updateTripStatus(t.id, 'APPROVED_BY_DIRECTOR', `trip_${t.id}_APPROVED_BY_DIRECTOR`, { skipConfirm: true }),
                         onReject: () => updateTripStatus(t.id, 'REJECTED', `trip_${t.id}_REJECTED`),
@@ -2199,24 +2199,34 @@ export default function TripsTab({ currentUser, projects, users, highlightTripId
                     {t.status === 'PENDING_DEPARTMENT_HEAD' && canApproveTripDepartment(currentUser, t.department) && (
                       <>
                         {(() => {
-                          const k = `trip_${t.id}_DEPT_APPROVE`;
+                          const isDirectorUser = canFinancialApprove(currentUser);
+                          const targetStatus = isDirectorUser ? 'APPROVED_BY_DIRECTOR' : 'PENDING_APPROVAL';
+                          const k = isDirectorUser ? `trip_${t.id}_APPROVED_BY_DIRECTOR` : `trip_${t.id}_DEPT_APPROVE`;
                           const isL = loadingKey === k;
                           return (
                             <button
                               disabled={isL}
-                              onClick={() => updateTripStatus(t.id, 'APPROVED_BY_DIRECTOR', k)}
-                              className="inline-btn"
-                              style={{ background: 'rgba(16, 185, 129, 0.18)', color: '#10b981', fontWeight: 600 }}
+                              onClick={() => updateTripStatus(t.id, targetStatus, k)}
+                              className={
+                                isDirectorUser
+                                  ? 'inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 dark:bg-white dark:text-slate-900 text-white text-xs font-semibold cursor-pointer disabled:opacity-60'
+                                  : 'inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold cursor-pointer disabled:opacity-60'
+                              }
                             >
-                              {isL ? <span className="inline-flex items-center gap-1.5"><InlineClockSpinner /> Подождите...</span> : `✅ Согласовать (${deptLabel})`}
+                              {isL ? (
+                                <span className="inline-flex items-center gap-1.5"><InlineClockSpinner /> Подождите...</span>
+                              ) : isDirectorUser ? (
+                                '✅ Согласовать и утвердить'
+                              ) : (
+                                `✅ Согласовать (${deptLabel})`
+                              )}
                             </button>
                           );
                         })()}
                         <button
                           disabled={loadingKey === `trip_${t.id}_REJECTED`}
                           onClick={() => updateTripStatus(t.id, 'REJECTED', `trip_${t.id}_REJECTED`)}
-                          className="inline-btn"
-                          style={{ background: 'rgba(239, 68, 68, 0.14)', color: '#ef4444' }}
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 text-rose-600 border border-slate-200 dark:border-slate-700 hover:bg-rose-50 text-xs font-semibold cursor-pointer"
                         >
                           {loadingKey === `trip_${t.id}_REJECTED` ? <span className="inline-flex items-center gap-1.5"><InlineClockSpinner /> Подождите...</span> : '❌ Отклонить'}
                         </button>

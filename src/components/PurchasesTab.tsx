@@ -2034,30 +2034,40 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
                           </button>
                       )}
                       
-                      {/* 0. DEPARTMENT HEAD APPROVAL (KIPIA / ELECTRIC) */}
+                      {/* 0. DEPARTMENT HEAD APPROVAL (KIPIA / ELECTRIC) OR DIRECT DIRECTOR APPROVAL */}
                       {p.status === 'PENDING_DEPARTMENT_HEAD' && canApproveTripDepartment(currentUser, p.department) && (
                         <>
                           {(() => {
-                            const nextDeptStatus = p.isReimbursement ? 'PENDING_PAYMENT_APPROVAL' : 'IN_SUPPLY';
-                            const k = `pur_${p.id}_DEPT_APPROVE`;
+                            const isDirectorUser = canFinancialApprove(currentUser);
+                            const canDirectPay = isDirectorUser && (p.isReimbursement || p.type === 'NO_RECEIPT_TRANSFER' || Boolean(p.invoiceFileUrl));
+                            const nextDeptStatus = canDirectPay
+                              ? 'APPROVED_FOR_PAYMENT'
+                              : (p.isReimbursement ? (isDirectorUser ? 'APPROVED_FOR_PAYMENT' : 'PENDING_PAYMENT_APPROVAL') : 'IN_SUPPLY');
+                            const k = canDirectPay ? `pur_${p.id}_APPROVED_FOR_PAYMENT` : `pur_${p.id}_DEPT_APPROVE`;
                             const isL = loadingKey === k;
                             const dLabel = p.department === 'KIPIA' ? 'КИПиА' : 'Электрика';
                             return (
                               <button
                                 disabled={isL}
                                 onClick={() => updatePurchaseStatus(p.id, nextDeptStatus, {}, k)}
-                                className="inline-btn"
-                                style={{ background: '#10b981', color: '#fff', fontWeight: 600 }}
+                                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 dark:bg-white dark:text-slate-900 text-white text-xs font-semibold cursor-pointer disabled:opacity-60"
                               >
-                                {isL ? <span className="inline-flex items-center gap-1.5"><InlineClockSpinner /> Подождите...</span> : `✅ Согласовать (${dLabel})`}
+                                {isL ? (
+                                  <span className="inline-flex items-center gap-1.5"><InlineClockSpinner /> Подождите...</span>
+                                ) : canDirectPay ? (
+                                  '✅ Согласовать и утвердить'
+                                ) : isDirectorUser ? (
+                                  '✅ Согласовать (В снабжение)'
+                                ) : (
+                                  `✅ Согласовать (${dLabel})`
+                                )}
                               </button>
                             );
                           })()}
                           <button
                             disabled={loadingKey === `pur_${p.id}_REJECTED`}
                             onClick={() => updatePurchaseStatus(p.id, 'REJECTED', {}, `pur_${p.id}_REJECTED`)}
-                            className="inline-btn"
-                            style={{ background: '#ef4444', color: '#fff' }}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 text-rose-600 border border-slate-200 dark:border-slate-700 hover:bg-rose-50 text-xs font-semibold cursor-pointer"
                           >
                             {loadingKey === `pur_${p.id}_REJECTED` ? <span className="inline-flex items-center gap-1.5"><InlineClockSpinner /> Подождите...</span> : '❌ Отклонить'}
                           </button>
@@ -2429,7 +2439,9 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
     }
     if (statusFilter === 'NEW') return p.status === 'NEW';
     if (statusFilter === 'PENDING_GIP' || statusFilter === 'GIP_INVOICE') {
-      return ['PENDING_APPROVAL', 'PENDING', 'PENDING_EXPENSE', 'PENDING_PAYMENT_APPROVAL'].includes(p.status);
+      return canFinancialApprove(currentUser)
+        ? ['PENDING_DEPARTMENT_HEAD', 'PENDING_APPROVAL', 'PENDING', 'PENDING_EXPENSE', 'PENDING_PAYMENT_APPROVAL'].includes(p.status)
+        : ['PENDING_APPROVAL', 'PENDING', 'PENDING_EXPENSE', 'PENDING_PAYMENT_APPROVAL'].includes(p.status);
     }
     if (statusFilter === 'ACCOUNTANT') return ['APPROVED_FOR_PAYMENT', 'APPROVED_EXPENSE'].includes(p.status);
     if (statusFilter === 'POA_ISSUED') return ['PAID_AND_ORDERED', 'PAID', 'POA_ISSUED'].includes(p.status);
@@ -2639,7 +2651,11 @@ export default function PurchasesTab({ currentUser, projects, users, highlightPu
             ? Object.values(statusCounts).reduce((a, b) => a + b, 0)
             : purchases.length;
           const cSupplyTodo = sumStatuses(['NEW', 'IN_SUPPLY', 'IN_PROCUREMENT', 'PAID', 'PAID_AND_ORDERED', 'PARTIALLY_DELIVERED']);
-          const cPendingGip = sumStatuses(['PENDING_APPROVAL', 'PENDING', 'PENDING_EXPENSE', 'PENDING_PAYMENT_APPROVAL']);
+          const cPendingGip = sumStatuses(
+            canFinancialApprove(currentUser)
+              ? ['PENDING_DEPARTMENT_HEAD', 'PENDING_APPROVAL', 'PENDING', 'PENDING_EXPENSE', 'PENDING_PAYMENT_APPROVAL']
+              : ['PENDING_APPROVAL', 'PENDING', 'PENDING_EXPENSE', 'PENDING_PAYMENT_APPROVAL']
+          );
           const cInSupply = sumStatuses(['IN_SUPPLY', 'IN_PROCUREMENT', 'APPROVED']);
           const cAccountant = sumStatuses(['APPROVED_FOR_PAYMENT', 'APPROVED_EXPENSE']);
           const cPoa = sumStatuses(['PAID_AND_ORDERED', 'PAID', 'POA_ISSUED']);

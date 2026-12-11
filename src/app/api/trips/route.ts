@@ -703,7 +703,7 @@ export async function PATCH(request: Request) {
     }
     if (!isAdminTripRollback && (status === 'PENDING_APPROVAL' || status === 'APPROVED_BY_DIRECTOR') && existing.status === 'PENDING_DEPARTMENT_HEAD') {
       data.deptHeadApprovedAt = new Date();
-      data.deptHeadName = (user as any).name || 'Руководитель направления';
+      data.deptHeadName = (user as any).name || (canFinancialApprove(user) ? 'Директор' : 'Руководитель направления');
       if (status === 'APPROVED_BY_DIRECTOR' && !existing.approvedAt) {
         data.approvedAt = new Date();
       }
@@ -819,7 +819,7 @@ export async function PATCH(request: Request) {
         return NextResponse.json({ error: 'Отклонить заявку на этом этапе может только руководитель направления или Директор' }, { status: 403 });
       }
     }
-    if (status === 'APPROVED_BY_DIRECTOR' && existing.status !== 'PENDING_DEPARTMENT_HEAD' && !canFinancialApprove(user)) {
+    if (status === 'APPROVED_BY_DIRECTOR' && !canFinancialApprove(user)) {
       return NextResponse.json(
         { error: 'Право финансового утверждения командировок имеют только Директор Быкаев Канат и Технический директор Быкаев Жанат' },
         { status: 403 }

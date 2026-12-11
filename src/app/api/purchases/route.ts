@@ -142,7 +142,10 @@ export async function GET(request: Request) {
           },
         });
       } else if (statusParam === 'PENDING_GIP' || statusParam === 'GIP_INVOICE') {
-        extraFilters.push({ status: { in: ['PENDING_APPROVAL', 'PENDING', 'PENDING_EXPENSE', 'PENDING_PAYMENT_APPROVAL'] } });
+        const gipStatuses = user.role === 'ADMIN'
+          ? ['PENDING_DEPARTMENT_HEAD', 'PENDING_APPROVAL', 'PENDING', 'PENDING_EXPENSE', 'PENDING_PAYMENT_APPROVAL']
+          : ['PENDING_APPROVAL', 'PENDING', 'PENDING_EXPENSE', 'PENDING_PAYMENT_APPROVAL'];
+        extraFilters.push({ status: { in: gipStatuses } });
       } else if (statusParam === 'SUPPLY') {
         extraFilters.push({ status: { in: ['IN_SUPPLY', 'IN_PROCUREMENT', 'APPROVED'] } });
       } else if (statusParam === 'IN_SUPPLY') {
@@ -1711,7 +1714,7 @@ export async function PATCH(request: Request) {
       }
       const isDeptTransition =
         currentPurchase.status === 'PENDING_DEPARTMENT_HEAD' &&
-        ['IN_SUPPLY', 'PENDING_PAYMENT_APPROVAL', 'REJECTED'].includes(status);
+        ['IN_SUPPLY', 'PENDING_PAYMENT_APPROVAL', 'APPROVED_FOR_PAYMENT', 'REJECTED'].includes(status);
       if (isDeptTransition) {
         if (!canApproveTripDepartment(user as any, currentPurchase.department)) {
           return NextResponse.json({ error: 'Согласовать заявку может только руководитель соответствующего направления или Директор' }, { status: 403 });
@@ -1933,7 +1936,7 @@ export async function PATCH(request: Request) {
     if (!isAdminRollback && currentPurchase.status === 'PENDING_DEPARTMENT_HEAD' && status && status !== 'REJECTED') {
       data.deptHeadApprovedAt = new Date();
       data.deptHeadName = (user as any).name || 'Руководитель направления';
-      if (currentPurchase.isReimbursement && !isAdminManualOverride) {
+      if (currentPurchase.isReimbursement && !isAdminManualOverride && !(status === 'APPROVED_FOR_PAYMENT' && user.role === 'ADMIN' && !isAsiyaAccount(user))) {
         data.status = 'PENDING_PAYMENT_APPROVAL';
       }
     }
